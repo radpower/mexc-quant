@@ -147,7 +147,7 @@ function buildMarketsHtml(snap: CloudSnapshot): string {
 function buildTelegramMiniHtml(snap: CloudSnapshot): string {
   const bot = snap.telegramBot ?? {
     online: snap.telegramConnected,
-    username: "quantum_mexc_bot",
+    username: "your_trading_bot",
     displayName: "MEXC Quant Bot",
     linked: snap.telegramLinked,
   };

@@ -8,7 +8,7 @@ const SETTINGS_SYMBOLS = ["BTC_USDT", "ETH_USDT", "SOL_USDT", "XAU_USDT", "NAS10
 export function renderSettingsHtml(snap: CloudSnapshot): string {
   const { config, strategies } = snap;
   const ver = state.app?.updater.currentVersion || "2.2.0";
-  const serverUrl = state.app?.session.serverUrl || "http://35.211.75.202:8787";
+  const serverUrl = state.app?.session.serverUrl || "http://127.0.0.1:8787";
   const cloudOk = state.app?.cloudConnected ?? false;
   const tg = snap.telegramBot;
   const savedMexcKey = localStorage.getItem("mexc-quant-mexc-api-key") || "";
@@ -129,7 +129,7 @@ export function renderSettingsHtml(snap: CloudSnapshot): string {
           <div class="field">
             <label>Bot Telegram API</label>
             <div style="padding:7px 12px;border-radius:10px;background:var(--color-panel);border:1px solid var(--color-line);display:flex;align-items:center;justify-content:space-between;gap:8px;">
-              <span class="mono" style="font-size:12px;">@${esc(tg?.username || "quantum_mexc_bot")}</span>
+              <span class="mono" style="font-size:12px;">@${esc(tg?.username || "your_trading_bot")}</span>
               <div style="display:flex;align-items:center;gap:8px;">
                 ${tgBadge}
                 <button class="btn btn-sm" data-tab="telegram">Abrir</button>

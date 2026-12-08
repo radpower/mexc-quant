@@ -48,7 +48,7 @@ export type {
   MexcApiCheckResult,
 };
 
-export const DEFAULT_CLOUD_URL = "http://35.211.75.202:8787";
+export const DEFAULT_CLOUD_URL = "http://127.0.0.1:8787";
 
 const ENC_PREFIX = "enc:v1:";
 

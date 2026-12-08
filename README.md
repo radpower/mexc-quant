@@ -1,106 +1,200 @@
-# MEXC Quant Bot — Research, Walk-Forward & 24/7 Paper Trading
+<p align="center">
+  <img src="./docs/assets/hero.svg" alt="MEXC Quant — Native Rust Futures Terminal & 24/7 Cloud Engine" width="100%" />
+</p>
 
-Sistema sistemático de trading algorítmico desenhado para **MEXC Futures** (`BTC_USDT`, `ETH_USDT`, `XAU_USDT`, `NAS100_USDT`), com **custo zero de licenças** (sem TradingView pago), backtesting/walk-forward rigoroso com taxas reais de API da MEXC, **Paper Trading de 3 meses** em SQLite e **controlo 100% via Telegram** (zero código no dia a dia).
+<h1 align="center">MEXC Quant</h1>
+
+<p align="center">
+  <strong>Systematic Futures Engine. Native Rust Desktop Terminal. Zero-Cost Cloud Sync.</strong><br />
+  A complete quantitative paper-trading stack combining a native <strong>Rust + Tauri v2</strong> Windows desktop app (~4.2 MB), a multi-profile <strong>Node.js 22+ / SQLite</strong> 24/7 cloud engine, live <strong>TradingView</strong> charts, an authentic <strong>Telegram Dark-Mode chat mirror</strong>, and strict programmatic risk guardrails.
+</p>
+
+<p align="center">
+  <a href="https://github.com/radpower/mexc-quant/releases/latest">
+    <img src="https://img.shields.io/github/v/release/radpower/mexc-quant?style=flat-square&color=10b981&label=Latest%20Release" alt="Latest Release" />
+  </a>
+  <img src="https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011-0ea5e9?style=flat-square" alt="Windows 10/11" />
+  <img src="https://img.shields.io/badge/Desktop-Rust%20%2B%20Tauri%20v2-18181b?style=flat-square&logo=rust" alt="Rust + Tauri v2" />
+  <img src="https://img.shields.io/badge/Engine-Node.js%2022%2B%20%C2%B7%20SQLite-10b981?style=flat-square&logo=nodedotjs" alt="Node.js 22+ & SQLite" />
+  <img src="https://img.shields.io/badge/Strategies-6%20Causal%20Systems-8b5cf6?style=flat-square" alt="6 Causal Strategies" />
+</p>
+
+<p align="center">
+  <a href="https://github.com/radpower/mexc-quant/releases/latest"><strong>⬇ Download Windows Installer (.exe)</strong></a>
+  &nbsp;•&nbsp;
+  <a href="#architecture">Architecture</a>
+  &nbsp;•&nbsp;
+  <a href="#features">Features</a>
+  &nbsp;•&nbsp;
+  <a href="#self-hosting-setup">Self-Hosting Setup</a>
+  &nbsp;•&nbsp;
+  <a href="#risk-guardrails">Risk Guardrails</a>
+  &nbsp;•&nbsp;
+  <a href="#building-from-source">Build from Source</a>
+</p>
 
 ---
 
-## Regras de Risco Incorporadas (Perfil `1.000 €` / Max DD `20%`)
+## Architecture
 
-- **Risco fixo por operação:** `1.0%` do capital (`~10 USDT` no Stop Loss).
-- **Redução automática (Throttle):** se o drawdown atingir `-15%`, o risco por trade cai automaticamente para metade (`0.5%`).
-- **Kill-Switch absoluto (`-20%`):** se a equity cair `-20%` face ao pico, o bot fecha imediatamente todas as posições abertas, bloqueia novas entradas e envia alerta crítico no Telegram.
-- **Alavancagem Isolada:** teto rígido de **`3x`** (configurável em `.env`), máximo **`3`** posições simultâneas.
-- **Filtro TradFi (`XAU_USDT` e `NAS100_USDT`):** bloqueia novas entradas no período ilíquido de fim de semana (`Sexta 21:00 UTC` → `Domingo 23:00 UTC`) e bloqueia entradas se o *spread* bid/ask em tempo real exceder `0.15%`.
-- **Custos realistas simulados (Backtest e Paper):** taxa Taker API MEXC `0.06%`/lado (`0.12%` round-trip) + *slippage* `0.03%`/lado (`0.06%` round-trip) + *funding rate* de 8h real da MEXC.
+<p align="center">
+  <img src="./docs/assets/architecture.svg" alt="MEXC Quant Architecture Pipeline" width="100%" />
+</p>
 
 ---
 
-## Aplicação Desktop Windows (`.exe` com Auto-Update — Zero Código)
+## Features
 
-A versão mais recente do instalador está sempre disponível na aba **[Releases](https://github.com/radpower/mexc-quant/releases/latest)** (`MEXC-Quant-Setup-X.Y.Z.exe`).
+### 1. Native Rust + Tauri v2 Desktop Terminal (~4.2 MB)
+- **Obsidian OLED Interface & Multi-Theme Support:** Switch cleanly between `OBSIDIAN`, `GRAPHITE`, and `FROST` themes with animated numeric counters, directional tab transitions, and zero-flicker in-place updates.
+- **Account Isolation & Security:** Each user gets an independent account (`scrypt` salted password hashing + Bearer token + isolated SQLite database). **Create Account** is shown on first device setup; subsequent launches remember or prompt according to your preference.
+- **SHA-256 Verified Auto-Updater:** Automatically checks GitHub Releases, verifies exact byte length and `SHA256SUMS.txt` checksums, silently installs to your chosen directory (`/D=<path>`), and relaunches the updated app.
 
-**Como usar no PC:**
-1. Instalar `MEXC-Quant-Setup-X.Y.Z.exe` (cria atalho no Ambiente de Trabalho e Menu Iniciar).
-2. Abrir **MEXC Quant** → criar conta ou iniciar sessão para ver o teu dashboard pessoal 24/7.
-3. **Atualizações automáticas com 1 clique:** sempre que sair uma nova versão no GitHub, a app mostra automaticamente uma notificação no ecrã — basta clicar em **Atualizar Agora** para descarregar, instalar e reiniciar sozinha.
+### 2. Multi-Asset Quantitative Strategies & Risk Engine
+- **6 Live Markets via Public MEXC Futures Data:** `BTC_USDT`, `ETH_USDT`, `SOL_USDT`, `XAU_USDT`, `NAS100_USDT`, and `SPX500_USDT` — no paid data subscriptions or API keys needed during Paper validation.
+- **6 Strictly Causal Strategies (Zero Lookahead Bias):**
+  - `intraday_15m_momentum` (15m EMA 20/50 + RSI + 8-bar breakout)
+  - `trend_pullback` (1h EMA 50/200 + ADX + RSI pullback reclaim)
+  - `trend_atr_breakout` (1h 24h Donchian + ATR filter + 2.5R TP)
+  - `donchian_trend_wide` (1h 48h Donchian breakout + 3.0R TP)
+  - `cta_trailing_trend` (4-day Donchian + Chandelier 3.5x ATR trailing stop)
+  - `turtle_4h_trend` (4h resampled 55-bar Turtle breakout + 4h ATR trail)
+- **Manual Paper Order Testing:** Open risk-sized `LONG` or `SHORT` paper positions directly from the Dashboard to test execution, alerts, and chart markers in real time.
 
-**Como publicar uma nova versão (para todos os utilizadores receberem o aviso automaticamente):**
-1. Atualizar `"version"` em `package.json` (ex.: `"1.2.3"`).
-2. Correr:
-```powershell
-npm.cmd run release "Descrição breve das novidades"
+### 3. Charts, Simulators & Live Telegram Chat Mirror
+- **Embedded TradingView & Candlestick Drawers:** Full interactive dark TradingView workspace inside its own tab (`15m`, `1H`, `4H`, `1D`) plus per-market candlestick modals displaying OHLC, volume, hover crosshair, Entry, Stop Loss, and Take Profit levels.
+- **What-If Risk Simulator & 90-Day Heatmap:** Interactive sliders for Risk/Trade (`0.2%–3.0%`) and Leverage (`1x–5x`) recomputing projected equity curves, 30d returns, and max drawdown, paired with a daily PnL calendar heatmap.
+- **Telegram Dark-Mode Mirror & Bot Controller:** Live in-app preview of your Telegram bot messages with inline action buttons (`Positions`, `Markets`, `Pause`, `Resume`, `CSV`, `Kill-Switch`), 1-click `/link` pairing, Windows native notifications + WebAudio chimes, and automated Sunday weekly summaries.
+
+---
+
+## Self-Hosting Setup
+
+Deploy your own private **24/7 Cloud Engine** on any Ubuntu VPS (compatible with free-tier VMs) or run it locally alongside the Windows desktop app.
+
+### 1. Clone & Configure Environment
+
+Requires **Node.js `>= 22.18`** (uses built-in `node:sqlite`, native `fetch`, TypeScript strip-types, and `node:test`).
+
+```bash
+git clone https://github.com/radpower/mexc-quant.git
+cd mexc-quant
+cp .env.example .env
 ```
 
----
+Edit `.env` with your preferences:
+- Keep `BOT_MODE=paper` and leave `MEXC_API_KEY` / `MEXC_API_SECRET` blank for Paper Trading (market prices and klines are fetched from public MEXC Futures endpoints).
+- Pick your default assets in `SYMBOLS` and strategy in `STRATEGY_NAME`.
 
-## Requisitos (Apenas para Desenvolvimento / CLI)
+### 2. Create Your Own Telegram Bot
 
-- **Node.js `>= 22.18`** (testado em Node `v26.13.1`) — zero dependências externas necessárias (`node:sqlite`, `fetch`, TypeScript nativo e `node:test` incluídos).
+1. Message [`@BotFather`](https://t.me/BotFather) on Telegram → run `/newbot`, choose a name/username, and copy the **Bot Token**.
+2. Message [`@userinfobot`](https://t.me/userinfobot) → copy your numeric **Chat ID**.
+3. Set both in `.env`:
 
----
-
-## Setup Rápido (Passo a Passo)
-
-### 1. Criar o ficheiro de configuração
-Copia `.env.example` para `.env`:
-```powershell
-Copy-Item .env.example .env
+```env
+TELEGRAM_BOT_TOKEN=1234567890:AA...your_bot_token...
+TELEGRAM_CHAT_ID=123456789
+CLOUD_API_PORT=8787
 ```
-Para a fase de **Backtest e 3 meses de Paper Trading**, **não precisas de chaves API da MEXC** (`MEXC_API_KEY` e `MEXC_API_SECRET` ficam vazios).
 
-### 2. Configurar o Bot de Telegram (para controlo zero-code no telemóvel)
-1. No Telegram, envia mensagem a `@BotFather` → `/newbot` → escolhe um nome e copia o **Token**.
-2. Envia mensagem a `@userinfobot` → copia o teu **Chat ID** numérico.
-3. Cola ambos no `.env`:
-   ```env
-   TELEGRAM_BOT_TOKEN=123456789:ABC...
-   TELEGRAM_CHAT_ID=987654321
-   ```
-   *(O bot só aceita comandos desse `TELEGRAM_CHAT_ID` — ignora qualquer outra pessoa.)*
+*(Other team members can register their own accounts directly from the Windows app and link their own Telegram in seconds by sending `/link <CODE>` to your bot.)*
 
-### 3. Comandos Principais
+### 3. Start the 24/7 Server
+
+**Option A — Run Locally (Windows PowerShell):**
+```powershell
+npm.cmd install
+node src/cli/runMultiPaper.ts
+```
+
+**Option B — Deploy as a 24/7 `systemd` Service on Ubuntu (`0 EUR/month` Free-Tier Friendly):**
+```bash
+npm install
+node deploy/buildServer.mjs
+# Upload dist-server/paper-bot.cjs and your .env to your VPS, then run:
+bash deploy/setup-ubuntu.sh
+```
+
+Verify your server is healthy:
+```bash
+curl http://<YOUR-SERVER-IP>:8787/api/v1/health
+```
+
+### 4. Connect the Windows Desktop App
+
+1. Download **`MEXC-Quant-Setup-X.Y.Z.exe`** from **[Releases](https://github.com/radpower/mexc-quant/releases/latest)**.
+2. Open **MEXC Quant** → click **Servidor Cloud** → enter `http://<YOUR-SERVER-IP>:8787` (or `http://127.0.0.1:8787` locally).
+3. Create your first account (saved encrypted/isolated on your server) and send `/link <CODE>` to your Telegram bot from the **Telegram** tab.
+
+---
+
+## Risk Guardrails
+
+Every Paper profile (and future Live execution gate) enforces strict capital-protection invariants by default:
+
+| Rule | Default Guardrail | Purpose |
+| :--- | :--- | :--- |
+| **Fixed Risk / Trade** | `1.0%` equity (`10 USDT` on `1,000 USDT`) | Positions sized cleanly from exact Stop Loss distance |
+| **Drawdown Throttle** | `-15%` from peak equity | Automatically halves position risk (`0.5%`) during drawdowns |
+| **Emergency Kill-Switch** | `-20%` from peak equity | Liquidates all open paper positions, halts entries, alerts Telegram |
+| **Leverage & Exposure** | Max `3x` isolated · Max `3` positions · `1`/sector | Prevents correlated crypto/metals/indices overexposure |
+| **TradFi Session & Spread** | Weekend lock (`Fri 21:00` → `Sun 23:00 UTC`) · `0.15%` max spread | Blocks illiquid weekend gaps and wide quotes on Gold / Indices |
+| **Realistic Cost Model** | `0.06%` taker/side + `0.03%` slippage/side + `8h` funding | Eliminates synthetic zero-fee backtest inflation |
+
+---
+
+## Reference & Commands
+
+<details>
+  <summary><strong>Telegram Bot Commands</strong></summary>
+  <br />
+
+| Command | Action |
+| :--- | :--- |
+| `/status` | Account equity, drawdown (`X% / 20%`), open positions, strategy & runtime days |
+| `/markets` | Live bids/asks, spreads, and 8h funding rates for tracked markets |
+| `/pnl` | Net PnL, ROI %, Win Rate, Profit Factor, fees & funding totals |
+| `/positions` | Open positions with live mark price, uPnL, Stop Loss, and Take Profit |
+| `/history` | Recent closed trades |
+| `/export` | Generates and sends full trade history as `.csv` |
+| `/pause` / `/resume` | Pause new entries (keeps active SL/TP) or resume trading |
+| `/kill` | Emergency close-all with confirmation prompt |
+| `/link <CODE>` | Pairs your Telegram user with any account created in the Desktop app |
+
+</details>
+
+<details id="building-from-source">
+  <summary><strong>Research, Backtesting & Building from Source</strong></summary>
+  <br />
+
+Prerequisites for building the native Windows installer from source:
+- **Node.js `>= 22.18`** + **Rust toolchain (`rustc` / `cargo`)** + **Visual Studio C++ Build Tools**
 
 ```powershell
-# 1. Descarregar histórico real 1h + funding rates da MEXC
+# Install workspace dependencies
+npm.cmd install
+
+# Fetch historical MEXC 1h klines & funding rates
 node src/cli/fetchData.ts
 
-# 2. Correr Backtest multi-ativo + Walk-Forward (4 folds cronológicos)
+# Run multi-asset backtest + 4-fold Walk-Forward validation
 node src/cli/runBacktest.ts
 
-# 3. Testar 1 ciclo de Paper Trading ao vivo (smoke test)
-node src/cli/runPaper.ts --once
+# Run TypeScript checks + 19 Node unit tests + Rust unit tests
+npm.cmd run typecheck
+npm.cmd test
+Push-Location src-tauri; cargo test; Pop-Location
 
-# 4. Iniciar o Paper Trading 24/7 (Fase de 3 meses)
-node src/cli/runPaper.ts
-
-# 5. Correr testes unitários
-node --test tests/engine.test.ts
-
-# 6. (Opcional / Antes da Fase 3 Live) Verificar permissões da API Key de Futuros MEXC
-node src/cli/checkMexcApi.ts
+# Bundle frontend UI & compile single NSIS installer (output in release/)
+npm.cmd run ui:build
+npm.cmd run release
 ```
 
-*(Nota: se quiseres correr 2 instâncias isoladas para duas pessoas na mesma máquina/VPS, cria `.env.amigo` e `.env.meu` com `DB_PATH` e tokens de Telegram diferentes e corre `node src/cli/runPaper.ts --env .env.amigo`.)*
+</details>
 
 ---
 
-## Comandos no Telegram (Para Uso Diário Sem Código)
-
-| Comando | Ação |
-| :--- | :--- |
-| `/status` | Estado do bot, equity atual, drawdown (`X% / 20%`), posições abertas e dias de paper trading |
-| `/pnl` | Lucro líquido, retorno %, Win Rate, Profit Factor, taxas API e funding acumulados |
-| `/positions` | Lista de posições abertas com preço atual, uPnL, Stop Loss (trailing) e Take Profit |
-| `/history` | Últimos 10 trades fechados |
-| `/export` | Gera e envia o ficheiro **CSV** completo do histórico de trades (útil para auditoria/impostos) |
-| `/pause` | Pausa novas entradas (mantém proteção de SL/TP nas posições já abertas) |
-| `/resume` | Retoma o bot (ou reinicia após revisão de Kill-Switch) |
-| `/kill` | **Emergência:** fecha todas as posições abertas ao mercado e bloqueia o bot |
-
----
-
-## Critérios Objetivos Antes de Passar a Live (Após 90 Dias de Paper)
-
-1. Confirmar via `node src/cli/checkMexcApi.ts` que a sub-conta MEXC tem **Futures API Order Placing** ativo (sem erro `604` ou `511`) e **IP Whitelist** configurado.
-2. Em 90 dias de Paper Trading: **Drawdown Máximo `< 15%`**, **Profit Factor `> 1.20`** e comportamento consistente com o backtest.
-3. Em Live: usar **Sub-conta isolada** na MEXC com os `1.000 €`, API Key com **Trade = ON / Withdraw = OFF / Internal Transfer = OFF**.
+<p align="center">
+  <samp>mexc-quant · rust + tauri v2 + typescript · <a href="https://github.com/radpower">radpower</a></samp>
+</p>

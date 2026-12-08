@@ -55,7 +55,7 @@ export function mountAuthShell(): void {
   const ver = state.app?.updater.currentVersion || "2.0.0";
   const savedUser = sess?.username || "";
   const rememberDefault = sess?.rememberMe ?? true;
-  const serverUrl = sess?.serverUrl || "http://35.211.75.202:8787";
+  const serverUrl = sess?.serverUrl || "http://127.0.0.1:8787";
 
   root.innerHTML = `
     <div class="auth-screen">
@@ -105,7 +105,7 @@ export function mountAuthShell(): void {
 
           <div class="field">
             <label for="authUsername">Username</label>
-            <input id="authUsername" class="input mono" value="${esc(savedUser)}" placeholder="ex: afonso ou miguel" autocomplete="username" required />
+            <input id="authUsername" class="input mono" value="${esc(savedUser)}" placeholder="ex: trader01" autocomplete="username" required />
           </div>
 
           ${
@@ -115,7 +115,7 @@ export function mountAuthShell(): void {
                     <div class="field-row">
                       <div class="field">
                         <label for="authName">Nome a mostrar</label>
-                        <input id="authName" class="input" placeholder="ex: Miguel" />
+                        <input id="authName" class="input" placeholder="ex: Alex" />
                       </div>
                       <div class="field">
                         <label for="authCapital">Capital Paper (USDT)</label>

@@ -101,7 +101,7 @@ export class TelegramController {
     displayName: string;
   }> {
     if (!this.token) {
-      return { online: false, username: "quantum_mexc_bot", displayName: "MEXC Quant Bot" };
+      return { online: false, username: "your_trading_bot", displayName: "MEXC Quant Bot" };
     }
     if (this.cachedBotInfo && !forceRefresh && this.cachedBotInfo.online) {
       return this.cachedBotInfo;
@@ -118,14 +118,14 @@ export class TelegramController {
       if (!payload.ok || !payload.result) throw new Error("Invalid getMe response");
       this.cachedBotInfo = {
         online: true,
-        username: payload.result.username || "quantum_mexc_bot",
+        username: payload.result.username || "your_trading_bot",
         displayName: payload.result.first_name || "MEXC Quant Bot",
       };
       return this.cachedBotInfo;
     } catch {
       const fallback = {
         online: false,
-        username: this.cachedBotInfo?.username || "quantum_mexc_bot",
+        username: this.cachedBotInfo?.username || "your_trading_bot",
         displayName: this.cachedBotInfo?.displayName || "MEXC Quant Bot",
       };
       this.cachedBotInfo = fallback;

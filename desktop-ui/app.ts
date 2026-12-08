@@ -740,7 +740,7 @@ document.addEventListener("click", async (e) => {
 
     try {
       if (action === "openTelegram") {
-        const user = state.app?.snapshot?.telegramBot?.username || "quantum_mexc_bot";
+        const user = state.app?.snapshot?.telegramBot?.username || "your_trading_bot";
         await backend.openExternalUrl(`https://t.me/${user}`);
       } else if (action === "logout") {
         resetSessionState();

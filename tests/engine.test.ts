@@ -306,7 +306,7 @@ test("MultiProfileRunner isolates separate users into independent SQLite databas
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "mexc-multi-test-"));
   const profilesPath = path.join(tmpDir, "profiles.json");
   const cfg: BotConfig = {
-    instanceName: "afonso",
+    instanceName: "admin",
     mode: "paper",
     symbols: ["BTC_USDT"],
     strategyName: "turtle_4h_trend",
@@ -314,7 +314,7 @@ test("MultiProfileRunner isolates separate users into independent SQLite databas
     telegramBotToken: "",
     telegramChatId: "111111",
     heartbeatSeconds: 30,
-    dbPath: path.join(tmpDir, "afonso.db"),
+    dbPath: path.join(tmpDir, "admin.db"),
     mexcApiKey: "",
     mexcApiSecret: "",
   };
@@ -344,7 +344,7 @@ test("CloudApiServer enforces Bearer token auth and isolates profile mutations",
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "mexc-cloudapi-test-"));
   const profilesPath = path.join(tmpDir, "profiles.json");
   const cfg: BotConfig = {
-    instanceName: "afonso",
+    instanceName: "admin",
     mode: "paper",
     symbols: ["BTC_USDT"],
     strategyName: "turtle_4h_trend",
@@ -352,7 +352,7 @@ test("CloudApiServer enforces Bearer token auth and isolates profile mutations",
     telegramBotToken: "",
     telegramChatId: "111111",
     heartbeatSeconds: 30,
-    dbPath: path.join(tmpDir, "afonso.db"),
+    dbPath: path.join(tmpDir, "admin.db"),
     mexcApiKey: "",
     mexcApiSecret: "",
   };
@@ -366,7 +366,7 @@ test("CloudApiServer enforces Bearer token auth and isolates profile mutations",
     const persisted = JSON.parse(fs.readFileSync(profilesPath, "utf8")) as {
       profiles: Array<{ id: string; apiToken: string }>;
     };
-    const afonsoToken = persisted.profiles.find((p) => p.id === "afonso")!.apiToken;
+    const adminToken = persisted.profiles.find((p) => p.id === "admin")!.apiToken;
     const tiagoToken = friendRt.spec.apiToken;
 
     // 1. Health endpoint is public
@@ -380,7 +380,7 @@ test("CloudApiServer enforces Bearer token auth and isolates profile mutations",
       403
     );
 
-    // 3. Pausing Tiago via his token does NOT pause Afonso
+    // 3. Pausing Bob via his token does NOT pause Admin
     const pauseTiago = await fetch(`${base}/api/v1/pause`, {
       method: "POST",
       headers: { Authorization: `Bearer ${tiagoToken}` },
@@ -390,13 +390,13 @@ test("CloudApiServer enforces Bearer token auth and isolates profile mutations",
     assert.equal(tiagoSnap.profileName, "Tiago");
     assert.equal(tiagoSnap.stats.paused, true);
 
-    const afonsoRes = await fetch(`${base}/api/v1/snapshot`, {
-      headers: { Authorization: `Bearer ${afonsoToken}` },
+    const adminRes = await fetch(`${base}/api/v1/snapshot`, {
+      headers: { Authorization: `Bearer ${adminToken}` },
     });
-    assert.equal(afonsoRes.status, 200);
-    const afonsoSnap = (await afonsoRes.json()) as { profileName: string; stats: { paused: boolean } };
-    assert.equal(afonsoSnap.profileName, "Afonso");
-    assert.equal(afonsoSnap.stats.paused, false);
+    assert.equal(adminRes.status, 200);
+    const adminSnap = (await adminRes.json()) as { profileName: string; stats: { paused: boolean } };
+    assert.equal(adminSnap.profileName, "admin");
+    assert.equal(adminSnap.stats.paused, false);
   } finally {
     runner.shutdown();
     fs.rmSync(tmpDir, { recursive: true, force: true });
@@ -407,7 +407,7 @@ test("Account registration, scrypt login, and Telegram /link code pairing work c
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "mexc-auth-test-"));
   const profilesPath = path.join(tmpDir, "profiles.json");
   const cfg: BotConfig = {
-    instanceName: "afonso",
+    instanceName: "admin",
     mode: "paper",
     symbols: ["BTC_USDT"],
     strategyName: "turtle_4h_trend",
@@ -415,7 +415,7 @@ test("Account registration, scrypt login, and Telegram /link code pairing work c
     telegramBotToken: "",
     telegramChatId: "111111",
     heartbeatSeconds: 30,
-    dbPath: path.join(tmpDir, "afonso.db"),
+    dbPath: path.join(tmpDir, "admin.db"),
     mexcApiKey: "",
     mexcApiSecret: "",
   };
@@ -425,14 +425,14 @@ test("Account registration, scrypt login, and Telegram /link code pairing work c
   const base = `http://127.0.0.1:${port}`;
 
   try {
-    // Register Miguel
+    // Register Bob
     const regRes = await fetch(`${base}/api/v1/auth/register`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        username: "miguel",
+        username: "bob",
         password: "secretPassword123",
-        name: "Miguel",
+        name: "Bob",
         initialCapital: 1000,
       }),
     });
@@ -444,7 +444,7 @@ test("Account registration, scrypt login, and Telegram /link code pairing work c
       name: string;
     };
     assert.equal(regData.ok, true);
-    assert.equal(regData.name, "Miguel");
+    assert.equal(regData.name, "Bob");
     assert.ok(regData.token.startsWith("mq_"));
     assert.equal(regData.linkCode.length, 6);
 
@@ -457,7 +457,7 @@ test("Account registration, scrypt login, and Telegram /link code pairing work c
     const dupRes = await fetch(`${base}/api/v1/auth/register`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ username: "miguel", password: "anotherPassword" }),
+      body: JSON.stringify({ username: "bob", password: "anotherPassword" }),
     });
     assert.equal(dupRes.status, 400);
 
@@ -465,18 +465,18 @@ test("Account registration, scrypt login, and Telegram /link code pairing work c
     const badLogin = await fetch(`${base}/api/v1/auth/login`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ username: "miguel", password: "wrongPassword" }),
+      body: JSON.stringify({ username: "bob", password: "wrongPassword" }),
     });
     assert.equal(badLogin.status, 401);
 
     const goodLogin = await fetch(`${base}/api/v1/auth/login`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ username: "miguel", password: "secretPassword123" }),
+      body: JSON.stringify({ username: "bob", password: "secretPassword123" }),
     });
     assert.equal(goodLogin.status, 200);
 
-    // Link Miguel's Telegram via /link code
+    // Link Bob's Telegram via /link code
     const linked = runner.linkTelegramByCode(regData.linkCode, "999888");
     if (!linked) throw new Error("Expected linkTelegramByCode to return runtime");
     assert.equal(linked.spec.chatId, "999888");
@@ -655,7 +655,7 @@ test("Cloud registration blocks passwordless account takeover and validates remo
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "mexc-sec-test-"));
   const profilesPath = path.join(tmpDir, "profiles.json");
   const cfg: BotConfig = {
-    instanceName: "afonso",
+    instanceName: "admin",
     mode: "paper",
     symbols: ["BTC_USDT"],
     strategyName: "turtle_4h_trend",
@@ -663,7 +663,7 @@ test("Cloud registration blocks passwordless account takeover and validates remo
     telegramBotToken: "",
     telegramChatId: "111111",
     heartbeatSeconds: 30,
-    dbPath: path.join(tmpDir, "afonso.db"),
+    dbPath: path.join(tmpDir, "admin.db"),
     mexcApiKey: "",
     mexcApiSecret: "",
   };
@@ -671,11 +671,11 @@ test("Cloud registration blocks passwordless account takeover and validates remo
   const { port } = await runner.startCloudApi();
   const base = `http://127.0.0.1:${port}`;
   try {
-    // Attempt to hijack default passwordless "afonso" profile via /register -> MUST BE BLOCKED
+    // Attempt to hijack default passwordless "admin" profile via /register -> MUST BE BLOCKED
     const hijack = await fetch(`${base}/api/v1/auth/register`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ username: "afonso", password: "attackerPassword" }),
+      body: JSON.stringify({ username: "admin", password: "attackerPassword" }),
     });
     assert.equal(hijack.status, 400);
 
@@ -683,7 +683,7 @@ test("Cloud registration blocks passwordless account takeover and validates remo
     const reg = await fetch(`${base}/api/v1/auth/register`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ username: "miguel", password: "validPassword123" }),
+      body: JSON.stringify({ username: "bob", password: "validPassword123" }),
     });
     const regData = (await reg.json()) as { token: string };
     const updRes = await fetch(`${base}/api/v1/settings`, {
@@ -725,7 +725,7 @@ test("linkTelegramByCode moves chatId cleanly from an already-linked profile to 
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "mexc-relink-test-"));
   const profilesPath = path.join(tmpDir, "profiles.json");
   const cfg: BotConfig = {
-    instanceName: "afonso",
+    instanceName: "admin",
     mode: "paper",
     symbols: ["BTC_USDT"],
     strategyName: "turtle_4h_trend",
@@ -733,7 +733,7 @@ test("linkTelegramByCode moves chatId cleanly from an already-linked profile to 
     telegramBotToken: "",
     telegramChatId: "111111",
     heartbeatSeconds: 30,
-    dbPath: path.join(tmpDir, "afonso.db"),
+    dbPath: path.join(tmpDir, "admin.db"),
     mexcApiKey: "",
     mexcApiSecret: "",
   };
@@ -744,7 +744,7 @@ test("linkTelegramByCode moves chatId cleanly from an already-linked profile to 
     const reg = await fetch(`${base}/api/v1/auth/register`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ username: "radelas", name: "Afonso", password: "validPassword123" }),
+      body: JSON.stringify({ username: "trader2", name: "Admin", password: "validPassword123" }),
     });
     assert.equal(reg.status, 200);
     const regData = (await reg.json()) as {
@@ -752,12 +752,12 @@ test("linkTelegramByCode moves chatId cleanly from an already-linked profile to 
     };
     assert.equal(regData.snapshot.telegramLinked, false);
 
-    // Re-link the same chatId ("111111") from profile "afonso" to "radelas"
+    // Re-link the same chatId ("111111") from profile "admin" to "trader2"
     const linked = runner.linkTelegramByCode(regData.snapshot.telegramLinkCode, "111111");
     assert.ok(linked);
     assert.equal(linked.spec.id, regData.snapshot.profileId);
 
-    const oldSnap = runner.getSnapshotForProfile("afonso") as { telegramLinked: boolean };
+    const oldSnap = runner.getSnapshotForProfile("admin") as { telegramLinked: boolean };
     const newSnap = runner.getSnapshotForProfile(regData.snapshot.profileId) as {
       telegramLinked: boolean;
     };
@@ -787,7 +787,7 @@ test("POST /api/v1/open-manual opens a risk-sized paper position cleanly", async
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "mexc-manual-test-"));
   const profilesPath = path.join(tmpDir, "profiles.json");
   const cfg: BotConfig = {
-    instanceName: "afonso",
+    instanceName: "admin",
     mode: "paper",
     symbols: ["BTC_USDT", "SOL_USDT", "SPX500_USDT"],
     strategyName: "intraday_15m_momentum",
@@ -795,7 +795,7 @@ test("POST /api/v1/open-manual opens a risk-sized paper position cleanly", async
     telegramBotToken: "",
     telegramChatId: "111111",
     heartbeatSeconds: 30,
-    dbPath: path.join(tmpDir, "afonso.db"),
+    dbPath: path.join(tmpDir, "admin.db"),
     mexcApiKey: "",
     mexcApiSecret: "",
   };

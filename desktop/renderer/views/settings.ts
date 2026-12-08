@@ -106,11 +106,11 @@ export function renderSettingsHtml(snap: DesktopSnapshot, animate = true): strin
             isCloud
               ? snap.telegramLinked
                 ? `<div class="text-muted" style="font-size:12px;margin-bottom:14px;">
-                    O teu Telegram está ligado à conta <strong>${esc(snap.profileName || "")}</strong> no <span class="mono">@quantum_mexc_bot</span>.<br/>
+                    O teu Telegram está ligado à conta <strong>${esc(snap.profileName || "")}</strong> no <span class="mono">@your_trading_bot</span>.<br/>
                     Recebes alertas automáticos de todas as compras, vendas e resumos diários no telemóvel.
                   </div>`
                 : `<div class="text-muted" style="font-size:12px;margin-bottom:10px;">
-                    1. Abre <span class="mono">t.me/quantum_mexc_bot</span> no telemóvel.<br/>
+                    1. Abre <span class="mono">t.me/your_trading_bot</span> no telemóvel.<br/>
                     2. Envia esta mensagem exata para ligar o teu perfil:
                   </div>
                   <div style="display:flex;align-items:center;gap:8px;margin-bottom:16px;">

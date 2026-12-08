@@ -50,7 +50,7 @@ export function mountAuthShell(snap: DesktopSnapshot): void {
 
           <div class="field">
             <label for="authUsername">Username</label>
-            <input id="authUsername" class="input mono" placeholder="ex: afonso ou miguel" autocomplete="username" required />
+            <input id="authUsername" class="input mono" placeholder="ex: trader01" autocomplete="username" required />
           </div>
 
           <div id="registerFieldsWrap" class="collapse-wrap" inert>
@@ -58,7 +58,7 @@ export function mountAuthShell(snap: DesktopSnapshot): void {
               <div class="field-row">
                 <div class="field">
                   <label for="authName">Nome a mostrar</label>
-                  <input id="authName" class="input" placeholder="ex: Miguel" />
+                  <input id="authName" class="input" placeholder="ex: Alex" />
                 </div>
                 <div class="field">
                   <label for="authCapital">Capital Paper (USDT)</label>

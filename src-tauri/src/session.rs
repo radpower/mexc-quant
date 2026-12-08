@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-pub const DEFAULT_CLOUD_URL: &str = "http://35.211.75.202:8787";
+pub const DEFAULT_CLOUD_URL: &str = "http://127.0.0.1:8787";
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -132,7 +132,7 @@ mod tests {
             has_account_on_device: true,
             remember_me: false,
             server_url: DEFAULT_CLOUD_URL.to_string(),
-            username: "afonso".to_string(),
+            username: "trader01".to_string(),
             saved_token: "mq_secret".to_string(),
         };
         save_session_to(&path, &updated).unwrap();
@@ -156,13 +156,13 @@ mod tests {
             has_account_on_device: true,
             remember_me: true,
             server_url: DEFAULT_CLOUD_URL.to_string(),
-            username: "miguel".to_string(),
+            username: "trader02".to_string(),
             saved_token: "mq_token123".to_string(),
         };
         save_session_to(&path, &cfg).unwrap();
         let reloaded = load_session_from(&path);
         assert_eq!(reloaded.saved_token, "mq_token123");
-        assert_eq!(reloaded.username, "miguel");
+        assert_eq!(reloaded.username, "trader02");
 
         let _ = fs::remove_dir_all(&dir);
     }

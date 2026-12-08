@@ -108,7 +108,7 @@ export class MultiProfileRunner {
   private readonly recentSparklines = new Map<string, number[]>();
   private telegramBotMeta = {
     online: false,
-    username: "quantum_mexc_bot",
+    username: "your_trading_bot",
     displayName: "MEXC Quant Bot",
   };
   private lastBotInfoRefreshAt = 0;
@@ -192,13 +192,17 @@ export class MultiProfileRunner {
     } else {
       const dir = path.dirname(this.profilesPath);
       if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+      const defaultId = (this.baseConfig.instanceName || "admin")
+        .toLowerCase()
+        .replace(/[^a-z0-9_-]/g, "") || "admin";
+      const defaultName = this.baseConfig.instanceName?.trim() || "Admin";
       fileData = {
         adminChatId: this.baseConfig.telegramChatId,
         profiles: [
           {
-            id: "afonso",
-            username: "afonso",
-            name: "Afonso",
+            id: defaultId,
+            username: defaultId,
+            name: defaultName,
             passwordHash: "",
             chatId: this.baseConfig.telegramChatId,
             linkCode: generateLinkCode(),

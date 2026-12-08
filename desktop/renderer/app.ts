@@ -170,7 +170,7 @@ function syncAccountPopover(snap: DesktopSnapshot): void {
       linkSlot.dataset.linkCode = nextCode;
       linkSlot.innerHTML = nextCode
         ? `<div style="margin-top:10px;padding:8px 10px;border-radius:10px;background:var(--color-panel);border:1px solid var(--color-line);">
-            <div class="text-muted" style="font-size:11px;">Ligar Telegram (<span class="mono">@quantum_mexc_bot</span>):</div>
+            <div class="text-muted" style="font-size:11px;">Ligar Telegram (<span class="mono">@your_trading_bot</span>):</div>
             <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-top:5px;">
               <span class="mono selectable" style="font-size:12px;font-weight:600;">/link ${esc(nextCode)}</span>
               <button class="btn btn-sm" data-copy="/link ${esc(nextCode)}">Copiar</button>

@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="250" viewBox="0 0 1200 250" fill="none">
+  <rect x="1" y="1" width="1198" height="248" rx="18" fill="#090a0d" stroke="#27272a" stroke-width="1.5" />
+
+  <!-- Stage 1: MEXC Public API -->
+  <g transform="translate(36, 44)">
+    <rect x="0" y="0" width="248" height="162" rx="14" fill="#111319" stroke="#27272a" />
+    <rect x="16" y="16" width="84" height="20" rx="999" fill="#0ea5e9" fill-opacity="0.14" stroke="#0ea5e9" stroke-opacity="0.35" />
+    <text x="26" y="29.5" fill="#7dd3fc" font-family="JetBrains Mono, Consolas, monospace" font-size="10.5" font-weight="600">MARKET DATA</text>
+    <text x="16" y="62" fill="#fafafa" font-family="Inter, Segoe UI, sans-serif" font-size="16" font-weight="600">MEXC Futures Feed</text>
+    <text x="16" y="88" fill="#a1a1aa" font-family="JetBrains Mono, Consolas, monospace" font-size="11.5">BTC · ETH · SOL · XAU</text>
+    <text x="16" y="108" fill="#a1a1aa" font-family="JetBrains Mono, Consolas, monospace" font-size="11.5">NAS100 · SPX500</text>
+    <text x="16" y="138" fill="#71717a" font-family="Inter, Segoe UI, sans-serif" font-size="11.5">Public OHLCV + Funding + Spread</text>
+  </g>
+
+  <!-- Arrow 1 -> 2 -->
+  <path d="M 294 125 L 336 125" stroke="#52525b" stroke-width="2" stroke-linecap="round" />
+  <polygon points="342,125 334,120 334,130" fill="#10b981" />
+
+  <!-- Stage 2: 24/7 Cloud Engine -->
+  <g transform="translate(348, 30)">
+    <rect x="0" y="0" width="352" height="190" rx="14" fill="#111319" stroke="#10b981" stroke-opacity="0.45" />
+    <rect x="18" y="16" width="128" height="20" rx="999" fill="#10b981" fill-opacity="0.14" stroke="#10b981" stroke-opacity="0.4" />
+    <text x="28" y="29.5" fill="#6ee7b7" font-family="JetBrains Mono, Consolas, monospace" font-size="10.5" font-weight="600">24/7 CLOUD ENGINE</text>
+    <text x="18" y="62" fill="#fafafa" font-family="Inter, Segoe UI, sans-serif" font-size="17" font-weight="600">Node.js 22+ · SQLite Runner</text>
+    <text x="18" y="89" fill="#a1a1aa" font-family="Inter, Segoe UI, sans-serif" font-size="12.5">• Per-user isolated SQLite DB &amp; scrypt auth</text>
+    <text x="18" y="111" fill="#a1a1aa" font-family="Inter, Segoe UI, sans-serif" font-size="12.5">• 6 causal strategies (15m / 1h / 4h)</text>
+    <text x="18" y="133" fill="#a1a1aa" font-family="Inter, Segoe UI, sans-serif" font-size="12.5">• -15% throttle · -20% Kill-Switch · Sector cap</text>
+    <text x="18" y="163" fill="#71717a" font-family="JetBrains Mono, Consolas, monospace" font-size="11">REST API (:8787) + Telegram Long-Polling</text>
+  </g>
+
+  <!-- Arrows 2 -> 3 & 4 -->
+  <path d="M 710 92 L 772 78" stroke="#52525b" stroke-width="2" stroke-linecap="round" />
+  <polygon points="778,76 769,73 771,83" fill="#38bdf8" />
+  <path d="M 710 158 L 772 172" stroke="#52525b" stroke-width="2" stroke-linecap="round" />
+  <polygon points="778,174 771,167 769,177" fill="#10b981" />
+
+  <!-- Stage 3: Rust Tauri v2 Desktop App -->
+  <g transform="translate(784, 24)">
+    <rect x="0" y="0" width="380" height="94" rx="14" fill="#111319" stroke="#27272a" />
+    <rect x="16" y="14" width="110" height="18" rx="999" fill="#8b5cf6" fill-opacity="0.16" stroke="#8b5cf6" stroke-opacity="0.38" />
+    <text x="24" y="26.5" fill="#c4b5fd" font-family="JetBrains Mono, Consolas, monospace" font-size="10" font-weight="600">RUST + TAURI V2</text>
+    <text x="16" y="54" fill="#fafafa" font-family="Inter, Segoe UI, sans-serif" font-size="15.5" font-weight="600">Windows Desktop Terminal (~4.2 MB)</text>
+    <text x="16" y="76" fill="#a1a1aa" font-family="Inter, Segoe UI, sans-serif" font-size="11.5">TradingView, Candlesticks, Risk Sim, Auto-Updater</text>
+  </g>
+
+  <!-- Stage 4: Telegram Mobile Mirror -->
+  <g transform="translate(784, 132)">
+    <rect x="0" y="0" width="380" height="94" rx="14" fill="#111319" stroke="#27272a" />
+    <rect x="16" y="14" width="112" height="18" rx="999" fill="#0ea5e9" fill-opacity="0.16" stroke="#0ea5e9" stroke-opacity="0.38" />
+    <text x="24" y="26.5" fill="#7dd3fc" font-family="JetBrains Mono, Consolas, monospace" font-size="10" font-weight="600">TELEGRAM MOBILE</text>
+    <text x="16" y="54" fill="#fafafa" font-family="Inter, Segoe UI, sans-serif" font-size="15.5" font-weight="600">Bot Alerts &amp; Inline Keyboard Control</text>
+    <text x="16" y="76" fill="#a1a1aa" font-family="Inter, Segoe UI, sans-serif" font-size="11.5">/link Pairing · Trade Alerts · CSV · Emergency Kill</text>
+  </g>
+</svg>

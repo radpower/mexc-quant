@@ -126,7 +126,7 @@ export function fallbackSession(): PublicSessionInfo {
     hasAccountOnDevice: false,
     canCreateAccount: true,
     rememberMe: true,
-    serverUrl: "http://35.211.75.202:8787",
+    serverUrl: "http://127.0.0.1:8787",
     username: "",
   };
 }
