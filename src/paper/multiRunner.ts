@@ -1248,11 +1248,6 @@ export class MultiProfileRunner {
       },
     });
 
-    for (const rt of this.profilesByChat.values()) {
-      const view = this.buildStatusView(rt);
-      await this.telegram.sendMessageTo(rt.spec.chatId, view.text, view.keyboard);
-    }
-
     const stop = () => {
       console.log("\nShutting down Multi-Profile Bot gracefully...");
       this.shutdown();
