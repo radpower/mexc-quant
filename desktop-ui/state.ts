@@ -1,27 +1,49 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import type { FrontendAppState, PublicSessionInfo, UpdateState } from "./types.ts";
+import { t, type I18nKey } from "./i18n.ts";
+import type {
+  BacktestResponse,
+  FrontendAppState,
+  NewsResponse,
+  PreflightResponse,
+  PublicSessionInfo,
+  UpdateState,
+} from "./types.ts";
 
-export type TabId = "dashboard" | "positions" | "simulator" | "tradingview" | "telegram" | "settings";
+export type TabId =
+  | "dashboard"
+  | "positions"
+  | "simulator"
+  | "news"
+  | "tradingview"
+  | "telegram"
+  | "settings";
 export type ThemeId = "obsidian" | "graphite" | "frost";
 
 export const TAB_ORDER: TabId[] = [
   "dashboard",
   "positions",
   "simulator",
+  "news",
   "tradingview",
   "telegram",
   "settings",
 ];
-export const TAB_TITLES: Record<TabId, string> = {
-  dashboard: "Dashboard",
-  positions: "Posições & Histórico",
-  simulator: "Simulador de Risco",
-  tradingview: "TradingView",
-  telegram: "Telegram Bot",
-  settings: "Definições",
+
+const TAB_TITLE_KEYS: Record<TabId, I18nKey> = {
+  dashboard: "tab.dashboard",
+  positions: "tab.positions",
+  simulator: "tab.simulator",
+  news: "tab.news",
+  tradingview: "tab.tradingview",
+  telegram: "tab.telegram",
+  settings: "tab.settings",
 };
+
+export function getTabTitle(tab: TabId): string {
+  return t(TAB_TITLE_KEYS[tab]);
+}
 
 function loadInitialTheme(): ThemeId {
   const saved = localStorage.getItem("mexc-quant-theme");
@@ -40,6 +62,7 @@ export const state = {
   showAdvancedServer: false,
   accountPopoverOpen: false,
   theme: loadInitialTheme(),
+  privacyMode: localStorage.getItem("mexc-quant-privacy") === "on",
   app: null as FrontendAppState | null,
   updateBannerDismissed: false,
   updateBusy: null as "check" | "install" | null,
@@ -61,6 +84,18 @@ export const state = {
   feedFilter: "all" as "all" | "trades" | "system",
   tvSymbol: "BTC_USDT",
   tvInterval: "60",
+  newsLoading: false,
+  newsError: "",
+  newsData: null as NewsResponse | null,
+  newsFilter: "all",
+  btSymbol: "BTC_USDT",
+  btStrategy: "",
+  btDays: 30 as 30 | 90,
+  btLoading: false,
+  btError: "",
+  btResult: null as BacktestResponse | null,
+  preflightLoading: false,
+  preflightResult: null as PreflightResponse | null,
 };
 
 export function resetSessionState(): void {
@@ -71,6 +106,11 @@ export function resetSessionState(): void {
   state.accountPopoverOpen = false;
   state.activeTab = "dashboard";
   state.prevTabIdx = 0;
+  state.newsData = null;
+  state.newsError = "";
+  state.btResult = null;
+  state.btError = "";
+  state.preflightResult = null;
 }
 
 const win = getCurrentWindow();
@@ -107,6 +147,19 @@ export const backend = {
   installUpdate: () => invoke<{ ok: boolean; message: string }>("updater_install"),
   getCandles: (symbol: string, limit = 120) =>
     invoke<unknown>("bot_get_candles", { symbol, limit }),
+  getNews: (refresh = false) =>
+    invoke<NewsResponse>("bot_get_news", { refresh }),
+  runBacktest: (params: { symbol: string; strategyName: string; days: number }) =>
+    invoke<BacktestResponse>("bot_run_backtest", {
+      symbol: params.symbol,
+      strategyName: params.strategyName,
+      days: params.days,
+    }),
+  preflightLive: (params: { apiKey: string; apiSecret: string }) =>
+    invoke<PreflightResponse>("bot_preflight_live", {
+      apiKey: params.apiKey,
+      apiSecret: params.apiSecret,
+    }),
   notifyNative: (title: string, body: string) =>
     invoke<void>("notify_native", { title, body }),
   openExternalUrl: (url: string) => invoke<void>("open_external_url", { url }),

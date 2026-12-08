@@ -44,6 +44,24 @@ export interface CloudApiProfileAdapter {
     limit: number,
     timeframe: string
   ) => Promise<unknown>;
+  getNewsForProfile?: (profileId: string, forceRefresh: boolean) => Promise<unknown>;
+  managePriceAlertsForProfile?: (
+    profileId: string,
+    body: Record<string, unknown>
+  ) => unknown | Promise<unknown>;
+  setTradeNoteForProfile?: (
+    profileId: string,
+    tradeId: string,
+    note: string
+  ) => unknown | Promise<unknown>;
+  runBacktestForProfile?: (
+    profileId: string,
+    params: { symbol: string; strategyName: string; days: number }
+  ) => Promise<unknown>;
+  runLivePreflightForProfile?: (
+    profileId: string,
+    params: { apiKey: string; apiSecret: string }
+  ) => Promise<unknown>;
 }
 
 export function generateApiToken(): string {
@@ -154,7 +172,7 @@ export class CloudApiServer {
       const srv = http.createServer((req, res) => {
         void this.handleRequest(req, res);
       });
-      srv.requestTimeout = 15_000;
+      srv.requestTimeout = 30_000;
       srv.headersTimeout = 10_000;
       srv.on("error", reject);
       srv.listen(this.port, this.host, () => {
@@ -345,6 +363,104 @@ export class CloudApiServer {
           return sendJson(res, 400, { ok: false, error: err instanceof Error ? err.message : "Invalid JSON" });
         }
         return sendJson(res, 200, await this.adapter.updateProfileSettings(profileId, body));
+      }
+
+      if (method === "GET" && url.pathname === "/api/v1/news") {
+        if (!this.adapter.getNewsForProfile) {
+          return sendJson(res, 501, { ok: false, error: "News endpoint unavailable" });
+        }
+        const refresh = url.searchParams.get("refresh") === "1";
+        try {
+          return sendJson(res, 200, await this.adapter.getNewsForProfile(profileId, refresh));
+        } catch (err) {
+          return sendJson(res, 400, { ok: false, error: err instanceof Error ? err.message : String(err) });
+        }
+      }
+
+      if (method === "POST" && url.pathname === "/api/v1/alerts") {
+        if (!this.adapter.managePriceAlertsForProfile) {
+          return sendJson(res, 501, { ok: false, error: "Price alerts unavailable" });
+        }
+        let body: Record<string, unknown>;
+        try {
+          body = await readJsonBody(req);
+        } catch (err) {
+          return sendJson(res, 400, { ok: false, error: err instanceof Error ? err.message : "Invalid JSON" });
+        }
+        try {
+          return sendJson(res, 200, await this.adapter.managePriceAlertsForProfile(profileId, body));
+        } catch (err) {
+          return sendJson(res, 400, { ok: false, error: err instanceof Error ? err.message : String(err) });
+        }
+      }
+
+      if (method === "POST" && url.pathname === "/api/v1/trade-note") {
+        if (!this.adapter.setTradeNoteForProfile) {
+          return sendJson(res, 501, { ok: false, error: "Trade notes unavailable" });
+        }
+        let body: Record<string, unknown>;
+        try {
+          body = await readJsonBody(req);
+        } catch (err) {
+          return sendJson(res, 400, { ok: false, error: err instanceof Error ? err.message : "Invalid JSON" });
+        }
+        const tradeId = String(body.tradeId || "").trim();
+        const note = String(body.note ?? "");
+        if (!tradeId) {
+          return sendJson(res, 400, { ok: false, error: "Missing tradeId" });
+        }
+        return sendJson(res, 200, await this.adapter.setTradeNoteForProfile(profileId, tradeId, note));
+      }
+
+      if (method === "POST" && url.pathname === "/api/v1/backtest") {
+        if (!this.adapter.runBacktestForProfile) {
+          return sendJson(res, 501, { ok: false, error: "Backtest endpoint unavailable" });
+        }
+        let body: Record<string, unknown>;
+        try {
+          body = await readJsonBody(req);
+        } catch (err) {
+          return sendJson(res, 400, { ok: false, error: err instanceof Error ? err.message : "Invalid JSON" });
+        }
+        const symbol = String(body.symbol || "").trim().toUpperCase();
+        const strategyName = String(body.strategyName || "").trim();
+        const days = Number(body.days) === 90 ? 90 : 30;
+        if (!symbol || !strategyName) {
+          return sendJson(res, 400, { ok: false, error: "Missing symbol or strategyName" });
+        }
+        try {
+          return sendJson(
+            res,
+            200,
+            await this.adapter.runBacktestForProfile(profileId, { symbol, strategyName, days })
+          );
+        } catch (err) {
+          return sendJson(res, 400, { ok: false, error: err instanceof Error ? err.message : String(err) });
+        }
+      }
+
+      if (method === "POST" && url.pathname === "/api/v1/preflight-live") {
+        if (!this.adapter.runLivePreflightForProfile) {
+          return sendJson(res, 501, { ok: false, error: "Preflight endpoint unavailable" });
+        }
+        let body: Record<string, unknown>;
+        try {
+          body = await readJsonBody(req);
+        } catch (err) {
+          return sendJson(res, 400, { ok: false, error: err instanceof Error ? err.message : "Invalid JSON" });
+        }
+        try {
+          return sendJson(
+            res,
+            200,
+            await this.adapter.runLivePreflightForProfile(profileId, {
+              apiKey: String(body.apiKey || ""),
+              apiSecret: String(body.apiSecret || ""),
+            })
+          );
+        } catch (err) {
+          return sendJson(res, 400, { ok: false, error: err instanceof Error ? err.message : String(err) });
+        }
       }
 
       return sendJson(res, 404, { ok: false, error: "Not found" });

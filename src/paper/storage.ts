@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import type { ClosedTrade, Position, Side } from "../types.ts";
+import type { ClosedTrade, Position, PriceAlert, Side } from "../types.ts";
 
 export interface BotStateRow {
   cash: number;
@@ -162,6 +162,61 @@ export class PaperStorage {
         "INSERT INTO kv_meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value"
       )
       .run(key, value);
+  }
+
+  getPriceAlerts(): PriceAlert[] {
+    const raw = this.getMeta("price_alerts");
+    if (!raw) return [];
+    try {
+      const parsed: unknown = JSON.parse(raw);
+      if (!Array.isArray(parsed)) return [];
+      return parsed.filter(
+        (item): item is PriceAlert =>
+          Boolean(item) &&
+          typeof item === "object" &&
+          typeof (item as PriceAlert).id === "string" &&
+          typeof (item as PriceAlert).symbol === "string" &&
+          ((item as PriceAlert).direction === "above" ||
+            (item as PriceAlert).direction === "below") &&
+          Number.isFinite((item as PriceAlert).targetPrice)
+      );
+    } catch {
+      return [];
+    }
+  }
+
+  savePriceAlerts(alerts: PriceAlert[]): void {
+    this.setMeta("price_alerts", JSON.stringify(alerts.slice(0, 50)));
+  }
+
+  getTradeNotes(): Record<string, string> {
+    const raw = this.getMeta("trade_notes");
+    if (!raw) return {};
+    try {
+      const parsed: unknown = JSON.parse(raw);
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+      const out: Record<string, string> = {};
+      for (const [k, v] of Object.entries(parsed)) {
+        if (typeof v === "string" && v.trim()) out[k] = v;
+      }
+      return out;
+    } catch {
+      return {};
+    }
+  }
+
+  setTradeNote(tradeId: string, note: string): Record<string, string> {
+    const cleanId = tradeId.trim();
+    if (!cleanId) return this.getTradeNotes();
+    const notes = this.getTradeNotes();
+    const cleanNote = note.trim().slice(0, 280);
+    if (!cleanNote) {
+      delete notes[cleanId];
+    } else {
+      notes[cleanId] = cleanNote;
+    }
+    this.setMeta("trade_notes", JSON.stringify(notes));
+    return notes;
   }
 
   getState(): BotStateRow {

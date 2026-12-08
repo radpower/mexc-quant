@@ -1,17 +1,204 @@
-import { esc, exitLabel, fmtDate, fmtMoney, fmtPrice } from "../format.ts";
+import { esc, exitLabel, fmtDate, fmtMoney, fmtPrice, shortSym } from "../format.ts";
+import { t } from "../i18n.ts";
 import { state } from "../state.ts";
 import { buildPnlCalendarHtml, patchPnlCalendar } from "./analytics.ts";
 import type { CloudSnapshot } from "../types.ts";
+
+const ALL_SYMBOLS = ["BTC_USDT", "ETH_USDT", "SOL_USDT", "XAU_USDT", "NAS100_USDT", "SPX500_USDT"];
 
 function fmtFunding(v: number): string {
   const val = Math.abs(v) < 0.005 ? 0 : -v;
   return `${val > 0 ? "+" : ""}${val.toFixed(2)}`;
 }
 
+function buildAssetAnalyticsHtml(snap: CloudSnapshot): string {
+  const trades = snap.closedTrades;
+  if (trades.length === 0) {
+    return `
+      <div class="card" id="assetAnalyticsCard" style="margin-bottom:14px;">
+        <div class="card-header">
+          <div class="card-title">${esc(t("asset.title"))}</div>
+        </div>
+        <div class="feed-empty" style="padding:18px 8px;">${esc(t("asset.noTrades"))}</div>
+      </div>`;
+  }
+
+  const bySym = new Map<string, { pnl: number; count: number; wins: number }>();
+  const byHour = new Map<number, { pnl: number; count: number }>();
+  let winStreak = 0;
+  let lossStreak = 0;
+  let curWin = 0;
+  let curLoss = 0;
+  let sumR = 0;
+
+  const chrono = trades.slice().sort((a, b) => a.exitTime - b.exitTime);
+  for (const tr of chrono) {
+    const s = bySym.get(tr.symbol) ?? { pnl: 0, count: 0, wins: 0 };
+    s.pnl += tr.netPnlUsdt;
+    s.count += 1;
+    if (tr.netPnlUsdt >= 0) s.wins += 1;
+    bySym.set(tr.symbol, s);
+
+    const hr = new Date(tr.entryTime).getUTCHours();
+    const hRec = byHour.get(hr) ?? { pnl: 0, count: 0 };
+    hRec.pnl += tr.netPnlUsdt;
+    hRec.count += 1;
+    byHour.set(hr, hRec);
+
+    sumR += tr.rMultiple;
+    if (tr.netPnlUsdt >= 0) {
+      curWin += 1;
+      curLoss = 0;
+      if (curWin > winStreak) winStreak = curWin;
+    } else {
+      curLoss += 1;
+      curWin = 0;
+      if (curLoss > lossStreak) lossStreak = curLoss;
+    }
+  }
+
+  let bestHour = 0;
+  let bestHourPnl = -Infinity;
+  for (const [hr, rec] of byHour.entries()) {
+    if (rec.pnl > bestHourPnl) {
+      bestHourPnl = rec.pnl;
+      bestHour = hr;
+    }
+  }
+
+  const rows = Array.from(bySym.entries()).sort((a, b) => b[1].pnl - a[1].pnl);
+  const maxAbs = Math.max(0.01, ...rows.map(([, r]) => Math.abs(r.pnl)));
+  const barsHtml = rows
+    .map(([sym, r]) => {
+      const pct = Math.max(6, Math.round((Math.abs(r.pnl) / maxAbs) * 100));
+      const wr = r.count > 0 ? Math.round((r.wins / r.count) * 100) : 0;
+      const cls = r.pnl >= 0 ? "ok" : "bad";
+      return `
+        <div class="asset-bar-row">
+          <div class="asset-bar-head">
+            <span class="brand" style="font-weight:600;">${esc(shortSym(sym))}</span>
+            <span class="mono text-muted" style="font-size:11px;">${esc(t("asset.trades", { n: r.count, wr }))}</span>
+            <span class="mono money-val ${r.pnl >= 0 ? "text-ok" : "text-bad"}" style="font-weight:600;margin-left:auto;">${fmtMoney(r.pnl, true)} USDT</span>
+          </div>
+          <div class="asset-bar-track">
+            <div class="asset-bar-fill ${cls}" style="width:${pct}%"></div>
+          </div>
+        </div>`;
+    })
+    .join("");
+
+  const avgR = trades.length > 0 ? sumR / trades.length : 0;
+
+  return `
+    <div class="card" id="assetAnalyticsCard" style="margin-bottom:14px;">
+      <div class="card-header">
+        <div class="card-title">${esc(t("asset.title"))}</div>
+        <span class="badge mono">${trades.length} trades</span>
+      </div>
+      <div class="asset-analytics-grid">
+        <div class="asset-bars-col">${barsHtml}</div>
+        <div class="asset-kpis-col">
+          <div class="sim-stat">
+            <div class="label-sm">${esc(t("asset.bestHour"))}</div>
+            <div class="mono sim-val text-ok">${String(bestHour).padStart(2, "0")}:00 UTC</div>
+          </div>
+          <div class="sim-stat">
+            <div class="label-sm">${esc(t("asset.avgR"))}</div>
+            <div class="mono sim-val ${avgR >= 0 ? "text-ok" : "text-bad"}">${avgR >= 0 ? "+" : ""}${avgR.toFixed(2)}R</div>
+          </div>
+          <div class="sim-stat">
+            <div class="label-sm">${esc(t("asset.winStreak"))}</div>
+            <div class="mono sim-val text-ok">${winStreak}</div>
+          </div>
+          <div class="sim-stat">
+            <div class="label-sm">${esc(t("asset.lossStreak"))}</div>
+            <div class="mono sim-val text-bad">${lossStreak}</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function buildPriceAlertsHtml(snap: CloudSnapshot): string {
+  const alerts = snap.priceAlerts ?? [];
+  const activeCount = alerts.filter((a) => !a.triggeredAt).length;
+  const priceMap = new Map(snap.markets.map((m) => [m.symbol, m.lastPrice]));
+  const syms = snap.config.symbols.length ? snap.config.symbols : ALL_SYMBOLS;
+
+  const optsHtml = syms
+    .map((s) => `<option value="${esc(s)}">${esc(shortSym(s))}</option>`)
+    .join("");
+
+  const listHtml =
+    alerts.length === 0
+      ? `<div class="feed-empty" style="padding:14px 6px;">${esc(t("alerts.empty"))}</div>`
+      : `<div class="alerts-list">
+          ${alerts
+            .map((a) => {
+              const curPrice = priceMap.get(a.symbol) ?? 0;
+              const condOp = a.direction === "above" ? ">=" : "<=";
+              let statusHtml = "";
+              if (a.triggeredAt) {
+                statusHtml = `<span class="badge badge-warn">${esc(t("alerts.triggered", { price: fmtPrice(a.triggeredPrice ?? a.targetPrice) }))}</span>`;
+              } else if (curPrice > 0) {
+                const distPct = ((a.targetPrice - curPrice) / curPrice) * 100;
+                const sign = distPct >= 0 ? "+" : "";
+                statusHtml = `<span class="badge mono">${esc(t("alerts.away", { pct: `${sign}${distPct.toFixed(2)}%` }))}</span>`;
+              }
+              return `
+                <div class="alert-row">
+                  <div class="alert-row-main">
+                    <span class="brand" style="font-weight:600;">${esc(shortSym(a.symbol))}</span>
+                    <span class="mono badge ${a.direction === "above" ? "badge-ok" : "badge-bad"}">${condOp} ${fmtPrice(a.targetPrice)}</span>
+                    ${a.note ? `<span class="text-muted" style="font-size:12px;">${esc(a.note)}</span>` : ""}
+                  </div>
+                  <div class="alert-row-right">
+                    ${statusHtml}
+                    <button class="btn btn-sm btn-danger" data-delete-alert="${esc(a.id)}" title="${esc(t("common.delete"))}">✕</button>
+                  </div>
+                </div>`;
+            })
+            .join("")}
+        </div>`;
+
+  return `
+    <div class="card" id="priceAlertsCard" style="margin-bottom:14px;">
+      <div class="card-header">
+        <div class="card-title">${esc(t("alerts.title"))}</div>
+        <span class="badge badge-ok mono">${esc(t("alerts.badge", { n: activeCount }))}</span>
+      </div>
+      <div class="alert-form-grid">
+        <div class="field">
+          <label for="alertSymbol">${esc(t("alerts.asset"))}</label>
+          <select id="alertSymbol" class="select mono">${optsHtml}</select>
+        </div>
+        <div class="field">
+          <label for="alertDir">${esc(t("alerts.condition"))}</label>
+          <select id="alertDir" class="select">
+            <option value="above">${esc(t("alerts.above"))}</option>
+            <option value="below">${esc(t("alerts.below"))}</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="alertPrice">${esc(t("alerts.target"))}</label>
+          <input id="alertPrice" type="number" step="any" min="0" class="input mono" placeholder="0.00" />
+        </div>
+        <div class="field">
+          <label for="alertNote">${esc(t("alerts.note"))}</label>
+          <input id="alertNote" class="input" placeholder="${esc(t("alerts.notePh"))}" maxlength="120" />
+        </div>
+        <button class="btn btn-primary" style="height:36px;" data-action="addPriceAlert">${esc(t("alerts.add"))}</button>
+      </div>
+      <div id="priceAlertsList" style="margin-top:12px;">${listHtml}</div>
+    </div>
+  `;
+}
+
 function buildOpenRows(snap: CloudSnapshot): string {
   const list = snap.openPositionsWithMark;
   if (list.length === 0) {
-    return `<tr><td colspan="9" style="text-align:center;color:var(--color-faint);padding:24px;">Sem posições abertas de momento.</td></tr>`;
+    return `<tr><td colspan="9" style="text-align:center;color:var(--color-faint);padding:24px;">${esc(t("pos.noneOpen"))}</td></tr>`;
   }
   return list
     .map(
@@ -23,9 +210,9 @@ function buildOpenRows(snap: CloudSnapshot): string {
         <td class="mono">${fmtPrice(p.markPrice)}</td>
         <td class="mono">${fmtPrice(p.stopLoss)}</td>
         <td class="mono">${p.takeProfit > 0 ? fmtPrice(p.takeProfit) : "Trailing"}</td>
-        <td class="mono">${fmtMoney(p.notional)}</td>
-        <td class="mono ${p.unrealizedPnl >= 0 ? "text-ok" : "text-bad"}" style="font-weight:600;">${fmtMoney(p.unrealizedPnl, true)}</td>
-        <td><button class="btn btn-danger btn-sm" data-close-symbol="${esc(p.symbol)}">Fechar</button></td>
+        <td class="mono money-val">${fmtMoney(p.notional)}</td>
+        <td class="mono money-val ${p.unrealizedPnl >= 0 ? "text-ok" : "text-bad"}" style="font-weight:600;">${fmtMoney(p.unrealizedPnl, true)}</td>
+        <td><button class="btn btn-danger btn-sm" data-close-symbol="${esc(p.symbol)}">${esc(t("pos.closeBtn"))}</button></td>
       </tr>`
     )
     .join("");
@@ -33,37 +220,46 @@ function buildOpenRows(snap: CloudSnapshot): string {
 
 function buildClosedRows(snap: CloudSnapshot): string {
   const list = snap.closedTrades;
+  const notes = snap.tradeNotes ?? {};
   if (list.length === 0) {
-    return `<tr><td colspan="8" style="text-align:center;color:var(--color-faint);padding:24px;">Sem histórico de trades ainda.</td></tr>`;
+    return `<tr><td colspan="9" style="text-align:center;color:var(--color-faint);padding:24px;">${esc(t("pos.noneClosed"))}</td></tr>`;
   }
   return list
-    .map(
-      (t) => `
+    .map((tr) => {
+      const note = notes[tr.id] ?? "";
+      const noteBtn = note
+        ? `<button class="note-pill" data-edit-note="${esc(tr.id)}" title="${esc(note)}">${esc(note.slice(0, 26))}${note.length > 26 ? "…" : ""}</button>`
+        : `<button class="btn btn-sm" data-edit-note="${esc(tr.id)}">${esc(t("pos.noteAdd"))}</button>`;
+      return `
       <tr>
-        <td class="mono text-muted">${fmtDate(t.exitTime)}</td>
-        <td class="brand" style="font-weight:600;">${esc(t.symbol)}</td>
-        <td><span class="badge ${t.side === "LONG" ? "badge-ok" : "badge-bad"}">${t.side} ${t.leverage}x</span></td>
-        <td class="mono">${fmtPrice(t.entryPrice)} → ${fmtPrice(t.exitPrice)}</td>
-        <td class="mono text-muted">-${t.feesUsdt.toFixed(2)} / ${fmtFunding(t.fundingUsdt)}</td>
-        <td class="mono ${t.netPnlUsdt >= 0 ? "text-ok" : "text-bad"}" style="font-weight:600;">${fmtMoney(t.netPnlUsdt, true)}</td>
-        <td class="mono ${t.rMultiple >= 0 ? "text-ok" : "text-bad"}">${t.rMultiple >= 0 ? "+" : ""}${t.rMultiple.toFixed(2)}R</td>
-        <td><span class="badge">${esc(exitLabel(t.exitReason))}</span></td>
-      </tr>`
-    )
+        <td class="mono text-muted">${fmtDate(tr.exitTime)}</td>
+        <td class="brand" style="font-weight:600;">${esc(tr.symbol)}</td>
+        <td><span class="badge ${tr.side === "LONG" ? "badge-ok" : "badge-bad"}">${tr.side} ${tr.leverage}x</span></td>
+        <td class="mono">${fmtPrice(tr.entryPrice)} → ${fmtPrice(tr.exitPrice)}</td>
+        <td class="mono money-val text-muted">-${tr.feesUsdt.toFixed(2)} / ${fmtFunding(tr.fundingUsdt)}</td>
+        <td class="mono money-val ${tr.netPnlUsdt >= 0 ? "text-ok" : "text-bad"}" style="font-weight:600;">${fmtMoney(tr.netPnlUsdt, true)}</td>
+        <td class="mono ${tr.rMultiple >= 0 ? "text-ok" : "text-bad"}">${tr.rMultiple >= 0 ? "+" : ""}${tr.rMultiple.toFixed(2)}R</td>
+        <td><span class="badge">${esc(exitLabel(tr.exitReason))}</span></td>
+        <td>${noteBtn}</td>
+      </tr>`;
+    })
     .join("");
 }
 
 function renderPositionsInner(snap: CloudSnapshot): string {
   return `
+    ${buildAssetAnalyticsHtml(snap)}
+    ${buildPriceAlertsHtml(snap)}
+
     <div class="card" style="margin-bottom:14px;">
       <div class="card-header">
-        <div id="openPosTitle" class="card-title">Posições Abertas (${snap.openPositionsWithMark.length}/${snap.config.risk.maxConcurrentPositions})</div>
-        <button class="btn btn-sm" data-action="cycleNow" ${state.isRefreshing ? "disabled" : ""}>Atualizar Preços</button>
+        <div id="openPosTitle" class="card-title">${esc(t("pos.openTitle", { open: snap.openPositionsWithMark.length, max: snap.config.risk.maxConcurrentPositions }))}</div>
+        <button class="btn btn-sm" data-action="cycleNow" ${state.isRefreshing ? "disabled" : ""}>${esc(t("pos.refreshPrices"))}</button>
       </div>
       <div class="table-wrap">
         <table class="data-table">
           <thead>
-            <tr><th>Ativo</th><th>Lado</th><th>Entrada</th><th>Atual</th><th>Stop Loss</th><th>Take Profit</th><th>Notional</th><th>uPnL</th><th>Ação</th></tr>
+            <tr><th>${esc(t("pos.col.asset"))}</th><th>${esc(t("pos.col.side"))}</th><th>${esc(t("pos.col.entry"))}</th><th>${esc(t("pos.col.mark"))}</th><th>${esc(t("pos.col.sl"))}</th><th>${esc(t("pos.col.tp"))}</th><th>${esc(t("pos.col.notional"))}</th><th>${esc(t("pos.col.upnl"))}</th><th>${esc(t("pos.col.action"))}</th></tr>
           </thead>
           <tbody id="openPositionsBody">${buildOpenRows(snap)}</tbody>
         </table>
@@ -72,13 +268,13 @@ function renderPositionsInner(snap: CloudSnapshot): string {
 
     <div class="card">
       <div class="card-header">
-        <div id="closedTradesTitle" class="card-title">Histórico (${snap.closedTrades.length})</div>
-        <button class="btn btn-primary btn-sm" data-action="exportCsv">Exportar CSV</button>
+        <div id="closedTradesTitle" class="card-title">${esc(t("pos.historyTitle", { count: snap.closedTrades.length }))}</div>
+        <button class="btn btn-primary btn-sm" data-action="exportCsv">${esc(t("pos.exportCsv"))}</button>
       </div>
       <div class="table-wrap">
         <table class="data-table">
           <thead>
-            <tr><th>Fecho (UTC)</th><th>Ativo</th><th>Lado</th><th>Entrada → Saída</th><th>Taxas / Fund</th><th>PnL Líquido</th><th>R-Mult</th><th>Motivo</th></tr>
+            <tr><th>${esc(t("pos.col.exitTime"))}</th><th>${esc(t("pos.col.asset"))}</th><th>${esc(t("pos.col.side"))}</th><th>${esc(t("pos.col.entryExit"))}</th><th>${esc(t("pos.col.feesFund"))}</th><th>${esc(t("pos.col.netPnl"))}</th><th>${esc(t("pos.col.rMult"))}</th><th>${esc(t("pos.col.reason"))}</th><th>${esc(t("pos.col.journal"))}</th></tr>
           </thead>
           <tbody id="closedTradesBody">${buildClosedRows(snap)}</tbody>
         </table>
@@ -92,13 +288,30 @@ export function patchPositionsInPlace(snap: CloudSnapshot): boolean {
   const openBody = document.getElementById("openPositionsBody");
   const closedTitle = document.getElementById("closedTradesTitle");
   const closedBody = document.getElementById("closedTradesBody");
+  const assetCard = document.getElementById("assetAnalyticsCard");
+  const alertsListEl = document.getElementById("priceAlertsList");
   if (!openTitle || !openBody || !closedTitle || !closedBody) return false;
 
-  openTitle.textContent = `Posições Abertas (${snap.openPositionsWithMark.length}/${snap.config.risk.maxConcurrentPositions})`;
+  openTitle.textContent = t("pos.openTitle", {
+    open: snap.openPositionsWithMark.length,
+    max: snap.config.risk.maxConcurrentPositions,
+  });
   openBody.innerHTML = buildOpenRows(snap);
-  closedTitle.textContent = `Histórico (${snap.closedTrades.length})`;
+  closedTitle.textContent = t("pos.historyTitle", { count: snap.closedTrades.length });
   closedBody.innerHTML = buildClosedRows(snap);
   patchPnlCalendar(snap);
+
+  if (assetCard) {
+    const tmp = document.createElement("div");
+    tmp.innerHTML = buildAssetAnalyticsHtml(snap);
+    if (tmp.firstElementChild) assetCard.replaceWith(tmp.firstElementChild);
+  }
+  if (alertsListEl) {
+    const tmp = document.createElement("div");
+    tmp.innerHTML = buildPriceAlertsHtml(snap);
+    const nextList = tmp.querySelector("#priceAlertsList");
+    if (nextList) alertsListEl.innerHTML = nextList.innerHTML;
+  }
   return true;
 }
 

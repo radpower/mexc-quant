@@ -1,4 +1,5 @@
 import { esc, fmtPrice, shortSym } from "./format.ts";
+import { t } from "./i18n.ts";
 import { backend, state } from "./state.ts";
 
 interface Candle {
@@ -107,12 +108,12 @@ export async function openCandleModal(symbol: string): Promise<void> {
     <div class="candle-card">
       <div class="candle-head">
         <div>
-          <div class="brand" style="font-size:16px;font-weight:600;">${esc(short)} <span class="text-muted" style="font-size:12px;font-weight:500;">· Velas 1h</span></div>
-          <div id="candleReadout" class="mono candle-readout">A carregar velas…</div>
+          <div class="brand" style="font-size:16px;font-weight:600;">${esc(short)} <span class="text-muted" style="font-size:12px;font-weight:500;">${esc(t("candle.timeframe"))}</span></div>
+          <div id="candleReadout" class="mono candle-readout">${esc(t("candle.loading"))}</div>
         </div>
-        <button class="win-btn" data-candle-close title="Fechar (Esc)">✕</button>
+        <button class="win-btn" data-candle-close title="${esc(t("common.close"))} (Esc)">✕</button>
       </div>
-      <div id="candleBody" class="candle-body"><div class="candle-loading"><span class="spinner"></span> A carregar…</div></div>
+      <div id="candleBody" class="candle-body"><div class="candle-loading"><span class="spinner"></span> ${esc(t("candle.loading"))}</div></div>
       <div id="candleLegend" class="candle-legend"></div>
     </div>`;
   requestAnimationFrame(() => modal.classList.add("open"));
@@ -123,7 +124,7 @@ export async function openCandleModal(symbol: string): Promise<void> {
   } catch (err) {
     if (my !== reqId) return;
     const body = document.getElementById("candleBody");
-    if (body) body.innerHTML = `<div class="candle-loading text-bad">Não foi possível carregar as velas: ${esc(String(err))}</div>`;
+    if (body) body.innerHTML = `<div class="candle-loading text-bad">${esc(t("candle.failed", { err: String(err) }))}</div>`;
     return;
   }
   if (my !== reqId) return;
@@ -132,7 +133,7 @@ export async function openCandleModal(symbol: string): Promise<void> {
   const body = document.getElementById("candleBody");
   if (!body) return;
   if (candles.length < 2) {
-    body.innerHTML = `<div class="candle-loading text-muted">Sem dados de velas disponíveis para ${esc(short)}.</div>`;
+    body.innerHTML = `<div class="candle-loading text-muted">${esc(t("candle.empty", { sym: short }))}</div>`;
     return;
   }
 
@@ -153,7 +154,7 @@ export async function openCandleModal(symbol: string): Promise<void> {
     const entry = num(op.entryPrice);
     const sl = num(op.stopLoss);
     const tp = num(op.takeProfit);
-    if (entry > 0) levels.push({ label: `Entrada ${side}`, price: entry, color: "#7aa2ff" });
+    if (entry > 0) levels.push({ label: t("candle.entry", { side }), price: entry, color: "#7aa2ff" });
     if (sl > 0) levels.push({ label: "Stop Loss", price: sl, color: "#f08a8f" });
     if (tp > 0) levels.push({ label: "Take Profit", price: tp, color: "#7fe3c4" });
     const et = normTs(num(op.entryTime));
@@ -283,7 +284,7 @@ export async function openCandleModal(symbol: string): Promise<void> {
   if (legend) {
     legend.innerHTML =
       legendItems ||
-      `<span class="text-muted" style="font-size:12px;">Sem posição aberta nem trades recentes em ${esc(short)}.</span>`;
+      `<span class="text-muted" style="font-size:12px;">${esc(t("candle.empty", { sym: short }))}</span>`;
   }
 
   const readout = document.getElementById("candleReadout");

@@ -1,10 +1,11 @@
 import { esc, fmtBytesMb, ICONS } from "./format.ts";
+import { t } from "./i18n.ts";
 import { state } from "./state.ts";
 
 export function syncUpdateUi(): void {
   const upd = state.app?.updater;
   if (!upd) return;
-  const verText = upd.currentVersion ? `v${upd.currentVersion}` : "v2.0.0";
+  const verText = upd.currentVersion ? `v${upd.currentVersion}` : "v3.0.0";
 
   const authVer = document.getElementById("authVersionTag");
   if (authVer) authVer.textContent = `${verText} · Cloud 24/7`;
@@ -14,14 +15,14 @@ export function syncUpdateUi(): void {
       upd.status === "downloading" ||
       upd.status === "installing") &&
     upd.latestVersion
-      ? `<button class="update-pill" data-action="showUpdateBanner" title="Nova versão disponível">
+      ? `<button class="update-pill" data-action="showUpdateBanner" title="${esc(t("notif.newVer"))}">
           <span class="status-dot ok" style="width:6px;height:6px;"></span>
           <span>${esc(
             upd.status === "downloading"
-              ? `A atualizar ${upd.progressPct}%`
+              ? t("upd.downloadingPct", { pct: upd.progressPct })
               : upd.status === "installing"
-              ? "A instalar..."
-              : `Atualizar v${upd.latestVersion}`
+              ? t("upd.installing")
+              : t("upd.updatePill", { ver: upd.latestVersion })
           )}</span>
         </button>`
       : "";
@@ -44,20 +45,24 @@ export function syncUpdateUi(): void {
   };
   const spin = `<span class="spinner"></span> `;
   const settingsCheck = document.getElementById("settingsCheckBtn");
-  setBtn(settingsCheck, checking ? `${spin}A verificar…` : "Verificar Atualizações", checking || working);
+  setBtn(settingsCheck, checking ? `${spin}${esc(t("upd.checking"))}` : esc(t("set.checkUpdates")), checking || working);
   const settingsInstall = document.getElementById("settingsInstallBtn") as HTMLButtonElement | null;
   if (settingsInstall) {
     settingsInstall.hidden = !(upd.status === "available" || upd.status === "error" || working) || !upd.latestVersion;
-    setBtn(settingsInstall, working ? `${spin}A atualizar…` : `Atualizar Agora (v${esc(upd.latestVersion || "")})`, working);
+    setBtn(
+      settingsInstall,
+      working ? `${spin}${esc(t("upd.updating"))}` : esc(t("upd.installVer", { ver: upd.latestVersion || "" })),
+      working
+    );
   }
   if (popVerBtn) {
     setBtn(
       popVerBtn,
       checking
-        ? `${spin}A verificar atualizações…`
+        ? `${spin}${esc(t("upd.checkFull"))}`
         : upd.status === "available" && upd.latestVersion
-        ? `Nova versão v${esc(upd.latestVersion)} disponível!`
-        : `Verificar Atualizações (${esc(verText)})`,
+        ? esc(t("upd.newAvail", { ver: upd.latestVersion }))
+        : esc(t("upd.checkTitle", { ver: verText })),
       checking || working
     );
   }
@@ -69,16 +74,16 @@ export function syncUpdateUi(): void {
   if (settingsVer) {
     settingsVer.textContent =
       upd.status === "available" && upd.latestVersion
-        ? `Versão atual ${verText} · Nova versão v${upd.latestVersion} disponível`
+        ? t("upd.st.avail", { cur: verText, lat: upd.latestVersion })
         : upd.status === "checking"
-        ? `Versão atual ${verText} · A verificar GitHub...`
+        ? t("upd.st.check", { cur: verText })
         : upd.status === "up-to-date"
-        ? `Versão atual ${verText} · Estás na versão mais recente`
+        ? t("upd.st.latest", { cur: verText })
         : upd.status === "downloading" || upd.status === "installing"
-        ? `Versão atual ${verText} · A atualizar para v${upd.latestVersion ?? ""}…`
+        ? t("upd.st.dl", { cur: verText, lat: upd.latestVersion ?? "" })
         : upd.status === "error"
-        ? `Versão atual ${verText} · Erro: ${upd.error ?? "desconhecido"}`
-        : `Versão atual ${verText} · Atualizações automáticas via GitHub`;
+        ? t("upd.st.err", { cur: verText, err: upd.error ?? "?" })
+        : t("upd.st.idle", { cur: verText });
   }
 
   let banner = document.getElementById("updateBanner");
@@ -116,13 +121,13 @@ export function syncUpdateUi(): void {
         : fmtBytesMb(upd.downloadedBytes);
     banner.innerHTML = `
       <div class="update-banner-head">
-        <span class="badge badge-ok">A DESCARREGAR v${esc(upd.latestVersion || "")}</span>
+        <span class="badge badge-ok">${esc(t("upd.banner.dlBadge", { ver: upd.latestVersion || "" }))}</span>
         <span class="mono text-ok" style="font-size:11.5px;font-weight:600;">${upd.progressPct}%</span>
       </div>
-      <div class="update-banner-title">A preparar a nova versão...</div>
+      <div class="update-banner-title">${esc(t("upd.banner.dlTitle"))}</div>
       <div class="update-banner-progress">
         <div class="update-banner-meta mono">
-          <span>${esc(upd.assetName || "Instalador")}</span>
+          <span>${esc(upd.assetName || "Installer")}</span>
           <span>${esc(sizeText)}</span>
         </div>
         <div class="meter-track" style="margin-top:4px;">
@@ -131,7 +136,7 @@ export function syncUpdateUi(): void {
       </div>
       <div class="update-banner-actions">
         <button class="btn btn-primary btn-sm" style="flex:1;" disabled>
-          <span class="spinner"></span> A descarregar...
+          <span class="spinner"></span> ${esc(t("upd.banner.dlBtn"))}
         </button>
       </div>
     `;
@@ -141,10 +146,10 @@ export function syncUpdateUi(): void {
   if (upd.status === "installing") {
     banner.innerHTML = `
       <div class="update-banner-head">
-        <span class="badge badge-ok">A INSTALAR · 100%</span>
+        <span class="badge badge-ok">${esc(t("upd.banner.instBadge"))}</span>
       </div>
-      <div class="update-banner-title">A atualizar para v${esc(upd.latestVersion || "")}</div>
-      <div class="update-banner-desc">A app vai fechar, instalar e reabrir automaticamente dentro de segundos.</div>
+      <div class="update-banner-title">${esc(t("upd.banner.instTitle", { ver: upd.latestVersion || "" }))}</div>
+      <div class="update-banner-desc">${esc(t("upd.banner.instDesc"))}</div>
       <div class="update-banner-progress">
         <div class="meter-track" style="margin-top:6px;">
           <div class="meter-fill" style="width:100%"></div>
@@ -157,14 +162,14 @@ export function syncUpdateUi(): void {
   if (upd.status === "error") {
     banner.innerHTML = `
       <div class="update-banner-head">
-        <span class="badge badge-bad">ATUALIZAÇÃO</span>
-        <button class="win-btn" style="width:24px;height:24px;" data-action="dismissUpdate" title="Fechar">${ICONS.close}</button>
+        <span class="badge badge-bad">${esc(t("upd.banner.errBadge"))}</span>
+        <button class="win-btn" style="width:24px;height:24px;" data-action="dismissUpdate" title="${esc(t("common.close"))}">${ICONS.close}</button>
       </div>
-      <div class="update-banner-title">Não foi possível atualizar agora</div>
-      <div class="update-banner-desc">${esc(upd.error || "Erro desconhecido.")}</div>
+      <div class="update-banner-title">${esc(t("upd.st.err", { cur: verText, err: "" }))}</div>
+      <div class="update-banner-desc">${esc(upd.error || "Unknown error.")}</div>
       <div class="update-banner-actions">
-        <button class="btn btn-primary btn-sm" style="flex:1;" data-action="installUpdate">Tentar Novamente</button>
-        <button class="btn btn-sm" data-action="openReleasePage">Abrir GitHub</button>
+        <button class="btn btn-primary btn-sm" style="flex:1;" data-action="installUpdate">${esc(t("dash.retryNow"))}</button>
+        <button class="btn btn-sm" data-action="openReleasePage">GitHub</button>
       </div>
     `;
     return;
@@ -172,19 +177,19 @@ export function syncUpdateUi(): void {
 
   banner.innerHTML = `
     <div class="update-banner-head">
-      <span class="badge badge-ok">NOVA VERSÃO · v${esc(upd.latestVersion || "")}</span>
-      <button class="win-btn" style="width:24px;height:24px;" data-action="dismissUpdate" title="Mais tarde">${ICONS.close}</button>
+      <span class="badge badge-ok">v${esc(upd.latestVersion || "")}</span>
+      <button class="win-btn" style="width:24px;height:24px;" data-action="dismissUpdate" title="${esc(t("common.close"))}">${ICONS.close}</button>
     </div>
-    <div class="update-banner-title">Atualização pronta a instalar</div>
+    <div class="update-banner-title">${esc(t("upd.newAvail", { ver: upd.latestVersion || "" }))}</div>
     <div class="update-banner-desc">${esc(
       firstNoteLine ||
-        `Nova versão v${upd.latestVersion} disponível (tens ${verText}). Clica para atualizar automaticamente.`
+        t("upd.st.avail", { cur: verText, lat: upd.latestVersion || "" })
     )}</div>
     <div class="update-banner-actions">
       <button class="btn btn-primary btn-sm" style="flex:1;height:33px;" data-action="installUpdate">
-        Atualizar Agora
+        ${esc(t("set.installNow"))}
       </button>
-      <button class="btn btn-sm" style="height:33px;" data-action="dismissUpdate">Mais tarde</button>
+      <button class="btn btn-sm" style="height:33px;" data-action="dismissUpdate">${esc(t("common.close"))}</button>
     </div>
   `;
 }

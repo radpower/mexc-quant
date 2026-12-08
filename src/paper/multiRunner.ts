@@ -1,13 +1,17 @@
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { ALLOWED_SYMBOLS, classifyAsset } from "../config.ts";
+import { runPortfolioBacktest } from "../engine/backtester.ts";
 import { calculateUnrealizedPnl } from "../engine/riskManager.ts";
+import { checkMexcFuturesReadiness } from "../exchange/mexcLive.ts";
 import {
   fetchLiveTicker,
   fetchRecentKlines,
   getClosedCandles,
   type LiveTicker,
 } from "../exchange/mexcPublic.ts";
+import { getPersonalizedNews } from "../news/newsService.ts";
 import {
   CloudApiServer,
   generateApiToken,
@@ -24,7 +28,7 @@ import {
   TelegramController,
   type TelegramView,
 } from "../telegram/bot.ts";
-import type { BotConfig, Candle, RiskConfig, Signal } from "../types.ts";
+import type { BotConfig, Candle, PriceAlert, RiskConfig, Signal } from "../types.ts";
 import { PaperBroker } from "./paperBroker.ts";
 import {
   computeDailyPnl,
@@ -609,6 +613,8 @@ export class MultiProfileRunner {
         linked: Boolean(rt.spec.chatId),
       },
       telegramMessages: chatFeed,
+      priceAlerts: rt.broker.storage.getPriceAlerts(),
+      tradeNotes: rt.broker.storage.getTradeNotes(),
       dataDir: `Cloud VM (${this.cloudPublicUrl})`,
     };
   }
@@ -663,6 +669,9 @@ export class MultiProfileRunner {
           : rt.spec.risk.maxConcurrentPositions,
         drawdownThrottlePct: nextThrottle,
         maxDrawdownKillPct: nextKillDd,
+        dailyMaxLossPct: Number.isFinite(Number(r.dailyMaxLossPct))
+          ? clamp(Number(r.dailyMaxLossPct), 0, 25)
+          : rt.spec.risk.dailyMaxLossPct ?? 0,
         takerFeeRate: Number.isFinite(Number(r.takerFeeRate))
           ? clamp(Number(r.takerFeeRate), 0, 0.01)
           : rt.spec.risk.takerFeeRate,
@@ -791,10 +800,295 @@ export class MultiProfileRunner {
         },
         exportCsvStringForProfile: (id) => this.exportCsvStringForProfile(id),
         getCandlesForProfile: (id, symbol, limit, tf) => this.getCandlesForProfile(id, symbol, limit, tf),
+        getNewsForProfile: (id, refresh) => this.getNewsForProfile(id, refresh),
+        managePriceAlertsForProfile: (id, body) => this.managePriceAlertsForProfile(id, body),
+        setTradeNoteForProfile: (id, tradeId, note) =>
+          this.setTradeNoteForProfile(id, tradeId, note),
+        runBacktestForProfile: (id, params) => this.runBacktestForProfile(id, params),
+        runLivePreflightForProfile: (id, params) =>
+          this.runLivePreflightForProfile(id, params),
       },
       this.cloudApiPort
     );
     return this.cloudApi.start();
+  }
+
+  private managePriceAlertsForProfile(
+    profileId: string,
+    body: Record<string, unknown>
+  ): Record<string, unknown> {
+    const rt = this.getProfileById(profileId);
+    const op = String(body.op || "").trim().toLowerCase();
+    const existing = rt.broker.storage.getPriceAlerts();
+
+    if (op === "add") {
+      const symbol = String(body.symbol || "").trim().toUpperCase();
+      const direction = String(body.direction || "").trim().toLowerCase();
+      const targetPrice = Number(body.targetPrice);
+      const note = typeof body.note === "string" ? body.note.trim().slice(0, 120) : "";
+
+      if (!ALLOWED_SYMBOL_SET.has(symbol)) {
+        throw new Error(`Invalid symbol: ${symbol}`);
+      }
+      if (direction !== "above" && direction !== "below") {
+        throw new Error("Direction must be 'above' or 'below'");
+      }
+      if (!Number.isFinite(targetPrice) || targetPrice <= 0) {
+        throw new Error("Target price must be a positive number");
+      }
+      if (existing.length >= 25) {
+        throw new Error("Maximum of 25 price alerts per profile reached");
+      }
+
+      const nextAlert: PriceAlert = {
+        id: `PA-${crypto.randomBytes(3).toString("hex").toUpperCase()}`,
+        symbol,
+        direction,
+        targetPrice,
+        note: note || undefined,
+        createdAt: Date.now(),
+      };
+      rt.broker.storage.savePriceAlerts([nextAlert, ...existing]);
+      this.logFor(rt, "info", `Price alert set: ${symbol} ${direction === "above" ? ">=" : "<="} ${fmtPrice(targetPrice)}`, {
+        kind: "config",
+        symbol,
+        price: targetPrice,
+        detail: note || "Windows & Telegram notification armed",
+      });
+      return this.getSnapshotForProfile(profileId);
+    }
+
+    if (op === "delete") {
+      const id = String(body.id || "").trim();
+      rt.broker.storage.savePriceAlerts(existing.filter((a) => a.id !== id));
+      return this.getSnapshotForProfile(profileId);
+    }
+
+    throw new Error("Unsupported price alert operation");
+  }
+
+  private setTradeNoteForProfile(
+    profileId: string,
+    tradeId: string,
+    note: string
+  ): Record<string, unknown> {
+    const rt = this.getProfileById(profileId);
+    rt.broker.storage.setTradeNote(tradeId, note);
+    return this.getSnapshotForProfile(profileId);
+  }
+
+  private async getNewsForProfile(
+    profileId: string,
+    forceRefresh: boolean
+  ): Promise<Record<string, unknown>> {
+    const rt = this.getProfileById(profileId);
+    const openSymbols = rt.broker.storage.getOpenPositions().map((p) => p.symbol);
+    const plan = {
+      symbols: rt.spec.symbols,
+      openSymbols,
+      strategyName: rt.spec.strategyName,
+      riskPerTradePct: rt.spec.risk.riskPerTradePct,
+      maxLeverage: rt.spec.risk.maxLeverage,
+    };
+    const res = await getPersonalizedNews(plan, forceRefresh);
+    return {
+      ok: true,
+      updatedAt: res.updatedAt,
+      planSummary: {
+        strategyName: plan.strategyName,
+        symbols: plan.symbols,
+        openSymbols: plan.openSymbols,
+      },
+      items: res.items,
+    };
+  }
+
+  private async runBacktestForProfile(
+    profileId: string,
+    params: { symbol: string; strategyName: string; days: number }
+  ): Promise<Record<string, unknown>> {
+    const rt = this.getProfileById(profileId);
+    const symbol = params.symbol.trim().toUpperCase();
+    if (!ALLOWED_SYMBOL_SET.has(symbol)) {
+      throw new Error(`Unsupported symbol: ${symbol}`);
+    }
+    const strategy = getStrategy(params.strategyName);
+    const days = params.days === 90 ? 90 : 30;
+    const interval = strategy.timeframe === "Min15" ? "Min15" : "Min60";
+    // Include ~220 warmup bars for EMA200 / Donchian indicators
+    const limitBars =
+      interval === "Min15"
+        ? days === 90
+          ? 1500
+          : 1000
+        : days === 90
+          ? 2380
+          : 940;
+
+    const candles = await fetchRecentKlines(symbol, interval, limitBars);
+    if (candles.length < strategy.minBarsRequired) {
+      throw new Error(
+        `Insufficient historical candles (${candles.length}/${strategy.minBarsRequired} required) for ${symbol}`
+      );
+    }
+
+    const out = runPortfolioBacktest(
+      [{ symbol, candles, funding: [] }],
+      strategy,
+      rt.spec.risk,
+      symbol
+    );
+
+    const curve = out.equityCurve;
+    const maxPts = 140;
+    const sampled: Array<{ timestamp: number; equity: number; drawdownPct: number }> = [];
+    if (curve.length <= maxPts) {
+      sampled.push(...curve);
+    } else {
+      const step = (curve.length - 1) / (maxPts - 1);
+      for (let i = 0; i < maxPts; i++) {
+        const idx = Math.min(curve.length - 1, Math.round(i * step));
+        sampled.push(curve[idx]!);
+      }
+    }
+
+    return {
+      ok: true,
+      symbol,
+      strategyName: strategy.name,
+      interval,
+      days,
+      metrics: out.metrics,
+      equityCurve: sampled,
+    };
+  }
+
+  private async runLivePreflightForProfile(
+    profileId: string,
+    params: { apiKey: string; apiSecret: string }
+  ): Promise<Record<string, unknown>> {
+    const rt = this.getProfileById(profileId);
+    const apiKey = params.apiKey.trim();
+    const apiSecret = params.apiSecret.trim();
+
+    // Never log or persist apiKey/apiSecret anywhere
+    const mexc =
+      apiKey && apiSecret
+        ? await checkMexcFuturesReadiness(apiKey, apiSecret)
+        : {
+            authenticated: false,
+            accountAssetsOk: false,
+            usdtAvailable: 0,
+            usdcAvailable: 0,
+            futuresFeeTierMessage: "Skipped (API keys not supplied)",
+            orderEndpointNote: "Enter your MEXC Futures API Key & Secret in Settings to verify live exchange permissions.",
+            errors: ["MEXC API Key & Secret are empty in local settings."],
+          };
+
+    const stats = rt.broker.getStats();
+    const risk = rt.spec.risk;
+
+    const checks = [
+      {
+        id: "mexc_auth",
+        status: mexc.authenticated ? "ok" : "bad",
+        label: "MEXC Futures API Authentication",
+        detail: mexc.authenticated
+          ? `Connected · USDT Free: ${mexc.usdtAvailable.toFixed(2)}`
+          : mexc.errors[0] || "Not connected",
+      },
+      {
+        id: "paper_days",
+        status: stats.daysRunning >= 30 ? "ok" : "warn",
+        label: "Paper Validation Duration (30+ days)",
+        detail: `${Math.floor(stats.daysRunning)} days active`,
+      },
+      {
+        id: "trade_sample",
+        status: stats.closedCount >= 20 ? "ok" : "warn",
+        label: "Closed Trade Sample (20+ trades)",
+        detail: `${stats.closedCount} closed trades · ${stats.winRatePct.toFixed(0)}% WR`,
+      },
+      {
+        id: "kill_switch",
+        status: risk.maxDrawdownKillPct > 0 && risk.maxDrawdownKillPct <= 25 ? "ok" : "warn",
+        label: "Max Drawdown Kill-Switch",
+        detail: `Armed at -${risk.maxDrawdownKillPct}%`,
+      },
+      {
+        id: "daily_loss",
+        status: (risk.dailyMaxLossPct ?? 0) > 0 ? "ok" : "warn",
+        label: "Daily Max Loss Guard",
+        detail:
+          (risk.dailyMaxLossPct ?? 0) > 0
+            ? `Armed at -${risk.dailyMaxLossPct}% / UTC day`
+            : "Disabled (recommended: 3% - 5%)",
+      },
+      {
+        id: "leverage_cap",
+        status: risk.maxLeverage <= 3 ? "ok" : "warn",
+        label: "Conservative Leverage Cap (<= 3x)",
+        detail: `${risk.maxLeverage}x max leverage`,
+      },
+      {
+        id: "telegram_alerts",
+        status: Boolean(rt.spec.chatId) ? "ok" : "warn",
+        label: "Telegram Emergency Alerts",
+        detail: rt.spec.chatId ? "Linked & active" : "Not linked yet",
+      },
+    ];
+
+    return { ok: true, mexc, checks };
+  }
+
+  private async evaluatePriceAlertsForProfile(rt: ActiveProfileRuntime): Promise<void> {
+    const alerts = rt.broker.storage.getPriceAlerts();
+    if (alerts.length === 0) return;
+
+    let changed = false;
+    const now = Date.now();
+    const updated = alerts.map((a) => {
+      if (a.triggeredAt) return a;
+      const ticker = this.latestTickers.get(a.symbol);
+      const price = ticker?.lastPrice ?? 0;
+      if (!Number.isFinite(price) || price <= 0) return a;
+
+      const hit =
+        (a.direction === "above" && price >= a.targetPrice) ||
+        (a.direction === "below" && price <= a.targetPrice);
+      if (!hit) return a;
+
+      changed = true;
+      const triggered: PriceAlert = {
+        ...a,
+        triggeredAt: now,
+        triggeredPrice: price,
+      };
+      const condLabel = a.direction === "above" ? ">=" : "<=";
+      this.logFor(
+        rt,
+        "warn",
+        `Alerta de Preço ${a.symbol} ${condLabel} ${fmtPrice(a.targetPrice)} (Atual ${fmtPrice(price)})`,
+        {
+          kind: "risk",
+          symbol: a.symbol,
+          price,
+          detail: a.note ? `Nota: ${a.note}` : "Alerta personalizado atingido",
+        }
+      );
+      if (rt.spec.chatId) {
+        const noteLine = a.note ? `\nNota: <i>${escapeHtml(a.note)}</i>` : "";
+        void this.notifyProfile(
+          rt,
+          `🔔 <b>Alerta de Preço · ${escapeHtml(a.symbol.replace("_USDT", ""))}</b>\n\nCondição: <code>${condLabel} ${fmtPrice(a.targetPrice)}</code>\nPreço Atual: <b>${fmtPrice(price)}</b>${noteLine}`
+        );
+      }
+      return triggered;
+    });
+
+    if (changed) {
+      rt.broker.storage.savePriceAlerts(updated);
+    }
   }
 
   async getCandlesForProfile(
@@ -1180,6 +1474,7 @@ export class MultiProfileRunner {
 
     for (const rt of targets) {
       try {
+        await this.evaluatePriceAlertsForProfile(rt);
         const riskRes = rt.broker.evaluateOpenPositionsAndRisk();
         for (const closed of riskRes.closedTrades) {
           rt.breakevenNotified.delete(closed.id);

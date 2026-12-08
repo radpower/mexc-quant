@@ -30,7 +30,7 @@ pub enum CloudRequestError {
 impl CloudClient {
     pub fn new() -> Self {
         let http = reqwest::Client::builder()
-            .timeout(Duration::from_secs(14))
+            .timeout(Duration::from_secs(28))
             .user_agent(concat!("MEXC-Quant-Rust/", env!("CARGO_PKG_VERSION")))
             .build()
             .expect("failed to build reqwest client");
@@ -123,6 +123,16 @@ impl CloudClient {
         body: Option<Value>,
     ) -> Result<Value, CloudRequestError> {
         self.call_authed(server_url, token, reqwest::Method::POST, endpoint, body)
+            .await
+    }
+
+    pub async fn get_json(
+        &self,
+        server_url: &str,
+        token: &str,
+        endpoint: &str,
+    ) -> Result<Value, CloudRequestError> {
+        self.call_authed(server_url, token, reqwest::Method::GET, endpoint, None)
             .await
     }
 

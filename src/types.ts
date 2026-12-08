@@ -115,11 +115,24 @@ export interface RiskConfig {
   maxPositionsPerCluster?: number;
   drawdownThrottlePct: number;
   maxDrawdownKillPct: number;
+  /** Optional daily max loss percentage (0 = disabled); blocks new entries for the rest of the UTC day once reached */
+  dailyMaxLossPct?: number;
   takerFeeRate: number;
   slippageRate: number;
   defaultFundingRate8h: number;
   tradfiWeekendFilter: boolean;
   maxAllowedSpreadPct: number;
+}
+
+export interface PriceAlert {
+  id: string;
+  symbol: string;
+  direction: "above" | "below";
+  targetPrice: number;
+  note?: string;
+  createdAt: number;
+  triggeredAt?: number;
+  triggeredPrice?: number;
 }
 
 export interface BotConfig {

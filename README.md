@@ -10,7 +10,7 @@
 
 <p align="center">
   <strong>Systematic Futures Engine. Native Rust Desktop Terminal. Zero-Cost Cloud Sync.</strong><br />
-  A complete quantitative paper-trading stack combining a native <strong>Rust + Tauri v2</strong> Windows desktop app (~4.2 MB), a multi-profile <strong>Node.js 22+ / SQLite</strong> 24/7 cloud engine, live <strong>TradingView</strong> charts, an authentic <strong>Telegram Dark-Mode chat mirror</strong>, and strict programmatic risk guardrails.
+  A complete quantitative paper-trading stack combining a native <strong>Rust + Tauri v2</strong> Windows desktop app (~4.3 MB), a multi-profile <strong>Node.js 22+ / SQLite</strong> 24/7 cloud engine, plan-aware <strong>Related News</strong>, live historical backtesting, <strong>TradingView</strong> charts, an authentic <strong>Telegram Dark-Mode chat mirror</strong>, and strict programmatic risk guardrails.
 </p>
 
 <p align="center">
@@ -20,7 +20,11 @@
   <img src="https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011-171717?style=flat-square&labelColor=0a0a0a" alt="Windows 10/11" />
   <img src="https://img.shields.io/badge/Desktop-Rust%20%2B%20Tauri%20v2-171717?style=flat-square&labelColor=0a0a0a&logo=rust&logoColor=7fe3c4" alt="Rust + Tauri v2" />
   <img src="https://img.shields.io/badge/Engine-Node.js%2022%2B%20%C2%B7%20SQLite-171717?style=flat-square&labelColor=0a0a0a&logo=nodedotjs&logoColor=7fe3c4" alt="Node.js 22+ & SQLite" />
-  <img src="https://img.shields.io/badge/Theme-Obsidian%20OLED-0a0a0a?style=flat-square&labelColor=0a0a0a&color=7fe3c4" alt="Obsidian OLED" />
+  <img src="https://img.shields.io/badge/Languages-EN%20%7C%20PT--PT-0a0a0a?style=flat-square&labelColor=0a0a0a&color=7fe3c4" alt="EN | PT-PT" />
+</p>
+
+<p align="center">
+  🌐 <strong>English</strong> &nbsp;·&nbsp; <a href="./README.pt.md">Português (PT-PT)</a>
 </p>
 
 <p align="center">
@@ -49,12 +53,13 @@
 
 ## Features
 
-### 1. Native Rust + Tauri v2 Desktop Terminal (~4.2 MB)
-- **Obsidian OLED Interface & Multi-Theme Support:** Switch cleanly between `OBSIDIAN`, `GRAPHITE`, and `FROST` themes with animated numeric counters, directional tab transitions, and zero-flicker in-place updates.
+### 1. Native Rust + Tauri v2 Desktop Terminal (~4.3 MB)
+- **Obsidian OLED Interface, Themes & Languages:** Switch between `OBSIDIAN`, `GRAPHITE`, and `FROST` themes and toggle instantaneously between **English** (default) and **Português (PT-PT)**, with animated numeric counters, directional tab transitions, Privacy Mode (`H` shortcut or eye button to blur balances), and global hotkeys (`1`–`7` tabs, `M` manual order, `R` refresh, `Esc`).
 - **Account Isolation & Security:** Each user gets an independent account (`scrypt` salted password hashing + Bearer token + isolated SQLite database). **Create Account** is shown on first device setup; subsequent launches remember or prompt according to your preference.
 - **SHA-256 Verified Auto-Updater:** Automatically checks GitHub Releases, verifies exact byte length and `SHA256SUMS.txt` checksums, silently installs to your chosen directory (`/D=<path>`), and relaunches the updated app.
 
-### 2. Multi-Asset Quantitative Strategies & Risk Engine
+### 2. Plan-Aware Related News & Multi-Asset Strategies
+- **Related News Impact Radar:** Fetches live crypto, metals, US indices, and macro headlines from zero-key public RSS feeds and automatically scores/ranks every headline against your active investment plan (`symbols` + currently open positions), tagging `HIGH IMPACT`, `RELEVANT`, and `MARKET` catalysts.
 - **6 Live Markets via Public MEXC Futures Data:** `BTC_USDT`, `ETH_USDT`, `SOL_USDT`, `XAU_USDT`, `NAS100_USDT`, and `SPX500_USDT` — no paid data subscriptions or API keys needed during Paper validation.
 - **6 Strictly Causal Strategies (Zero Lookahead Bias):**
   - `intraday_15m_momentum` (15m EMA 20/50 + RSI + 8-bar breakout)
@@ -63,12 +68,12 @@
   - `donchian_trend_wide` (1h 48h Donchian breakout + 3.0R TP)
   - `cta_trailing_trend` (4-day Donchian + Chandelier 3.5x ATR trailing stop)
   - `turtle_4h_trend` (4h resampled 55-bar Turtle breakout + 4h ATR trail)
-- **Manual Paper Order Testing:** Open risk-sized `LONG` or `SHORT` paper positions directly from the Dashboard to test execution, alerts, and chart markers in real time.
+- **Manual Paper Order Testing & Live Pre-Flight Checklist:** Open risk-sized `LONG` or `SHORT` paper positions directly from the Dashboard, or run a read-only MEXC Futures Live Readiness Checklist from Settings (without persisting live secrets on the server).
 
-### 3. Charts, Simulators & Live Telegram Chat Mirror
-- **Embedded TradingView & Candlestick Drawers:** Full interactive dark TradingView workspace inside its own tab (`15m`, `1H`, `4H`, `1D`) plus per-market candlestick modals displaying OHLC, volume, hover crosshair, Entry, Stop Loss, and Take Profit levels.
-- **What-If Risk Simulator & 90-Day Heatmap:** Interactive sliders for Risk/Trade (`0.2%–3.0%`) and Leverage (`1x–5x`) recomputing projected equity curves, 30d returns, and max drawdown, paired with a daily PnL calendar heatmap.
-- **Telegram Dark-Mode Mirror & Bot Controller:** Live in-app preview of your Telegram bot messages with inline action buttons (`Positions`, `Markets`, `Pause`, `Resume`, `CSV`, `Kill-Switch`), 1-click `/link` pairing, Windows native notifications + WebAudio chimes, and automated Sunday weekly summaries.
+### 3. Live Backtester, Analytics, Alerts & Telegram Mirror
+- **Live Historical Backtester & What-If Simulator:** Fetch real `30D` / `90D` historical MEXC candles inside the Simulator tab, inspect Return %, Win Rate, Profit Factor, and Max Drawdown curves for any strategy/asset, and apply strategies in 1 click.
+- **Per-Asset Analytics, 90-Day Heatmap & Trade Journal:** Breakdown of net PnL per symbol, best UTC trading hour, win/loss streaks, daily calendar heatmap, CSV export, and editable per-trade journal notes stored in SQLite.
+- **Custom Price Alerts & Telegram Dark-Mode Mirror:** Set above/below price triggers notified on both Windows native toasts and Telegram, inspect live bot chat history with inline buttons (`Positions`, `Markets`, `Pause`, `Resume`, `CSV`, `Kill-Switch`), and receive automated Sunday weekly summaries.
 
 ---
 
@@ -128,7 +133,7 @@ curl http://<YOUR-SERVER-IP>:8787/api/v1/health
 ### 4. Connect the Windows Desktop App
 
 1. Download **`MEXC-Quant-Setup-X.Y.Z.exe`** from **[Releases](https://github.com/radpower/mexc-quant/releases/latest)**.
-2. Open **MEXC Quant** → click **Servidor Cloud** → enter `http://<YOUR-SERVER-IP>:8787` (or `http://127.0.0.1:8787` locally).
+2. Open **MEXC Quant** → click **Cloud Server** → enter `http://<YOUR-SERVER-IP>:8787` (or `http://127.0.0.1:8787` locally).
 3. Create your first account (saved encrypted/isolated on your server) and send `/link <CODE>` to your Telegram bot from the **Telegram** tab.
 
 ---
@@ -142,6 +147,7 @@ Every Paper profile (and future Live execution gate) enforces strict capital-pro
 | **Fixed Risk / Trade** | `1.0%` equity (`10 USDT` on `1,000 USDT`) | Positions sized cleanly from exact Stop Loss distance |
 | **Drawdown Throttle** | `-15%` from peak equity | Automatically halves position risk (`0.5%`) during drawdowns |
 | **Emergency Kill-Switch** | `-20%` from peak equity | Liquidates all open paper positions, halts entries, alerts Telegram |
+| **Daily Max Loss Guard** | Configurable `% / UTC day` | Optional daily loss cap pausing new entries until `00:00 UTC` |
 | **Leverage & Exposure** | Max `3x` isolated · Max `3` positions · `1`/sector | Prevents correlated crypto/metals/indices overexposure |
 | **TradFi Session & Spread** | Weekend lock (`Fri 21:00` → `Sun 23:00 UTC`) · `0.15%` max spread | Blocks illiquid weekend gaps and wide quotes on Gold / Indices |
 | **Realistic Cost Model** | `0.06%` taker/side + `0.03%` slippage/side + `8h` funding | Eliminates synthetic zero-fee backtest inflation |
@@ -185,7 +191,7 @@ node src/cli/fetchData.ts
 # Run multi-asset backtest + 4-fold Walk-Forward validation
 node src/cli/runBacktest.ts
 
-# Run TypeScript checks + 19 Node unit tests + Rust unit tests
+# Run TypeScript checks + Node unit tests + Rust unit tests
 npm.cmd run typecheck
 npm.cmd test
 Push-Location src-tauri; cargo test; Pop-Location

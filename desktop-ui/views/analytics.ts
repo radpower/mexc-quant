@@ -1,5 +1,7 @@
-import { esc, fmtMoney, fmtPct } from "../format.ts";
-import type { ClosedTrade, CloudSnapshot } from "../types.ts";
+import { esc, fmtMoney, fmtPct, shortSym } from "../format.ts";
+import { t } from "../i18n.ts";
+import { state } from "../state.ts";
+import type { BacktestResponse, ClosedTrade, CloudSnapshot } from "../types.ts";
 
 /* ───────────── Daily PnL calendar ───────────── */
 interface Day {
@@ -14,10 +16,10 @@ function collectDays(snap: CloudSnapshot): Map<string, Day> {
     for (const d of snap.dailyPnl) map.set(d.date, { date: d.date, pnl: d.pnl, trades: d.trades });
     return map;
   }
-  for (const t of snap.closedTrades) {
-    const date = new Date(t.exitTime).toISOString().slice(0, 10);
+  for (const tr of snap.closedTrades) {
+    const date = new Date(tr.exitTime).toISOString().slice(0, 10);
     const cur = map.get(date) ?? { date, pnl: 0, trades: 0 };
-    cur.pnl += t.netPnlUsdt;
+    cur.pnl += tr.netPnlUsdt;
     cur.trades += 1;
     map.set(date, cur);
   }
@@ -68,11 +70,11 @@ export function buildPnlCalendarHtml(snap: CloudSnapshot): string {
   return `
     <div class="card" id="pnlCalendarCard" style="margin-bottom:14px;">
       <div class="card-header">
-        <div class="card-title">Calendário de PnL Diário</div>
-        <span class="badge mono">${green}🟢 ${red}🔴 · ${fmtMoney(total, true)} USDT</span>
+        <div class="card-title">${esc(t("cal.title"))}</div>
+        <span class="badge mono money-val">${green}🟢 ${red}🔴 · ${fmtMoney(total, true)} USDT</span>
       </div>
       <div class="cal-grid">${cells.join("")}</div>
-      <div class="cal-scale text-muted"><span>Perda</span><i class="cal-r"></i><i class="cal-n"></i><i class="cal-g"></i><span>Lucro</span> · últimas ${WEEKS} semanas (UTC)</div>
+      <div class="cal-scale text-muted"><span>${esc(t("cal.loss"))}</span><i class="cal-r"></i><i class="cal-n"></i><i class="cal-g"></i><span>${esc(t("cal.profit"))}</span> ${esc(t("cal.weeks", { weeks: WEEKS }))}</div>
     </div>`;
 }
 
@@ -119,13 +121,13 @@ export function simulate(snap: CloudSnapshot, riskPct: number, lev: number): Sim
   const sim = [cap];
   let a = cap;
   let s = cap;
-  for (const t of trades) {
-    a += t.netPnlUsdt;
+  for (const tr of trades) {
+    a += tr.netPnlUsdt;
     actual.push(a);
-    const entry = t.entryPrice || 1;
-    const stopDist = t.stopLoss > 0 ? Math.max(0.0015, Math.abs(entry - t.stopLoss) / entry) : 0.01;
+    const entry = tr.entryPrice || 1;
+    const stopDist = tr.stopLoss > 0 ? Math.max(0.0015, Math.abs(entry - tr.stopLoss) / entry) : 0.01;
     const notionalFrac = Math.min(riskPct / 100 / stopDist, lev);
-    s = Math.max(0, s * (1 + notionalFrac * stopDist * t.rMultiple));
+    s = Math.max(0, s * (1 + notionalFrac * stopDist * tr.rMultiple));
     sim.push(s);
   }
   const spanDays = Math.max(
@@ -170,37 +172,161 @@ function curveSvg(r: SimResult): string {
   </svg>`;
 }
 
+/* ───────────── Live Historical Backtest SVG ───────────── */
+function backtestCurveSvg(res: BacktestResponse): string {
+  const pts = res.equityCurve;
+  if (!pts || pts.length < 2) {
+    return `<div class="candle-loading text-muted">${esc(t("bt.idle"))}</div>`;
+  }
+  const W = 720;
+  const H = 220;
+  const vals = pts.map((p) => p.equity);
+  const lo = Math.min(...vals);
+  const hi = Math.max(...vals);
+  const span = hi - lo || 1;
+  const n = vals.length;
+  const xy = (i: number): string =>
+    `${(12 + (i / (n - 1)) * (W - 24)).toFixed(1)},${(14 + (1 - (vals[i]! - lo) / span) * (H - 28)).toFixed(1)}`;
+  const d = vals.map((_, i) => (i ? "L" : "M") + xy(i)).join(" ");
+  const capY = 14 + (1 - (res.metrics.initialCapital - lo) / span) * (H - 28);
+  const positive = res.metrics.netReturnPct >= 0;
+  const col = positive ? "#7fe3c4" : "#f08a8f";
+  const area = `${d} L${(W - 12).toFixed(1)},${H - 10} L12,${H - 10} Z`;
+  return `
+    <svg viewBox="0 0 ${W} ${H}" class="sim-svg">
+      <defs>
+        <linearGradient id="btFill" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stop-color="${col}" stop-opacity="0.28"/>
+          <stop offset="1" stop-color="${col}" stop-opacity="0"/>
+        </linearGradient>
+      </defs>
+      <line x1="12" x2="${W - 12}" y1="${Math.min(H - 14, Math.max(14, capY)).toFixed(1)}" y2="${Math.min(H - 14, Math.max(14, capY)).toFixed(1)}" class="cg-grid" stroke-dasharray="3 4"/>
+      <path d="${area}" fill="url(#btFill)"/>
+      <path d="${d}" fill="none" stroke="${col}" stroke-width="2.4" stroke-linejoin="round" class="sim-line"/>
+      <text x="14" y="13" class="cg-axis">${fmtMoney(hi)}</text>
+      <text x="14" y="${H - 3}" class="cg-axis">${fmtMoney(lo)}</text>
+    </svg>`;
+}
+
+function buildBacktestCardHtml(snap: CloudSnapshot): string {
+  const strategies = snap.strategies ?? [];
+  const syms = snap.config.symbols.length
+    ? snap.config.symbols
+    : ["BTC_USDT", "ETH_USDT", "SOL_USDT", "XAU_USDT", "NAS100_USDT", "SPX500_USDT"];
+  const activeStrat = state.btStrategy || snap.config.strategyName;
+  const activeSym = syms.includes(state.btSymbol) ? state.btSymbol : syms[0]!;
+
+  const stratOpts = strategies
+    .map(
+      (s) =>
+        `<option value="${esc(s.name)}" ${s.name === activeStrat ? "selected" : ""}>${esc(s.name)}</option>`
+    )
+    .join("");
+  const symOpts = syms
+    .map(
+      (s) =>
+        `<option value="${esc(s)}" ${s === activeSym ? "selected" : ""}>${esc(shortSym(s))}</option>`
+    )
+    .join("");
+
+  const cell = (label: string, val: string, cls = ""): string =>
+    `<div class="sim-stat"><div class="label-sm">${esc(label)}</div><div class="mono sim-val ${cls}">${esc(val)}</div></div>`;
+
+  let outHtml = `<div class="candle-loading text-muted">${esc(t("bt.idle"))}</div>`;
+  if (state.btLoading) {
+    outHtml = `<div class="candle-loading"><span class="spinner"></span> ${esc(t("bt.running"))}</div>`;
+  } else if (state.btError) {
+    outHtml = `<div class="candle-loading text-bad">${esc(state.btError)}</div>`;
+  } else if (state.btResult) {
+    const r = state.btResult;
+    const m = r.metrics;
+    const bhStr =
+      m.buyAndHoldReturnPct !== undefined ? fmtPct(m.buyAndHoldReturnPct) : "—";
+    outHtml = `
+      <div class="sim-chart">${backtestCurveSvg(r)}</div>
+      <div class="sim-stats">
+        ${cell(t("bt.ret"), fmtPct(m.netReturnPct), m.netReturnPct >= 0 ? "text-ok" : "text-bad")}
+        ${cell(t("bt.wr"), `${m.winRatePct.toFixed(1)}%`, m.winRatePct >= 45 ? "text-ok" : "")}
+        ${cell(t("bt.pf"), m.profitFactor.toFixed(2), m.profitFactor >= 1.2 ? "text-ok" : "")}
+        ${cell(t("bt.dd"), `-${m.maxDrawdownPct.toFixed(2)}%`, m.maxDrawdownPct >= snap.config.risk.maxDrawdownKillPct ? "text-bad" : "text-warn")}
+        ${cell(t("bt.trades"), `${m.tradeCount}`)}
+      </div>
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-top:12px;">
+        <span class="mono text-muted" style="font-size:11.5px;">${esc(t("bt.bh", { sym: shortSym(r.symbol), ret: bhStr, iv: r.interval }))}</span>
+        ${
+          r.strategyName !== snap.config.strategyName
+            ? `<button class="btn btn-ok btn-sm" data-action="applyBtStrategy">${esc(t("bt.applyStrat"))}</button>`
+            : ""
+        }
+      </div>`;
+  }
+
+  return `
+    <div class="card" id="btCard" style="margin-top:14px;">
+      <div class="card-header">
+        <div>
+          <div class="card-title">${esc(t("bt.title"))}</div>
+          <div class="text-muted" style="font-size:12px;margin-top:2px;">${esc(t("bt.desc"))}</div>
+        </div>
+        <span class="badge badge-ok">${esc(t("bt.badge"))}</span>
+      </div>
+      <div class="bt-controls-row">
+        <div class="field">
+          <label for="btStrategy">${esc(t("bt.strategy"))}</label>
+          <select id="btStrategy" class="select mono">${stratOpts}</select>
+        </div>
+        <div class="field">
+          <label for="btSymbol">${esc(t("bt.symbol"))}</label>
+          <select id="btSymbol" class="select mono">${symOpts}</select>
+        </div>
+        <div class="field">
+          <label>${esc(t("bt.lookback"))}</label>
+          <div class="feed-filters" style="height:36px;align-items:center;">
+            <button type="button" class="filter-chip ${state.btDays === 30 ? "active" : ""}" data-bt-days="30">30D</button>
+            <button type="button" class="filter-chip ${state.btDays === 90 ? "active" : ""}" data-bt-days="90">90D</button>
+          </div>
+        </div>
+        <button class="btn btn-primary" style="height:36px;" data-action="runBacktest" ${state.btLoading ? "disabled" : ""}>
+          ${state.btLoading ? `<span class="spinner"></span> ${esc(t("bt.running"))}` : esc(t("bt.run"))}
+        </button>
+      </div>
+      <div id="btOutput" style="margin-top:14px;">${outHtml}</div>
+    </div>
+  `;
+}
+
 export function renderSimulatorHtml(snap: CloudSnapshot): string {
   const risk = Math.min(3, Math.max(0.2, snap.config.risk.riskPerTradePct));
   const lev = Math.min(5, Math.max(1, snap.config.risk.maxLeverage));
   return `
     <div id="simRoot" class="sim-grid">
       <div class="card">
-        <div class="card-header"><div class="card-title">Simulador What-If</div><span class="badge badge-ok">Histórico real</span></div>
+        <div class="card-header"><div class="card-title">${esc(t("sim.title"))}</div><span class="badge badge-ok">${esc(t("sim.badge"))}</span></div>
         <div class="text-muted" style="font-size:12px;line-height:1.5;margin-bottom:14px;">
-          Reaplica os teus trades fechados com outros parâmetros de risco. A alavancagem limita o tamanho da posição quando o stop é curto.
+          ${esc(t("sim.desc"))}
         </div>
         <div class="field">
-          <label for="simRisk">Risco / Trade: <b id="simRiskVal" class="mono">${risk.toFixed(1)}%</b></label>
+          <label for="simRisk">${esc(t("sim.riskLabel"))} <b id="simRiskVal" class="mono">${risk.toFixed(1)}%</b></label>
           <input id="simRisk" class="range" type="range" min="0.2" max="3" step="0.1" value="${risk}" />
         </div>
         <div class="field" style="margin-top:12px;">
-          <label for="simLev">Alavancagem: <b id="simLevVal" class="mono">${lev}x</b></label>
+          <label for="simLev">${esc(t("sim.levLabel"))} <b id="simLevVal" class="mono">${lev}x</b></label>
           <input id="simLev" class="range" type="range" min="1" max="5" step="1" value="${lev}" />
         </div>
         <div class="btn-row" style="margin-top:16px;">
-          <button class="btn btn-primary" data-action="applySim">Aplicar estes parâmetros</button>
-          <button class="btn" data-action="resetSim">Repor atuais</button>
+          <button class="btn btn-primary" data-action="applySim">${esc(t("sim.apply"))}</button>
+          <button class="btn" data-action="resetSim">${esc(t("sim.reset"))}</button>
         </div>
-        <div class="text-faint" style="font-size:11px;margin-top:10px;">Atuais: ${snap.config.risk.riskPerTradePct}% · ${snap.config.risk.maxLeverage}x</div>
+        <div class="text-faint" style="font-size:11px;margin-top:10px;">${esc(t("sim.current", { risk: snap.config.risk.riskPerTradePct, lev: snap.config.risk.maxLeverage }))}</div>
       </div>
       <div class="card">
-        <div class="card-header"><div class="card-title">Equity Simulada vs Real</div>
-          <span class="sim-legend"><i style="background:#7aa2ff"></i>Simulada <i style="background:#a3a3a3"></i>Real</span></div>
+        <div class="card-header"><div class="card-title">${esc(t("sim.chartTitle"))}</div>
+          <span class="sim-legend"><i style="background:#7aa2ff"></i>${esc(t("sim.legendSim"))} <i style="background:#a3a3a3"></i>${esc(t("sim.legendReal"))}</span></div>
         <div id="simChart" class="sim-chart"></div>
         <div id="simStats" class="sim-stats"></div>
       </div>
-    </div>`;
+    </div>
+    ${buildBacktestCardHtml(snap)}`;
 }
 
 export function patchSimulator(snap: CloudSnapshot): boolean {
@@ -217,25 +343,33 @@ export function patchSimulator(snap: CloudSnapshot): boolean {
   if (lv) lv.textContent = `${lev}x`;
   const res = simulate(snap, risk, lev);
   if (!res) {
-    chart.innerHTML = `<div class="candle-loading text-muted">São precisos pelo menos 2 trades fechados para simular.</div>`;
+    chart.innerHTML = `<div class="candle-loading text-muted">${esc(t("sim.needTrades"))}</div>`;
     stats.innerHTML = "";
     return true;
   }
   chart.innerHTML = curveSvg(res);
   const cell = (label: string, val: string, cls = ""): string =>
-    `<div class="sim-stat"><div class="label-sm">${label}</div><div class="mono sim-val ${cls}">${val}</div></div>`;
+    `<div class="sim-stat"><div class="label-sm">${esc(label)}</div><div class="mono sim-val money-val ${cls}">${esc(val)}</div></div>`;
   const dangerDd = res.worstDdPct >= snap.config.risk.maxDrawdownKillPct;
   stats.innerHTML =
-    cell("Retorno simulado", fmtPct(res.simReturnPct), res.simReturnPct >= 0 ? "text-ok" : "text-bad") +
+    cell(t("sim.ret"), fmtPct(res.simReturnPct), res.simReturnPct >= 0 ? "text-ok" : "text-bad") +
     cell(
-      `Projeção 30d${res.spanDays < 3 ? " (est.)" : ""}`,
+      t("sim.proj", { est: res.spanDays < 3 ? " (est.)" : "" }),
       fmtPct(res.projected30Pct),
       res.projected30Pct >= 0 ? "text-ok" : "text-bad"
     ) +
-    cell("Pior Drawdown", `-${res.worstDdPct.toFixed(2)}%`, dangerDd ? "text-bad" : "text-warn") +
-    cell("DD Real", `-${res.actualDdPct.toFixed(2)}%`) +
-    cell("Trades usados", `${res.trades}`);
+    cell(t("sim.worstDd"), `-${res.worstDdPct.toFixed(2)}%`, dangerDd ? "text-bad" : "text-warn") +
+    cell(t("sim.actualDd"), `-${res.actualDdPct.toFixed(2)}%`) +
+    cell(t("sim.tradesUsed"), `${res.trades}`);
   return true;
+}
+
+export function patchBacktestCard(snap: CloudSnapshot): void {
+  const card = document.getElementById("btCard");
+  if (!card) return;
+  const tmp = document.createElement("div");
+  tmp.innerHTML = buildBacktestCardHtml(snap);
+  if (tmp.firstElementChild) card.replaceWith(tmp.firstElementChild);
 }
 
 export function simParams(): { riskPerTradePct: number; maxLeverage: number } | null {

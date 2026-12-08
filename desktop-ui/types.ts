@@ -117,6 +117,7 @@ export interface CloudSnapshot {
       maxPositionsPerCluster?: number;
       drawdownThrottlePct: number;
       maxDrawdownKillPct: number;
+      dailyMaxLossPct?: number;
       takerFeeRate: number;
       slippageRate: number;
       defaultFundingRate8h: number;
@@ -136,6 +137,90 @@ export interface CloudSnapshot {
   nextCycleAt?: number;
   cycleSeconds?: number;
   telegramMessages?: TelegramChatMessage[];
+  priceAlerts?: PriceAlert[];
+  tradeNotes?: Record<string, string>;
+}
+
+export interface PriceAlert {
+  id: string;
+  symbol: string;
+  direction: "above" | "below";
+  targetPrice: number;
+  note?: string;
+  createdAt: number;
+  triggeredAt?: number;
+  triggeredPrice?: number;
+}
+
+export interface NewsItem {
+  id: string;
+  title: string;
+  summary: string;
+  url: string;
+  source: string;
+  category: "crypto" | "metals" | "indices" | "macro";
+  publishedAt: number;
+  impact: "high" | "relevant" | "market";
+  score: number;
+  matchedSymbols: string[];
+  openPositionMatches: string[];
+  isMacro: boolean;
+  reasonTag: string;
+}
+
+export interface NewsResponse {
+  ok: boolean;
+  updatedAt: number;
+  planSummary: {
+    strategyName: string;
+    symbols: string[];
+    openSymbols: string[];
+  };
+  items: NewsItem[];
+}
+
+export interface BacktestResponse {
+  ok: boolean;
+  symbol: string;
+  strategyName: string;
+  interval: string;
+  days: number;
+  metrics: {
+    symbolOrPortfolio: string;
+    strategy: string;
+    startDate: string;
+    endDate: string;
+    barsCount: number;
+    initialCapital: number;
+    finalEquity: number;
+    netProfitUsdt: number;
+    netReturnPct: number;
+    maxDrawdownPct: number;
+    tradeCount: number;
+    winRatePct: number;
+    profitFactor: number;
+    buyAndHoldReturnPct?: number;
+  };
+  equityCurve: Array<{ timestamp: number; equity: number; drawdownPct: number }>;
+}
+
+export interface PreflightResponse {
+  ok: boolean;
+  mexc: {
+    authenticated: boolean;
+    accountAssetsOk: boolean;
+    usdtAvailable: number;
+    usdcAvailable: number;
+    futuresFeeTierMessage: string;
+    orderEndpointNote: string;
+    errors: string[];
+  };
+  checks: Array<{
+    id: string;
+    status: "ok" | "warn" | "bad";
+    label: string;
+    detail: string;
+  }>;
 }
 
 export interface TelegramChatMessage {

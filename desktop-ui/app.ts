@@ -11,13 +11,14 @@ import {
   tickCountdown,
 } from "./extras.ts";
 import { buildCompactFeedHtml, esc, fmtMoney, ICONS } from "./format.ts";
+import { getLang, setLang, t, type LangId } from "./i18n.ts";
 import {
   backend,
   fallbackSession,
+  getTabTitle,
   resetSessionState,
   state,
   TAB_ORDER,
-  TAB_TITLES,
   type TabId,
   type ThemeId,
 } from "./state.ts";
@@ -32,12 +33,18 @@ import {
 import { patchDashboardInPlace, renderDashboardHtml } from "./views/dashboard.ts";
 import { patchPositionsInPlace, renderPositionsHtml } from "./views/positions.ts";
 import {
+  patchBacktestCard,
   patchSimulator,
   renderSimulatorHtml,
   resetSimSliders,
   simParams,
 } from "./views/analytics.ts";
-import { collectSettingsPatch, renderSettingsHtml } from "./views/settings.ts";
+import { patchNewsInPlace, renderNewsHtml } from "./views/news.ts";
+import {
+  collectSettingsPatch,
+  patchPreflightBox,
+  renderSettingsHtml,
+} from "./views/settings.ts";
 import { patchTelegramInPlace, renderTelegramHtml } from "./views/telegram.ts";
 import {
   buildTradingViewUrl,
@@ -53,7 +60,19 @@ function applyTheme(next: ThemeId): void {
   else document.documentElement.setAttribute("data-theme", next);
 
   const popThemeBtn = document.getElementById("popThemeLabel");
-  if (popThemeBtn) popThemeBtn.textContent = `Tema: ${state.theme.toUpperCase()} (trocar)`;
+  if (popThemeBtn) popThemeBtn.textContent = t("pop.theme", { theme: state.theme.toUpperCase() });
+}
+
+function applyPrivacyMode(on: boolean): void {
+  state.privacyMode = on;
+  localStorage.setItem("mexc-quant-privacy", on ? "on" : "off");
+  document.body.classList.toggle("privacy-mode", on);
+  const btn = document.getElementById("topbarPrivacyBtn");
+  if (btn) {
+    btn.innerHTML = on ? ICONS.eyeOff : ICONS.eye;
+    btn.title = on ? t("topbar.privacyShow") : t("topbar.privacyHide");
+    btn.classList.toggle("active", on);
+  }
 }
 
 async function syncMaxButtonIcon(): Promise<void> {
@@ -61,7 +80,7 @@ async function syncMaxButtonIcon(): Promise<void> {
     const maximized = await backend.window.isMaximized();
     document.querySelectorAll<HTMLButtonElement>(".win-max-btn").forEach((btn) => {
       btn.innerHTML = maximized ? ICONS.restore : ICONS.max;
-      btn.title = maximized ? "Restaurar" : "Maximizar";
+      btn.title = maximized ? t("win.restore") : t("win.max");
     });
   } catch {
     // Ignore
@@ -70,9 +89,9 @@ async function syncMaxButtonIcon(): Promise<void> {
 
 function getStatusMeta(snap: CloudSnapshot): { label: string; dotClass: string } {
   const { stats } = snap;
-  if (!state.app?.cloudConnected) return { label: "CLOUD OFFLINE", dotClass: "warn" };
+  if (!state.app?.cloudConnected) return { label: t("status.offline"), dotClass: "warn" };
   if (stats.killSwitch) return { label: `${snap.profileName.toUpperCase()} · KILL`, dotClass: "bad" };
-  if (stats.paused) return { label: `${snap.profileName.toUpperCase()} · PAUSADO`, dotClass: "warn" };
+  if (stats.paused) return { label: `${snap.profileName.toUpperCase()} · ${t("status.paused")}`, dotClass: "warn" };
   if (stats.throttled) return { label: `${snap.profileName.toUpperCase()} · -50%`, dotClass: "warn" };
   return { label: `${snap.profileName.toUpperCase()} · 24/7`, dotClass: "ok" };
 }
@@ -89,19 +108,20 @@ function mountAppShell(snap: CloudSnapshot): void {
           <img src="./logo.png" alt="MEXC Quant" />
         </button>
 
-        <nav class="rail-tray" role="tablist" aria-label="Navegação">
+        <nav class="rail-tray" role="tablist" aria-label="${esc(t("nav.label"))}">
           <div id="railIndicator" class="rail-indicator"></div>
-          <button class="rail-btn" data-tab="dashboard" title="Dashboard">${ICONS.dashboard}</button>
-          <button class="rail-btn" data-tab="positions" title="Posições &amp; Histórico">${ICONS.positions}</button>
-          <button class="rail-btn" data-tab="simulator" title="Simulador de Risco">${SIM_ICON}</button>
-          <button class="rail-btn" data-tab="tradingview" title="TradingView">${TV_ICON}</button>
-          <button class="rail-btn" data-tab="telegram" title="Telegram Bot">${ICONS.telegram}</button>
-          <button class="rail-btn" data-tab="settings" title="Definições">${ICONS.settings}</button>
+          <button class="rail-btn" data-tab="dashboard" title="${esc(getTabTitle("dashboard"))} (1)">${ICONS.dashboard}</button>
+          <button class="rail-btn" data-tab="positions" title="${esc(getTabTitle("positions"))} (2)">${ICONS.positions}</button>
+          <button class="rail-btn" data-tab="simulator" title="${esc(getTabTitle("simulator"))} (3)">${SIM_ICON}</button>
+          <button class="rail-btn" data-tab="news" title="${esc(getTabTitle("news"))} (4)">${ICONS.news}</button>
+          <button class="rail-btn" data-tab="tradingview" title="${esc(getTabTitle("tradingview"))} (5)">${TV_ICON}</button>
+          <button class="rail-btn" data-tab="telegram" title="${esc(getTabTitle("telegram"))} (6)">${ICONS.telegram}</button>
+          <button class="rail-btn" data-tab="settings" title="${esc(getTabTitle("settings"))} (7)">${ICONS.settings}</button>
         </nav>
 
         <div class="rail-footer">
-          <button class="rail-btn" data-action="cycleTheme" title="Mudar Tema">${ICONS.theme}</button>
-          <button id="railAvatarBtn" class="avatar-btn" data-action="toggleAccountPopover" title="Conta">A</button>
+          <button class="rail-btn" data-action="cycleTheme" title="${esc(t("pop.theme", { theme: state.theme.toUpperCase() }))}">${ICONS.theme}</button>
+          <button id="railAvatarBtn" class="avatar-btn" data-action="toggleAccountPopover" title="${esc(t("pop.account"))}">A</button>
           <div id="railStatusDot" class="status-dot"></div>
         </div>
       </aside>
@@ -111,13 +131,13 @@ function mountAppShell(snap: CloudSnapshot): void {
 
         <header class="topbar" data-tauri-drag-region>
           <div class="topbar-left" data-tauri-drag-region>
-            <span id="topbarTitle" class="topbar-title">Dashboard</span>
+            <span id="topbarTitle" class="topbar-title">${esc(getTabTitle(state.activeTab))}</span>
             <span id="topbarStrategy" class="topbar-sub"></span>
           </div>
 
           <div class="topbar-right">
             <div id="topbarUpdateSlot"></div>
-            <div id="topbarScan" class="scan-pill" title="Tempo até ao próximo ciclo do bot na Cloud">
+            <div id="topbarScan" class="scan-pill" title="${esc(t("topbar.scanTitle"))}">
               <svg width="18" height="18" viewBox="0 0 20 20"><circle cx="10" cy="10" r="8" fill="none" stroke="currentColor" stroke-opacity=".18" stroke-width="2"/><circle id="topbarScanRing" cx="10" cy="10" r="8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-dasharray="50.27" stroke-dashoffset="50.27" transform="rotate(-90 10 10)"/></svg>
               <span id="topbarScanLabel" class="mono">Scan --:--</span>
             </div>
@@ -125,11 +145,14 @@ function mountAppShell(snap: CloudSnapshot): void {
               <span id="topbarDot" class="status-dot"></span>
               <span id="topbarStatus">24/7</span>
             </div>
-            <div id="topbarEquity" class="status-pill mono">1,000.00 USDT</div>
+            <button id="topbarPrivacyBtn" class="privacy-btn" data-action="togglePrivacy" title="${esc(state.privacyMode ? t("topbar.privacyShow") : t("topbar.privacyHide"))}">
+              ${state.privacyMode ? ICONS.eyeOff : ICONS.eye}
+            </button>
+            <div id="topbarEquity" class="status-pill mono money-val">1,000.00 USDT</div>
             <div class="win-controls">
-              <button class="win-btn" data-win="min" title="Minimizar">${ICONS.min}</button>
-              <button class="win-btn win-max-btn" data-win="max" title="Maximizar">${ICONS.max}</button>
-              <button class="win-btn close" data-win="close" title="Fechar">${ICONS.close}</button>
+              <button class="win-btn" data-win="min" title="${esc(t("win.min"))}">${ICONS.min}</button>
+              <button class="win-btn win-max-btn" data-win="max" title="${esc(t("win.max"))}">${ICONS.max}</button>
+              <button class="win-btn close" data-win="close" title="${esc(t("win.close"))}">${ICONS.close}</button>
             </div>
           </div>
         </header>
@@ -149,8 +172,9 @@ function mountAppShell(snap: CloudSnapshot): void {
       <div id="popLinkSlot"></div>
       <div style="display:flex;flex-direction:column;gap:6px;margin-top:10px;">
         <button id="popUpdateBtn" class="btn btn-sm" style="justify-content:flex-start;" data-action="checkUpdates"></button>
-        <button id="popThemeLabel" class="btn btn-sm" style="justify-content:flex-start;" data-action="cycleTheme">Tema: ${state.theme.toUpperCase()} (trocar)</button>
-        <button class="btn btn-danger btn-sm" style="justify-content:flex-start;" data-action="logout">Terminar Sessão</button>
+        <button id="popThemeLabel" class="btn btn-sm" style="justify-content:flex-start;" data-action="cycleTheme">${esc(t("pop.theme", { theme: state.theme.toUpperCase() }))}</button>
+        <button id="popLangLabel" class="btn btn-sm" style="justify-content:flex-start;" data-action="toggleLang">${esc(t("pop.lang"))}</button>
+        <button class="btn btn-danger btn-sm" style="justify-content:flex-start;" data-action="logout">${esc(t("pop.logout"))}</button>
       </div>
     </div>
 
@@ -184,10 +208,10 @@ function syncAccountPopover(snap: CloudSnapshot): void {
       linkSlot.dataset.linkCode = code;
       linkSlot.innerHTML = code
         ? `<div style="margin-top:10px;padding:8px 10px;border-radius:10px;background:var(--color-panel);border:1px solid var(--color-line);">
-            <div class="text-muted" style="font-size:11px;">Ligar Telegram:</div>
+            <div class="text-muted" style="font-size:11px;">${esc(t("pop.linkTg"))}</div>
             <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-top:5px;">
               <span class="mono selectable" style="font-size:12px;font-weight:600;">/link ${esc(code)}</span>
-              <button class="btn btn-sm" data-copy="/link ${esc(code)}">Copiar</button>
+              <button class="btn btn-sm" data-copy="/link ${esc(code)}">${esc(t("common.copy"))}</button>
             </div>
           </div>`
         : "";
@@ -209,7 +233,7 @@ function syncShellChrome(snap: CloudSnapshot): void {
   });
 
   const titleEl = document.getElementById("topbarTitle");
-  if (titleEl) titleEl.textContent = TAB_TITLES[state.activeTab];
+  if (titleEl) titleEl.textContent = getTabTitle(state.activeTab);
 
   const stratEl = document.getElementById("topbarStrategy");
   if (stratEl) stratEl.textContent = `${snap.config.strategyName} · 1h/4h`;
@@ -249,7 +273,7 @@ function syncModal(): void {
   const actionsHtml = m.hideActions
     ? ""
     : `<div class="btn-row" style="justify-content:flex-end;margin-top:18px;">
-        <button class="btn" data-action="cancelModal">Cancelar</button>
+        <button class="btn" data-action="cancelModal">${esc(t("common.cancel"))}</button>
         <button class="btn ${m.danger ? "btn-danger" : "btn-primary"}" data-action="confirmModal">${esc(m.confirmLabel)}</button>
       </div>`;
   card.innerHTML = `
@@ -271,6 +295,7 @@ function renderActiveTab(
   if (state.activeTab === "dashboard") inner = renderDashboardHtml(snap, err);
   else if (state.activeTab === "positions") inner = renderPositionsHtml(snap);
   else if (state.activeTab === "simulator") inner = renderSimulatorHtml(snap);
+  else if (state.activeTab === "news") inner = renderNewsHtml(snap);
   else if (state.activeTab === "tradingview") inner = renderTradingViewHtml(state.tvSymbol, state.tvInterval);
   else if (state.activeTab === "telegram") inner = renderTelegramHtml(snap);
   else inner = renderSettingsHtml(snap);
@@ -291,12 +316,35 @@ function renderActiveTab(
     syncUpdateUi();
   }
   if (state.activeTab === "simulator") patchSimulator(snap);
+  if (state.activeTab === "news" && !state.newsData && !state.newsLoading) {
+    void loadNewsFeed(false);
+  }
   if (state.activeTab === "telegram" || state.activeTab === "dashboard") {
     requestAnimationFrame(() => {
       vp.querySelectorAll<HTMLElement>(".tg-chat-canvas").forEach((c) => {
         c.scrollTop = c.scrollHeight;
       });
     });
+  }
+}
+
+async function loadNewsFeed(forceRefresh: boolean): Promise<void> {
+  if (state.newsLoading) return;
+  state.newsLoading = true;
+  state.newsError = "";
+  if (state.activeTab === "news" && state.app?.snapshot) {
+    patchNewsInPlace(state.app.snapshot);
+  }
+  try {
+    state.newsData = await backend.getNews(forceRefresh);
+  } catch (err) {
+    state.newsError = err instanceof Error ? err.message : String(err);
+    showToast(t("common.error", { msg: state.newsError }));
+  } finally {
+    state.newsLoading = false;
+    if (state.activeTab === "news" && state.app?.snapshot) {
+      patchNewsInPlace(state.app.snapshot);
+    }
   }
 }
 
@@ -332,6 +380,8 @@ function renderAll(forceTabRemount = false): void {
     if (!patchPositionsInPlace(snap)) renderActiveTab(snap, "none");
   } else if (state.activeTab === "simulator") {
     if (!patchSimulator(snap)) renderActiveTab(snap, "none");
+  } else if (state.activeTab === "news") {
+    if (!patchNewsInPlace(snap)) renderActiveTab(snap, "none");
   } else if (state.activeTab === "tradingview") {
     if (!patchTradingViewInPlace()) renderActiveTab(snap, "none");
   } else if (state.activeTab === "telegram") {
@@ -341,14 +391,14 @@ function renderAll(forceTabRemount = false): void {
 
 function withTimeout<T>(p: Promise<T>, ms: number, msg: string): Promise<T> {
   return new Promise<T>((resolve, reject) => {
-    const t = window.setTimeout(() => reject(new Error(msg)), ms);
+    const timer = window.setTimeout(() => reject(new Error(msg)), ms);
     p.then(
       (v) => {
-        window.clearTimeout(t);
+        window.clearTimeout(timer);
         resolve(v);
       },
       (e) => {
-        window.clearTimeout(t);
+        window.clearTimeout(timer);
         reject(e);
       }
     );
@@ -363,22 +413,24 @@ async function runUpdateCheck(): Promise<void> {
   state.updateBusy = "check";
   if (state.app) state.app.updater = { ...state.app.updater, status: "checking", error: null };
   syncUpdateUi();
-  showToast("A verificar atualizações no GitHub…");
+  showToast(t("upd.toast.checking"));
   try {
     const nextUpd = await withTimeout(
       backend.checkForUpdates(),
       30000,
-      "Tempo esgotado ao contactar o GitHub. Tenta novamente."
+      t("upd.toast.timeout")
     );
     if (state.app) state.app.updater = nextUpd;
     state.updateBusy = null;
     syncUpdateUi();
     if (nextUpd.status === "available" && nextUpd.latestVersion) {
-      showToast(`Nova versão v${nextUpd.latestVersion} disponível!`);
+      showToast(t("upd.newAvail", { ver: nextUpd.latestVersion }));
     } else if (nextUpd.status === "error") {
-      showToast(nextUpd.error || "Não foi possível verificar atualizações.");
+      showToast(nextUpd.error || t("upd.toast.timeout"));
     } else {
-      showToast("Já estás na versão mais recente" + (nextUpd.currentVersion ? ` (v${nextUpd.currentVersion})` : "") + ".");
+      showToast(
+        t("upd.toast.upToDate") + (nextUpd.currentVersion ? ` (v${nextUpd.currentVersion})` : "") + "."
+      );
     }
   } catch (err) {
     if (state.app) {
@@ -388,7 +440,7 @@ async function runUpdateCheck(): Promise<void> {
         error: err instanceof Error ? err.message : String(err),
       };
     }
-    showToast(`Erro ao verificar: ${err instanceof Error ? err.message : String(err)}`);
+    showToast(t("common.error", { msg: err instanceof Error ? err.message : String(err) }));
   } finally {
     state.updateBusy = null;
     syncUpdateUi();
@@ -400,12 +452,12 @@ async function runUpdateInstall(): Promise<void> {
   state.updateBannerDismissed = false;
   state.updateBusy = "install";
   syncUpdateUi();
-  showToast("A iniciar a atualização… a app vai reiniciar.");
+  showToast(t("upd.toast.installing"));
   try {
     const res = await backend.installUpdate();
-    if (!res.ok) showToast(res.message || "Falha ao instalar a atualização.");
+    if (!res.ok) showToast(res.message || "Update failed.");
   } catch (err) {
-    showToast(`Erro ao atualizar: ${err instanceof Error ? err.message : String(err)}`);
+    showToast(t("common.error", { msg: err instanceof Error ? err.message : String(err) }));
   } finally {
     state.updateBusy = null;
     syncUpdateUi();
@@ -417,6 +469,47 @@ function switchTab(nextTab: TabId): void {
   state.activeTab = nextTab;
   state.settingsDirty = false;
   renderAll(true);
+}
+
+function switchLanguage(next: LangId): void {
+  setLang(next);
+  if (!state.app?.authenticated || !state.app?.snapshot) {
+    mountAuthShell();
+    syncUpdateUi();
+  } else {
+    mountAppShell(state.app.snapshot);
+    applyPrivacyMode(state.privacyMode);
+  }
+  showToast(t("toast.lang"));
+}
+
+function openManualOrderModal(): void {
+  const syms = state.app?.snapshot?.config.symbols?.length
+    ? state.app.snapshot.config.symbols
+    : ["BTC_USDT", "ETH_USDT", "SOL_USDT", "XAU_USDT", "NAS100_USDT", "SPX500_USDT"];
+  const opts = syms.map((s) => `<option value="${esc(s)}">${esc(s)}</option>`).join("");
+  state.confirmModal = {
+    title: t("dash.manualModal.title"),
+    body: "",
+    hideActions: true,
+    confirmLabel: "",
+    bodyHtml: `
+      <div class="text-muted" style="margin-top:8px;font-size:12.5px;line-height:1.5;">
+        ${esc(t("dash.manualModal.desc"))}
+      </div>
+      <div class="field" style="margin-top:12px;">
+        <label for="manualSym">${esc(t("dash.manualModal.asset"))}</label>
+        <select id="manualSym" class="select mono">${opts}</select>
+      </div>
+      <div class="btn-row" style="justify-content:flex-end;margin-top:18px;gap:8px;">
+        <button class="btn" data-action="cancelModal">${esc(t("common.cancel"))}</button>
+        <button class="btn btn-ok" data-action="submitManualLong">${esc(t("dash.manualModal.buy"))}</button>
+        <button class="btn btn-danger" data-action="submitManualShort">${esc(t("dash.manualModal.sell"))}</button>
+      </div>
+    `,
+    onConfirm: async () => {},
+  };
+  syncModal();
 }
 
 installChartCrosshair();
@@ -444,7 +537,7 @@ document.addEventListener("input", (e) => {
     const on = (target as HTMLInputElement).checked;
     setAlertsEnabled(on);
     if (on) playChime("open");
-    showToast(on ? "Alertas sonoros & notificações ativados." : "Alertas desativados.");
+    showToast(on ? t("set.alertsOn") : t("set.alertsOff"));
     return;
   }
   if (state.activeTab === "settings" && target.closest("#viewport")) {
@@ -453,15 +546,56 @@ document.addEventListener("input", (e) => {
 });
 
 document.addEventListener("keydown", (e) => {
-  if (e.key !== "Escape") return;
-  if (isCandleModalOpen()) {
-    closeCandleModal();
-  } else if (state.confirmModal) {
-    state.confirmModal = null;
-    syncModal();
-  } else if (state.accountPopoverOpen) {
-    state.accountPopoverOpen = false;
-    document.getElementById("accountPopover")?.classList.remove("open");
+  if (e.key === "Escape") {
+    if (isCandleModalOpen()) {
+      closeCandleModal();
+    } else if (state.confirmModal) {
+      state.confirmModal = null;
+      syncModal();
+    } else if (state.accountPopoverOpen) {
+      state.accountPopoverOpen = false;
+      document.getElementById("accountPopover")?.classList.remove("open");
+    }
+    return;
+  }
+
+  if (!state.app?.authenticated || !state.app?.snapshot) return;
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  if (state.confirmModal || isCandleModalOpen()) return;
+
+  const active = document.activeElement as HTMLElement | null;
+  if (
+    active &&
+    (active.tagName === "INPUT" ||
+      active.tagName === "TEXTAREA" ||
+      active.tagName === "SELECT" ||
+      active.isContentEditable)
+  ) {
+    return;
+  }
+
+  const numIdx = Number(e.key);
+  if (numIdx >= 1 && numIdx <= TAB_ORDER.length) {
+    const targetTab = TAB_ORDER[numIdx - 1];
+    if (targetTab) {
+      e.preventDefault();
+      switchTab(targetTab);
+    }
+    return;
+  }
+
+  const k = e.key.toLowerCase();
+  if (k === "h") {
+    e.preventDefault();
+    applyPrivacyMode(!state.privacyMode);
+    showToast(state.privacyMode ? t("toast.privacyOn") : t("toast.privacyOff"));
+  } else if (k === "m") {
+    e.preventDefault();
+    openManualOrderModal();
+  } else if (k === "r") {
+    e.preventDefault();
+    const btn = document.getElementById("btnRefreshNow") as HTMLButtonElement | null;
+    if (btn && !btn.disabled) btn.click();
   }
 });
 
@@ -503,7 +637,7 @@ document.addEventListener("submit", async (e) => {
 
     resetSessionState();
     state.app = res;
-    showToast(`Bem-vindo, ${res.snapshot?.profileName || username}!`);
+    showToast(t("auth.welcome", { name: res.snapshot?.profileName || username }));
     renderAll(true);
   } catch (err) {
     state.authError = String(err);
@@ -532,7 +666,7 @@ document.addEventListener("click", async (e) => {
   }
 
   const el = rawTarget.closest<HTMLElement>(
-    "[data-tab],[data-action],[data-win],[data-close-symbol],[data-auth-mode],[data-copy],[data-chart-symbol],[data-tv-symbol],[data-tv-interval],[data-tg-cb],[data-feed-filter]"
+    "[data-tab],[data-action],[data-win],[data-close-symbol],[data-auth-mode],[data-copy],[data-chart-symbol],[data-tv-symbol],[data-tv-interval],[data-tg-cb],[data-feed-filter],[data-news-filter],[data-open-url],[data-bt-days],[data-delete-alert],[data-edit-note],[data-set-lang]"
   );
   if (!el) return;
 
@@ -540,7 +674,19 @@ document.addEventListener("click", async (e) => {
     const copyText = el.dataset.copy;
     if (copyText) {
       await navigator.clipboard.writeText(copyText);
-      showToast(`Copiado: ${copyText}`);
+      showToast(t("common.copied", { text: copyText }));
+      return;
+    }
+
+    const openUrl = el.dataset.openUrl;
+    if (openUrl) {
+      await backend.openExternalUrl(openUrl);
+      return;
+    }
+
+    const setLangVal = el.dataset.setLang as LangId | undefined;
+    if (setLangVal && setLangVal !== getLang()) {
+      switchLanguage(setLangVal);
       return;
     }
 
@@ -571,9 +717,9 @@ document.addEventListener("click", async (e) => {
     if (tab && tab !== state.activeTab) {
       if (state.activeTab === "settings" && state.settingsDirty) {
         state.confirmModal = {
-          title: "Descartar alterações não guardadas?",
-          body: "Tens alterações nas Definições que ainda não foram guardadas.",
-          confirmLabel: "Descartar e Mudar",
+          title: t("set.dirtyTitle"),
+          body: t("set.dirtyBody"),
+          confirmLabel: t("set.dirtyConfirm"),
           danger: true,
           onConfirm: async () => {
             switchTab(tab);
@@ -589,14 +735,49 @@ document.addEventListener("click", async (e) => {
     const closeSym = el.dataset.closeSymbol;
     if (closeSym) {
       state.confirmModal = {
-        title: `Fechar posição ${closeSym}?`,
-        body: "Fecha imediatamente esta posição ao preço de mercado atual.",
-        confirmLabel: `Fechar ${closeSym}`,
+        title: t("pos.closeModal.title", { symbol: closeSym }),
+        body: t("pos.closeModal.body"),
+        confirmLabel: t("pos.closeModal.confirm", { symbol: closeSym }),
         danger: true,
         onConfirm: async () => {
           state.app = await backend.botAction("close-position", { symbol: closeSym });
-          showToast(`Posição ${closeSym} fechada.`);
+          showToast(t("pos.closeModal.done", { symbol: closeSym }));
         },
+      };
+      syncModal();
+      return;
+    }
+
+    const deleteAlertId = el.dataset.deleteAlert;
+    if (deleteAlertId) {
+      state.app = await backend.botAction("alerts", { op: "delete", id: deleteAlertId });
+      showToast(t("alerts.deleted"));
+      renderAll(false);
+      return;
+    }
+
+    const editTradeId = el.dataset.editNote;
+    if (editTradeId && state.app?.snapshot) {
+      const tr = state.app.snapshot.closedTrades.find((x) => x.id === editTradeId);
+      const existingNote = state.app.snapshot.tradeNotes?.[editTradeId] ?? "";
+      const symLabel = tr ? tr.symbol : editTradeId;
+      state.confirmModal = {
+        title: t("pos.noteModal.title", { symbol: symLabel }),
+        body: "",
+        hideActions: true,
+        confirmLabel: "",
+        bodyHtml: `
+          <div class="field" style="margin-top:10px;">
+            <label for="tradeNoteInput">${esc(t("pos.noteModal.label"))}</label>
+            <textarea id="tradeNoteInput" class="input" rows="3" maxlength="280" placeholder="${esc(t("pos.noteModal.ph"))}" style="height:auto;padding:10px;resize:vertical;">${esc(existingNote)}</textarea>
+          </div>
+          <div class="btn-row" style="justify-content:flex-end;margin-top:16px;gap:8px;">
+            <button class="btn" data-action="cancelModal">${esc(t("common.cancel"))}</button>
+            ${existingNote ? `<button class="btn btn-danger" data-action="clearTradeNote" data-note-id="${esc(editTradeId)}">${esc(t("common.clear"))}</button>` : ""}
+            <button class="btn btn-primary" data-action="saveTradeNote" data-note-id="${esc(editTradeId)}">${esc(t("common.save"))}</button>
+          </div>
+        `,
+        onConfirm: async () => {},
       };
       syncModal();
       return;
@@ -626,6 +807,22 @@ document.addEventListener("click", async (e) => {
       return;
     }
 
+    const newsFilter = el.dataset.newsFilter;
+    if (newsFilter && state.app?.snapshot) {
+      state.newsFilter = newsFilter;
+      patchNewsInPlace(state.app.snapshot);
+      return;
+    }
+
+    const btDaysRaw = el.dataset.btDays;
+    if (btDaysRaw) {
+      state.btDays = btDaysRaw === "90" ? 90 : 30;
+      document.querySelectorAll<HTMLElement>("[data-bt-days]").forEach((b) => {
+        b.classList.toggle("active", b.dataset.btDays === String(state.btDays));
+      });
+      return;
+    }
+
     const feedFilter = el.dataset.feedFilter as "all" | "trades" | "system" | undefined;
     if (feedFilter) {
       state.feedFilter = feedFilter;
@@ -649,33 +846,33 @@ document.addEventListener("click", async (e) => {
         switchTab("settings");
       } else if (tgCb === "status") {
         state.app = await backend.botAction("cycle");
-        showToast("Estado atualizado.");
+        showToast(t("dash.toast.refreshed"));
         renderAll(false);
       } else if (tgCb === "pause") {
         state.app = await backend.botAction("pause");
-        showToast("Entradas pausadas (Stops ativos).");
+        showToast(t("dash.toast.paused"));
         renderAll(false);
       } else if (tgCb === "resume") {
         state.app = await backend.botAction("resume");
-        showToast("Bot retomado com sucesso.");
+        showToast(t("dash.toast.resumed"));
         renderAll(false);
       } else if (tgCb === "export") {
         const res = await backend.exportCsv();
         showToast(res.message);
       } else if (tgCb === "kill_ask" || tgCb === "kill_confirm") {
         state.confirmModal = {
-          title: "Acionar Kill-Switch de Emergência?",
-          body: "Fecha todas as posições abertas ao mercado e pausa o bot até retomares manualmente.",
-          confirmLabel: "Executar Kill-Switch",
+          title: t("dash.killModal.title"),
+          body: t("dash.killModal.body"),
+          confirmLabel: t("dash.killModal.confirm"),
           danger: true,
           onConfirm: async () => {
             state.app = await backend.botAction("kill");
-            showToast("Kill-Switch executado.");
+            showToast(t("dash.killModal.done"));
           },
         };
         syncModal();
       } else {
-        showToast("Comando sincronizado com o Telegram.");
+        showToast(t("dash.toast.refreshed"));
       }
       return;
     }
@@ -683,6 +880,19 @@ document.addEventListener("click", async (e) => {
     const action = el.dataset.action;
     if (!action) return;
 
+    if (action === "toggleLang") {
+      switchLanguage(getLang() === "en" ? "pt" : "en");
+      return;
+    }
+    if (action === "togglePrivacy") {
+      applyPrivacyMode(!state.privacyMode);
+      showToast(state.privacyMode ? t("toast.privacyOn") : t("toast.privacyOff"));
+      return;
+    }
+    if (action === "refreshNews") {
+      await loadNewsFeed(true);
+      return;
+    }
     if (action === "checkUpdates") {
       await runUpdateCheck();
       return;
@@ -696,9 +906,9 @@ document.addEventListener("click", async (e) => {
       const cur = state.app?.snapshot;
       if (!p || !cur) return;
       state.confirmModal = {
-        title: "Aplicar parâmetros simulados?",
-        body: `Risco/Trade ${p.riskPerTradePct.toFixed(1)}% · Alavancagem máx ${p.maxLeverage}x serão guardados na Cloud.`,
-        confirmLabel: "Aplicar",
+        title: t("sim.confirmTitle"),
+        body: t("sim.confirmBody", { risk: p.riskPerTradePct.toFixed(1), lev: p.maxLeverage }),
+        confirmLabel: t("common.apply"),
         onConfirm: async () => {
           state.app = await backend.botAction("settings", {
             instanceName: cur.profileName,
@@ -706,7 +916,7 @@ document.addEventListener("click", async (e) => {
             symbols: cur.config.symbols,
             risk: { ...cur.config.risk, ...p },
           });
-          showToast("Parâmetros aplicados com sucesso!");
+          showToast(t("sim.applied"));
         },
       };
       syncModal();
@@ -731,7 +941,7 @@ document.addEventListener("click", async (e) => {
       const order: ThemeId[] = ["obsidian", "graphite", "frost"];
       const next = order[(order.indexOf(state.theme) + 1) % order.length]!;
       applyTheme(next);
-      showToast(`Tema: ${next.toUpperCase()}`);
+      showToast(t("toast.theme", { theme: next.toUpperCase() }));
       return;
     }
     if (action === "dismissUpdate") {
@@ -762,15 +972,15 @@ document.addEventListener("click", async (e) => {
         state.authError = "";
         state.authMode = "login";
         state.app = await backend.logout();
-        showToast("Sessão terminada.");
+        showToast(t("toast.loggedOut"));
         renderAll(true);
       } else if (action === "pause") {
         state.app = await backend.botAction("pause");
-        showToast("Entradas pausadas (Stops ativos).");
+        showToast(t("dash.toast.paused"));
         renderAll(false);
       } else if (action === "resume") {
         state.app = await backend.botAction("resume");
-        showToast("Bot retomado com sucesso.");
+        showToast(t("dash.toast.resumed"));
         renderAll(false);
       } else if (action === "cycleNow") {
         state.isRefreshing = true;
@@ -782,7 +992,7 @@ document.addEventListener("click", async (e) => {
         });
         try {
           state.app = await backend.botAction("cycle");
-          showToast("Preços MEXC atualizados.");
+          showToast(t("dash.toast.refreshed"));
           renderAll(false);
         } finally {
           state.isRefreshing = false;
@@ -792,61 +1002,121 @@ document.addEventListener("click", async (e) => {
           });
         }
       } else if (action === "openManualModal") {
-        const syms = state.app?.snapshot?.config.symbols?.length
-          ? state.app.snapshot.config.symbols
-          : ["BTC_USDT", "ETH_USDT", "SOL_USDT", "XAU_USDT", "NAS100_USDT", "SPX500_USDT"];
-        const opts = syms.map((s) => `<option value="${esc(s)}">${esc(s)}</option>`).join("");
-        state.confirmModal = {
-          title: "Abrir Ordem Manual (Paper)",
-          body: "",
-          hideActions: true,
-          confirmLabel: "",
-          bodyHtml: `
-            <div class="text-muted" style="margin-top:8px;font-size:12.5px;line-height:1.5;">
-              Testa uma entrada instantânea com o risco configurado na conta (Stop Loss 1.2% · Take Profit 2.4%).
-            </div>
-            <div class="field" style="margin-top:12px;">
-              <label for="manualSym">Ativo</label>
-              <select id="manualSym" class="select mono">${opts}</select>
-            </div>
-            <div class="btn-row" style="justify-content:flex-end;margin-top:18px;gap:8px;">
-              <button class="btn" data-action="cancelModal">Cancelar</button>
-              <button class="btn btn-ok" data-action="submitManualLong">Comprar (LONG)</button>
-              <button class="btn btn-danger" data-action="submitManualShort">Vender (SHORT)</button>
-            </div>
-          `,
-          onConfirm: async () => {},
-        };
-        syncModal();
+        openManualOrderModal();
       } else if (action === "submitManualLong" || action === "submitManualShort") {
         const side = action === "submitManualLong" ? "LONG" : "SHORT";
         const symbol = (document.getElementById("manualSym") as HTMLSelectElement | null)?.value || "BTC_USDT";
         state.confirmModal = null;
         syncModal();
         state.app = await backend.botAction("open-manual", { symbol, side });
-        showToast(`Ordem Paper ${side} em ${symbol} aberta!`);
+        showToast(t("dash.manualModal.opened", { side, symbol }));
         renderAll(false);
+      } else if (action === "addPriceAlert") {
+        const symbol = (document.getElementById("alertSymbol") as HTMLSelectElement | null)?.value || "BTC_USDT";
+        const direction = (document.getElementById("alertDir") as HTMLSelectElement | null)?.value || "above";
+        const targetPrice = Number((document.getElementById("alertPrice") as HTMLInputElement | null)?.value);
+        const note = (document.getElementById("alertNote") as HTMLInputElement | null)?.value.trim() || "";
+        if (!Number.isFinite(targetPrice) || targetPrice <= 0) {
+          showToast(t("alerts.invalidPrice"));
+          return;
+        }
+        state.app = await backend.botAction("alerts", {
+          op: "add",
+          symbol,
+          direction,
+          targetPrice,
+          note,
+        });
+        const priceEl = document.getElementById("alertPrice") as HTMLInputElement | null;
+        const noteEl = document.getElementById("alertNote") as HTMLInputElement | null;
+        if (priceEl) priceEl.value = "";
+        if (noteEl) noteEl.value = "";
+        showToast(t("alerts.added"));
+        renderAll(false);
+      } else if (action === "saveTradeNote" || action === "clearTradeNote") {
+        const tradeId = el.dataset.noteId || "";
+        const note =
+          action === "clearTradeNote"
+            ? ""
+            : (document.getElementById("tradeNoteInput") as HTMLTextAreaElement | null)?.value ?? "";
+        state.confirmModal = null;
+        syncModal();
+        state.app = await backend.botAction("trade-note", { tradeId, note });
+        showToast(t("pos.noteModal.saved"));
+        renderAll(false);
+      } else if (action === "runBacktest" && state.app?.snapshot) {
+        const stratEl = document.getElementById("btStrategy") as HTMLSelectElement | null;
+        const symEl = document.getElementById("btSymbol") as HTMLSelectElement | null;
+        state.btStrategy = stratEl?.value || state.app.snapshot.config.strategyName;
+        state.btSymbol = symEl?.value || state.app.snapshot.config.symbols[0] || "BTC_USDT";
+        state.btLoading = true;
+        state.btError = "";
+        patchBacktestCard(state.app.snapshot);
+        try {
+          state.btResult = await backend.runBacktest({
+            symbol: state.btSymbol,
+            strategyName: state.btStrategy,
+            days: state.btDays,
+          });
+        } catch (err) {
+          state.btError = err instanceof Error ? err.message : String(err);
+        } finally {
+          state.btLoading = false;
+          if (state.app?.snapshot) patchBacktestCard(state.app.snapshot);
+        }
+      } else if (action === "applyBtStrategy" && state.btResult && state.app?.snapshot) {
+        const cur = state.app.snapshot;
+        const strat = state.btResult.strategyName;
+        state.confirmModal = {
+          title: t("bt.confirmStratTitle", { strat }),
+          body: t("bt.confirmStratBody", { strat, count: cur.config.symbols.length }),
+          confirmLabel: t("common.apply"),
+          onConfirm: async () => {
+            state.app = await backend.botAction("settings", {
+              instanceName: cur.profileName,
+              strategyName: strat,
+              symbols: cur.config.symbols,
+              risk: cur.config.risk,
+            });
+            showToast(t("bt.stratApplied", { strat }));
+          },
+        };
+        syncModal();
+      } else if (action === "runPreflight") {
+        const keyInput = document.getElementById("cfgMexcKey") as HTMLInputElement | null;
+        const secInput = document.getElementById("cfgMexcSecret") as HTMLInputElement | null;
+        const apiKey = keyInput?.value.trim() ?? localStorage.getItem("mexc-quant-mexc-api-key") ?? "";
+        const apiSecret =
+          secInput?.value.trim() ?? localStorage.getItem("mexc-quant-mexc-api-secret") ?? "";
+        state.preflightLoading = true;
+        patchPreflightBox();
+        try {
+          state.preflightResult = await backend.preflightLive({ apiKey, apiSecret });
+        } finally {
+          state.preflightLoading = false;
+          patchPreflightBox();
+        }
       } else if (action === "askKill") {
         state.confirmModal = {
-          title: "Acionar Kill-Switch de Emergência?",
-          body: "Fecha todas as posições abertas ao mercado e pausa o bot até retomares manualmente.",
-          confirmLabel: "Executar Kill-Switch",
+          title: t("dash.killModal.title"),
+          body: t("dash.killModal.body"),
+          confirmLabel: t("dash.killModal.confirm"),
           danger: true,
           onConfirm: async () => {
             state.app = await backend.botAction("kill");
-            showToast("Kill-Switch executado.");
+            showToast(t("dash.killModal.done"));
           },
         };
         syncModal();
       } else if (action === "askResetPaper") {
         state.confirmModal = {
-          title: "Reiniciar Conta Paper?",
-          body: "Apaga histórico e posições atuais e repõe o Capital Inicial definido.",
-          confirmLabel: "Sim, Reiniciar",
+          title: t("set.resetModal.title"),
+          body: t("set.resetModal.body"),
+          confirmLabel: t("set.resetModal.confirm"),
           danger: true,
           onConfirm: async () => {
             state.app = await backend.botAction("reset");
-            showToast("Conta Paper reiniciada.");
+            showToast(t("set.resetModal.done"));
           },
         };
         syncModal();
@@ -859,12 +1129,12 @@ document.addEventListener("click", async (e) => {
       } else if (action === "saveSettings") {
         const collected = collectSettingsPatch();
         if (!collected.ok || !collected.patch) {
-          showToast(collected.error || "Verifica os campos.");
+          showToast(collected.error || "Check inputs.");
           return;
         }
         state.app = await backend.botAction("settings", collected.patch);
         state.settingsDirty = false;
-        showToast("Definições guardadas na Cloud!");
+        showToast(t("set.savedCloud"));
         renderAll(false);
       } else if (action === "saveLocalApis") {
         const keyVal = (document.getElementById("cfgMexcKey") as HTMLInputElement | null)?.value.trim() ?? "";
@@ -874,7 +1144,7 @@ document.addEventListener("click", async (e) => {
         if (secVal) localStorage.setItem("mexc-quant-mexc-api-secret", secVal);
         else localStorage.removeItem("mexc-quant-mexc-api-secret");
         state.settingsDirty = false;
-        showToast("Chaves API guardadas localmente.");
+        showToast(t("set.savedLocalKeys"));
       } else if (action === "exportCsv") {
         const res = await backend.exportCsv();
         showToast(res.message);
@@ -886,7 +1156,7 @@ document.addEventListener("click", async (e) => {
       state.inFlightAction = null;
     }
   } catch (err) {
-    showToast(`Erro: ${err instanceof Error ? err.message : String(err)}`);
+    showToast(t("common.error", { msg: err instanceof Error ? err.message : String(err) }));
   }
 });
 
@@ -895,7 +1165,9 @@ window.addEventListener("resize", () => {
 });
 
 async function bootstrap(): Promise<void> {
+  setLang(getLang());
   applyTheme(state.theme);
+  applyPrivacyMode(state.privacyMode);
   renderSplashOverlay();
   const minSplashDelay = new Promise((r) => setTimeout(r, 1350));
 
@@ -910,7 +1182,7 @@ async function bootstrap(): Promise<void> {
       snapshot: null,
       updater: {
         status: "idle",
-        currentVersion: "2.0.0",
+        currentVersion: "3.0.0",
         latestVersion: null,
         releaseTitle: null,
         releaseNotes: null,
@@ -945,7 +1217,7 @@ async function bootstrap(): Promise<void> {
     if (!next.authenticated) {
       if (wasAuth) {
         resetSessionState();
-        showToast("Sessão expirada. Entra novamente.");
+        showToast(t("toast.sessionExpired"));
       }
       renderAll(true);
       return;
@@ -960,7 +1232,11 @@ async function bootstrap(): Promise<void> {
       state.app.updater = nextUpd;
       if (becameAvailable) {
         state.updateBannerDismissed = false;
-        fireAlert("Nova versão disponível", `MEXC Quant v${nextUpd.latestVersion ?? ""} está pronta a instalar.`, "update");
+        fireAlert(
+          t("notif.newVer"),
+          t("notif.newVerBody", { ver: nextUpd.latestVersion ?? "" }),
+          "update"
+        );
       }
       syncUpdateUi();
     }

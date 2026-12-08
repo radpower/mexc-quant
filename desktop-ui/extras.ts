@@ -1,4 +1,5 @@
 import { fmtMoney, fmtPrice } from "./format.ts";
+import { t } from "./i18n.ts";
 import { backend, state } from "./state.ts";
 import type { CloudSnapshot } from "./types.ts";
 
@@ -125,21 +126,35 @@ export function detectTradeAlerts(prev: CloudSnapshot | null, next: CloudSnapsho
   for (const p of opened.slice(0, 3)) {
     const sym = p.symbol.replace("_USDT", "");
     fireAlert(
-      `Trade aberto · ${sym}`,
+      t("notif.opened", { sym }),
       `${p.side} ${p.leverage}x @ ${fmtPrice(p.entryPrice)} · SL ${fmtPrice(p.stopLoss)}`,
       "open"
     );
-    showToast(`Trade aberto: ${p.side} ${sym}`);
+    showToast(`${t("notif.opened", { sym })}: ${p.side}`);
   }
-  for (const t of closed.slice(0, 3)) {
-    const sym = t.symbol.replace("_USDT", "");
-    const win = t.netPnlUsdt >= 0;
+  for (const tClosed of closed.slice(0, 3)) {
+    const sym = tClosed.symbol.replace("_USDT", "");
+    const win = tClosed.netPnlUsdt >= 0;
     fireAlert(
-      `Trade fechado · ${sym}`,
-      `${win ? "Lucro" : "Perda"} ${fmtMoney(t.netPnlUsdt, true)} USDT (${t.rMultiple.toFixed(2)}R)`,
+      t("notif.closed", { sym }),
+      `${win ? t("notif.win") : t("notif.loss")} ${fmtMoney(tClosed.netPnlUsdt, true)} USDT (${tClosed.rMultiple.toFixed(2)}R)`,
       win ? "close-win" : "close-loss"
     );
-    showToast(`Trade fechado ${sym}: ${fmtMoney(t.netPnlUsdt, true)} USDT`);
+    showToast(`${t("notif.closed", { sym })}: ${fmtMoney(tClosed.netPnlUsdt, true)} USDT`);
+  }
+
+  const prevTriggered = new Set(
+    (prev.priceAlerts ?? []).filter((a) => Boolean(a.triggeredAt)).map((a) => a.id)
+  );
+  const newlyTriggered = (next.priceAlerts ?? []).filter(
+    (a) => Boolean(a.triggeredAt) && !prevTriggered.has(a.id)
+  );
+  for (const al of newlyTriggered.slice(0, 3)) {
+    const sym = al.symbol.replace("_USDT", "");
+    const op = al.direction === "above" ? ">=" : "<=";
+    const body = `${op} ${fmtPrice(al.targetPrice)} @ ${fmtPrice(al.triggeredPrice ?? al.targetPrice)}`;
+    fireAlert(t("notif.priceAlert", { sym }), body, "update");
+    showToast(`${t("notif.priceAlert", { sym })}: ${body}`);
   }
 }
 
@@ -188,7 +203,12 @@ export function tickCountdown(): void {
   if (busy) remain = 0;
   el.classList.toggle("busy", busy);
   if (label) {
-    const txt = busy ? "A analisar…" : `Scan ${Math.floor(remain / 60)}:${String(remain % 60).padStart(2, "0")}`;
+    const txt = busy
+      ? t("topbar.scanning")
+      : t("topbar.scanCountdown", {
+          mm: Math.floor(remain / 60),
+          ss: String(remain % 60).padStart(2, "0"),
+        });
     if (label.textContent !== txt) label.textContent = txt;
   }
   if (ring) {

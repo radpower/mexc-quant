@@ -1,6 +1,6 @@
 {
   "name": "mexc-quant-bot",
-  "version": "2.5.1",
+  "version": "3.0.0",
   "description": "MEXC Quant — Systematic Futures Research, Walk-Forward Backtester & 24/7 Paper Trading Desktop App",
   "author": "MEXC Quant",
   "repository": {

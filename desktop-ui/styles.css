@@ -1050,3 +1050,264 @@ body.has-update-banner .toast { bottom: 186px; }
 .tg-kbd-btn:hover { background: #23384e; }
 .tg-kbd-btn:active { transform: scale(0.985); }
 
+
+/* ============================================================================
+   v3.0.0 Additions: Privacy Mode, Related News, Backtester, Asset Analytics,
+   Price Alerts, Journal Notes & Live Pre-Flight Checklist
+   ============================================================================ */
+textarea { font: inherit; color: inherit; user-select: text; }
+
+.privacy-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 999px;
+  background: var(--color-panel);
+  border: 1px solid var(--color-line);
+  color: var(--color-muted);
+  transition: color 0.15s ease, border-color 0.15s ease, background-color 0.15s ease;
+}
+.privacy-btn:hover,
+.privacy-btn.active {
+  color: var(--color-fg);
+  border-color: rgb(var(--ok-rgb) / 0.5);
+  background: rgb(var(--ok-rgb) / 0.1);
+}
+
+body.privacy-mode .money-val {
+  filter: blur(7px);
+  user-select: none;
+  transition: filter 0.18s ease;
+}
+body.privacy-mode .money-val:hover {
+  filter: blur(3px);
+}
+
+.news-plan-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.news-plan-chips {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.news-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(380px, 1fr));
+  gap: 12px;
+}
+@media (max-width: 820px) {
+  .news-list { grid-template-columns: 1fr; }
+}
+.news-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 15px 16px;
+  transition: transform 0.18s var(--ease-spring), border-color 0.18s ease;
+}
+.news-card:hover {
+  transform: translateY(-2px);
+  border-color: var(--color-line-strong);
+}
+.news-card-high {
+  border-color: rgb(var(--ok-rgb) / 0.34);
+  background: linear-gradient(180deg, rgb(var(--ok-rgb) / 0.045) 0%, var(--color-surface) 100%);
+}
+.news-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.news-meta-left,
+.news-meta-syms {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.news-source {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--color-fg);
+}
+.news-impact {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 6px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+.news-impact.high {
+  background: rgb(var(--ok-rgb) / 0.18);
+  color: var(--color-ok);
+  border: 1px solid rgb(var(--ok-rgb) / 0.42);
+}
+.news-impact.relevant {
+  background: rgb(var(--warn-rgb) / 0.16);
+  color: var(--color-warn);
+  border: 1px solid rgb(var(--warn-rgb) / 0.35);
+}
+.news-impact.market {
+  background: rgb(var(--tint) / 0.06);
+  color: var(--color-muted);
+  border: 1px solid var(--color-line);
+}
+.news-title {
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.38;
+  color: var(--color-fg);
+}
+.news-summary {
+  font-size: 12px;
+  line-height: 1.5;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.news-card-foot {
+  margin-top: auto;
+  padding-top: 8px;
+  border-top: 1px solid var(--color-line);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.news-reason {
+  font-size: 11px;
+  color: var(--color-muted);
+}
+
+.asset-analytics-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(240px, 1fr);
+  gap: 14px;
+  align-items: start;
+}
+@media (max-width: 880px) {
+  .asset-analytics-grid { grid-template-columns: 1fr; }
+}
+.asset-bars-col {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.asset-bar-row {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.asset-bar-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+}
+.asset-bar-track {
+  height: 7px;
+  border-radius: 999px;
+  background: rgb(var(--tint) / 0.08);
+  overflow: hidden;
+}
+.asset-bar-fill {
+  height: 100%;
+  border-radius: 999px;
+  transition: width 0.35s var(--ease-spring);
+}
+.asset-bar-fill.ok { background: var(--color-ok); }
+.asset-bar-fill.bad { background: var(--color-bad); }
+.asset-kpis-col {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.alert-form-grid {
+  display: grid;
+  grid-template-columns: minmax(110px, 1fr) minmax(150px, 1.2fr) minmax(110px, 1fr) minmax(140px, 1.4fr) auto;
+  gap: 10px;
+  align-items: end;
+}
+@media (max-width: 900px) {
+  .alert-form-grid { grid-template-columns: 1fr 1fr; }
+}
+.alerts-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.alert-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: var(--color-panel);
+  border: 1px solid var(--color-line);
+}
+.alert-row-main,
+.alert-row-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.note-pill {
+  max-width: 170px;
+  padding: 3px 8px;
+  border-radius: 7px;
+  background: rgb(var(--ok-rgb) / 0.1);
+  border: 1px solid rgb(var(--ok-rgb) / 0.3);
+  color: var(--color-fg);
+  font-size: 11px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.note-pill:hover {
+  border-color: var(--color-ok);
+}
+
+.bt-controls-row {
+  display: grid;
+  grid-template-columns: minmax(180px, 1.5fr) minmax(130px, 1fr) auto auto;
+  gap: 10px;
+  align-items: end;
+}
+@media (max-width: 820px) {
+  .bt-controls-row { grid-template-columns: 1fr 1fr; }
+}
+
+.preflight-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+  gap: 9px;
+}
+.preflight-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 12px;
+  border-radius: 10px;
+  background: var(--color-panel);
+  border: 1px solid var(--color-line);
+}
+.preflight-item.ok { border-color: rgb(var(--ok-rgb) / 0.28); }
+.preflight-item.warn { border-color: rgb(var(--warn-rgb) / 0.28); }
+.preflight-item.bad { border-color: rgb(var(--bad-rgb) / 0.32); }

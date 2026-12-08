@@ -1,4 +1,5 @@
 import { esc } from "../format.ts";
+import { getLang } from "../i18n.ts";
 import { state } from "../state.ts";
 
 export interface TvSymbolSpec {
@@ -11,7 +12,7 @@ export const TV_SYMBOLS: TvSymbolSpec[] = [
   { botSymbol: "BTC_USDT", tvSymbol: "MEXC:BTCUSDT", label: "BTC / USDT" },
   { botSymbol: "ETH_USDT", tvSymbol: "MEXC:ETHUSDT", label: "ETH / USDT" },
   { botSymbol: "SOL_USDT", tvSymbol: "MEXC:SOLUSDT", label: "SOL / USDT" },
-  { botSymbol: "XAU_USDT", tvSymbol: "OANDA:XAUUSD", label: "Ouro · XAU" },
+  { botSymbol: "XAU_USDT", tvSymbol: "OANDA:XAUUSD", label: "Gold · XAU" },
   { botSymbol: "NAS100_USDT", tvSymbol: "PEPPERSTONE:NAS100", label: "Nasdaq 100" },
   { botSymbol: "SPX500_USDT", tvSymbol: "OANDA:SPX500USD", label: "S&P 500" },
 ];
@@ -44,7 +45,7 @@ export function buildTradingViewUrl(botSymbol: string, interval: string): string
     style: "1",
     timezone: "Etc/UTC",
     withdateranges: "1",
-    locale: "pt",
+    locale: getLang() === "pt" ? "pt" : "en",
   });
   return `https://s.tradingview.com/widgetembed/?${params.toString()}`;
 }

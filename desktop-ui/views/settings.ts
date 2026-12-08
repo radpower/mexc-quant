@@ -1,25 +1,69 @@
 import { esc } from "../format.ts";
 import { alertsEnabled } from "../extras.ts";
+import { getLang, t } from "../i18n.ts";
 import { state } from "../state.ts";
 import type { CloudSnapshot } from "../types.ts";
 
 const SETTINGS_SYMBOLS = ["BTC_USDT", "ETH_USDT", "SOL_USDT", "XAU_USDT", "NAS100_USDT", "SPX500_USDT"] as const;
 
+function buildPreflightSectionHtml(): string {
+  const pf = state.preflightResult;
+  const checksHtml = state.preflightLoading
+    ? `<div class="candle-loading" style="padding:14px 0;"><span class="spinner"></span> ${esc(t("set.runningPreflight"))}</div>`
+    : pf
+    ? `<div class="preflight-grid">
+        ${pf.checks
+          .map(
+            (c) => `
+            <div class="preflight-item ${c.status}">
+              <span class="status-dot ${c.status}"></span>
+              <div style="min-width:0;flex:1;">
+                <div style="font-size:12px;font-weight:600;">${esc(c.label)}</div>
+                <div class="mono text-muted" style="font-size:11px;overflow:hidden;text-overflow:ellipsis;">${esc(c.detail)}</div>
+              </div>
+            </div>`
+          )
+          .join("")}
+      </div>`
+    : `<div class="text-muted" style="font-size:12px;padding:8px 0;">${esc(t("set.preflightEmpty"))}</div>`;
+
+  return `
+    <div id="preflightBox" style="margin-top:16px;padding-top:14px;border-top:1px solid var(--color-line);">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:10px;">
+        <div class="card-title" style="font-size:13px;">${esc(t("set.preflightTitle"))}</div>
+        <button class="btn btn-sm btn-primary" data-action="runPreflight" ${state.preflightLoading ? "disabled" : ""}>
+          ${state.preflightLoading ? `<span class="spinner"></span> ${esc(t("set.runningPreflight"))}` : esc(t("set.runPreflight"))}
+        </button>
+      </div>
+      ${checksHtml}
+    </div>
+  `;
+}
+
+export function patchPreflightBox(): void {
+  const el = document.getElementById("preflightBox");
+  if (!el) return;
+  const tmp = document.createElement("div");
+  tmp.innerHTML = buildPreflightSectionHtml();
+  if (tmp.firstElementChild) el.replaceWith(tmp.firstElementChild);
+}
+
 export function renderSettingsHtml(snap: CloudSnapshot): string {
   const { config, strategies } = snap;
-  const ver = state.app?.updater.currentVersion || "2.2.0";
+  const ver = state.app?.updater.currentVersion || "3.0.0";
   const serverUrl = state.app?.session.serverUrl || "http://127.0.0.1:8787";
   const cloudOk = state.app?.cloudConnected ?? false;
   const tg = snap.telegramBot;
   const savedMexcKey = localStorage.getItem("mexc-quant-mexc-api-key") || "";
   const savedMexcSecret = localStorage.getItem("mexc-quant-mexc-api-secret") || "";
+  const lang = getLang();
 
   const tgBadge =
     tg?.online && tg?.linked
-      ? `<span class="badge badge-ok">Online &amp; Ligado</span>`
+      ? `<span class="badge badge-ok">${esc(t("tg.status.on"))}</span>`
       : tg?.online
-      ? `<span class="badge badge-warn">Online · Por ligar</span>`
-      : `<span class="badge badge-bad">Offline</span>`;
+      ? `<span class="badge badge-warn">${esc(t("tg.status.wait"))}</span>`
+      : `<span class="badge badge-bad">${esc(t("tg.status.off"))}</span>`;
 
   const symChecks = SETTINGS_SYMBOLS.map((sym) => {
     const checked = config.symbols.includes(sym) ? "checked" : "";
@@ -43,96 +87,108 @@ export function renderSettingsHtml(snap: CloudSnapshot): string {
     <div id="settingsRoot" class="grid-settings">
       <div class="card">
         <div class="card-header">
-          <div class="card-title">Risco &amp; Estratégia Cloud</div>
+          <div class="card-title">${esc(t("set.riskTitle"))}</div>
           <span class="badge badge-ok">24/7 Paper</span>
         </div>
         <div class="field-row">
-          <div class="field"><label for="cfgInstance">Nome</label><input id="cfgInstance" class="input" value="${esc(snap.profileName)}" /></div>
-          <div class="field"><label for="cfgStrategy">Estratégia</label><select id="cfgStrategy" class="select">${stratOpts}</select></div>
+          <div class="field"><label for="cfgInstance">${esc(t("set.profileName"))}</label><input id="cfgInstance" class="input" value="${esc(snap.profileName)}" /></div>
+          <div class="field"><label for="cfgStrategy">${esc(t("set.strategy"))}</label><select id="cfgStrategy" class="select">${stratOpts}</select></div>
         </div>
         <div class="field-row">
-          <div class="field"><label for="cfgCapital">Capital Paper (USDT)</label><input id="cfgCapital" type="number" step="50" min="100" class="input mono" value="${config.risk.initialCapital}" /></div>
-          <div class="field"><label for="cfgRiskPct">Risco / Trade (%)</label><input id="cfgRiskPct" type="number" step="0.1" min="0.1" max="5" class="input mono" value="${config.risk.riskPerTradePct}" /></div>
+          <div class="field"><label for="cfgCapital">${esc(t("set.capital"))}</label><input id="cfgCapital" type="number" step="50" min="100" class="input mono" value="${config.risk.initialCapital}" /></div>
+          <div class="field"><label for="cfgRiskPct">${esc(t("set.riskTrade"))}</label><input id="cfgRiskPct" type="number" step="0.1" min="0.1" max="5" class="input mono" value="${config.risk.riskPerTradePct}" /></div>
         </div>
         <div class="field-row">
-          <div class="field"><label for="cfgMaxLev">Alavancagem Máx (x)</label><input id="cfgMaxLev" type="number" min="1" max="5" step="1" class="input mono" value="${config.risk.maxLeverage}" /></div>
-          <div class="field"><label for="cfgMaxPos">Posições Máx</label><input id="cfgMaxPos" type="number" min="1" max="5" step="1" class="input mono" value="${config.risk.maxConcurrentPositions}" /></div>
+          <div class="field"><label for="cfgMaxLev">${esc(t("set.maxLev"))}</label><input id="cfgMaxLev" type="number" min="1" max="5" step="1" class="input mono" value="${config.risk.maxLeverage}" /></div>
+          <div class="field"><label for="cfgMaxPos">${esc(t("set.maxPos"))}</label><input id="cfgMaxPos" type="number" min="1" max="5" step="1" class="input mono" value="${config.risk.maxConcurrentPositions}" /></div>
         </div>
         <div class="field-row">
-          <div class="field"><label for="cfgThrottle">Throttle DD (%)</label><input id="cfgThrottle" type="number" step="1" min="2" max="49" class="input mono" value="${config.risk.drawdownThrottlePct}" /></div>
-          <div class="field"><label for="cfgKillDd">Kill-Switch DD (%)</label><input id="cfgKillDd" type="number" step="1" min="5" max="50" class="input mono" value="${config.risk.maxDrawdownKillPct}" /></div>
+          <div class="field"><label for="cfgThrottle">${esc(t("set.throttle"))}</label><input id="cfgThrottle" type="number" step="1" min="2" max="49" class="input mono" value="${config.risk.drawdownThrottlePct}" /></div>
+          <div class="field"><label for="cfgKillDd">${esc(t("set.killDd"))}</label><input id="cfgKillDd" type="number" step="1" min="5" max="50" class="input mono" value="${config.risk.maxDrawdownKillPct}" /></div>
         </div>
         <div class="field">
-          <label>Ativos Ativos</label>
+          <label for="cfgDailyMaxLoss">${esc(t("set.dailyLoss"))} <span class="text-faint">(${esc(t("set.dailyLossHint"))})</span></label>
+          <input id="cfgDailyMaxLoss" type="number" step="0.5" min="0" max="25" class="input mono" value="${config.risk.dailyMaxLossPct ?? 0}" />
+        </div>
+        <div class="field">
+          <label>${esc(t("set.activeAssets"))}</label>
           <div style="display:flex;gap:8px;flex-wrap:wrap;">${symChecks}</div>
         </div>
         <label class="check-row">
           <input id="cfgTradfiFilter" type="checkbox" ${config.risk.tradfiWeekendFilter ? "checked" : ""} />
-          <span>Bloquear Ouro / Nasdaq ao fim de semana</span>
+          <span>${esc(t("set.tradfiFilter"))}</span>
         </label>
         <div class="btn-row" style="margin-top:14px;">
-          <button class="btn btn-primary" data-action="saveSettings">Guardar na Cloud</button>
+          <button class="btn btn-primary" data-action="saveSettings">${esc(t("set.saveCloud"))}</button>
         </div>
       </div>
 
       <div class="card">
         <div class="card-header">
-          <div class="card-title">Custos, Conta &amp; Atualizações</div>
+          <div class="card-title">${esc(t("set.costsTitle"))}</div>
           <span id="settingsVersionBadge" class="badge mono">v${esc(ver)}</span>
         </div>
         <div class="field-row">
-          <div class="field"><label for="cfgFeePct">Taxa Taker (%/lado)</label><input id="cfgFeePct" type="number" step="0.01" min="0" max="1" class="input mono" value="${(config.risk.takerFeeRate * 100).toFixed(2)}" /></div>
-          <div class="field"><label for="cfgSlipPct">Slippage (%/lado)</label><input id="cfgSlipPct" type="number" step="0.01" min="0" max="1" class="input mono" value="${(config.risk.slippageRate * 100).toFixed(2)}" /></div>
+          <div class="field"><label for="cfgFeePct">${esc(t("set.takerFee"))}</label><input id="cfgFeePct" type="number" step="0.01" min="0" max="1" class="input mono" value="${(config.risk.takerFeeRate * 100).toFixed(2)}" /></div>
+          <div class="field"><label for="cfgSlipPct">${esc(t("set.slippage"))}</label><input id="cfgSlipPct" type="number" step="0.01" min="0" max="1" class="input mono" value="${(config.risk.slippageRate * 100).toFixed(2)}" /></div>
         </div>
         <div class="field">
-          <label for="cfgSpreadPct">Spread Máximo (%)</label>
+          <label for="cfgSpreadPct">${esc(t("set.spread"))}</label>
           <input id="cfgSpreadPct" type="number" step="0.01" min="0.01" max="5" class="input mono" value="${config.risk.maxAllowedSpreadPct}" />
+        </div>
+
+        <div class="field" style="margin-top:12px;">
+          <label>${esc(t("set.langLabel"))}</label>
+          <div class="feed-filters">
+            <button type="button" class="filter-chip ${lang === "en" ? "active" : ""}" data-set-lang="en">English (Default)</button>
+            <button type="button" class="filter-chip ${lang === "pt" ? "active" : ""}" data-set-lang="pt">Português (PT-PT)</button>
+          </div>
         </div>
 
         <label class="check-row" style="margin-top:14px;">
           <input id="cfgAlerts" type="checkbox" ${alertsEnabled() ? "checked" : ""} />
-          <span>Alertas Sonoros &amp; Notificações Windows</span>
+          <span>${esc(t("set.alertsToggle"))}</span>
         </label>
 
         <div id="settingsUpdateStatus" class="text-muted" style="font-size:12px;margin:10px 0 12px;">
-          Versão atual v${esc(ver)} · Atualizações automáticas via GitHub
+          ${esc(t("upd.st.idle", { cur: `v${ver}` }))}
         </div>
 
         <div class="btn-row">
-          <button id="settingsCheckBtn" class="btn btn-primary" data-action="checkUpdates">Verificar Atualizações</button>
-          <button id="settingsInstallBtn" class="btn btn-ok" data-action="installUpdate" hidden>Atualizar Agora</button>
-          <button class="btn" data-action="exportCsv">Exportar CSV</button>
+          <button id="settingsCheckBtn" class="btn btn-primary" data-action="checkUpdates">${esc(t("set.checkUpdates"))}</button>
+          <button id="settingsInstallBtn" class="btn btn-ok" data-action="installUpdate" hidden>${esc(t("set.installNow"))}</button>
+          <button class="btn" data-action="exportCsv">${esc(t("pos.exportCsv"))}</button>
         </div>
 
         <div style="margin-top:18px;padding-top:14px;border-top:1px solid var(--color-line);" class="btn-row">
-          <button class="btn btn-danger" data-action="askResetPaper">Reiniciar Conta Paper</button>
-          <button class="btn" data-action="logout">Terminar Sessão</button>
+          <button class="btn btn-danger" data-action="askResetPaper">${esc(t("set.resetPaper"))}</button>
+          <button class="btn" data-action="logout">${esc(t("pop.logout"))}</button>
         </div>
       </div>
 
       <div class="card" style="grid-column:1 / -1;">
         <div class="card-header">
-          <div class="card-title">APIs, Servidor &amp; Integrações</div>
+          <div class="card-title">${esc(t("set.apisTitle"))}</div>
           <span class="badge ${cloudOk ? "badge-ok" : "badge-warn"}">${
-    cloudOk ? "Cloud Conectada" : "A reconectar"
+    cloudOk ? esc(t("set.cloudConnected")) : esc(t("set.cloudReconnecting"))
   }</span>
         </div>
 
         <div class="field-row">
           <div class="field">
-            <label>Servidor Cloud 24/7</label>
+            <label>${esc(t("set.cloudServer"))}</label>
             <div class="mono" style="padding:9px 12px;border-radius:10px;background:var(--color-panel);border:1px solid var(--color-line);font-size:12px;display:flex;align-items:center;gap:8px;">
               <span class="status-dot ${cloudOk ? "ok" : "warn"}"></span>
               <span class="selectable" style="overflow:hidden;text-overflow:ellipsis;">${esc(serverUrl)}</span>
             </div>
           </div>
           <div class="field">
-            <label>Bot Telegram API</label>
+            <label>${esc(t("set.tgApi"))}</label>
             <div style="padding:7px 12px;border-radius:10px;background:var(--color-panel);border:1px solid var(--color-line);display:flex;align-items:center;justify-content:space-between;gap:8px;">
               <span class="mono" style="font-size:12px;">@${esc(tg?.username || "your_trading_bot")}</span>
               <div style="display:flex;align-items:center;gap:8px;">
                 ${tgBadge}
-                <button class="btn btn-sm" data-tab="telegram">Abrir</button>
+                <button class="btn btn-sm" data-tab="telegram">${esc(t("common.open"))}</button>
               </div>
             </div>
           </div>
@@ -140,21 +196,23 @@ export function renderSettingsHtml(snap: CloudSnapshot): string {
 
         <div class="field-row" style="margin-top:4px;">
           <div class="field">
-            <label for="cfgMexcKey">MEXC API Key <span class="text-faint">(opcional · modo Live futuro)</span></label>
+            <label for="cfgMexcKey">${esc(t("set.mexcKeyLabel"))} <span class="text-faint">${esc(t("set.mexcOptional"))}</span></label>
             <input id="cfgMexcKey" class="input mono" placeholder="mx0vgl..." value="${esc(savedMexcKey)}" autocomplete="off" />
           </div>
           <div class="field">
-            <label for="cfgMexcSecret">MEXC API Secret</label>
+            <label for="cfgMexcSecret">${esc(t("set.mexcSecretLabel"))}</label>
             <input id="cfgMexcSecret" type="password" class="input mono" placeholder="••••••••••••" value="${esc(savedMexcSecret)}" autocomplete="off" />
           </div>
         </div>
 
         <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-top:8px;">
           <span class="text-muted" style="font-size:12px;">
-            Em Paper Trading o bot já usa preços reais públicos da MEXC automaticamente. Chaves reais ficam guardadas apenas neste PC.
+            ${esc(t("set.mexcLocalNote"))}
           </span>
-          <button class="btn btn-sm" data-action="saveLocalApis">Guardar Chaves Localmente</button>
+          <button class="btn btn-sm" data-action="saveLocalApis">${esc(t("set.saveLocalKeys"))}</button>
         </div>
+
+        ${buildPreflightSectionHtml()}
       </div>
     </div>
   `;
@@ -183,7 +241,7 @@ export function collectSettingsPatch(): {
   const throttle = numVal("cfgThrottle", 15);
   const killDd = numVal("cfgKillDd", 20);
   if (throttle >= killDd) {
-    return { ok: false, error: "Throttle tem de ser inferior ao Kill-Switch." };
+    return { ok: false, error: t("set.badThrottle") };
   }
 
   return {
@@ -199,6 +257,7 @@ export function collectSettingsPatch(): {
         maxConcurrentPositions: Math.min(5, Math.max(1, Math.floor(numVal("cfgMaxPos", 3)))),
         drawdownThrottlePct: Math.max(2, throttle),
         maxDrawdownKillPct: Math.min(50, Math.max(5, killDd)),
+        dailyMaxLossPct: Math.min(25, Math.max(0, numVal("cfgDailyMaxLoss", 0))),
         takerFeeRate: Math.max(0, numVal("cfgFeePct", 0.06)) / 100,
         slippageRate: Math.max(0, numVal("cfgSlipPct", 0.03)) / 100,
         maxAllowedSpreadPct: Math.max(0.01, numVal("cfgSpreadPct", 0.15)),

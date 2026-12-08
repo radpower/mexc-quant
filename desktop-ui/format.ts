@@ -1,3 +1,4 @@
+import { t } from "./i18n.ts";
 import type { ClosedTrade, LogEntry } from "./types.ts";
 
 export function esc(str: string): string {
@@ -48,16 +49,16 @@ export function classifyCluster(sym: string): "CRYPTO" | "METALS" | "INDICES" | 
   return "OTHER";
 }
 
-export function exitLabel(reason: ClosedTrade["exitReason"]): string {
+export function exitLabel(reason: ClosedTrade["exitReason"] | string): string {
   switch (reason) {
     case "STOP_LOSS":
-      return "Stop / Trail";
+      return t("exit.STOP_LOSS");
     case "TAKE_PROFIT":
-      return "Take Profit";
+      return t("exit.TAKE_PROFIT");
     case "KILL_SWITCH":
-      return "Kill-Switch";
+      return t("exit.KILL_SWITCH");
     case "MANUAL_CLOSE":
-      return "Fecho Manual";
+      return t("exit.MANUAL_CLOSE");
     default:
       return reason;
   }
@@ -87,39 +88,39 @@ function inferLogMeta(l: LogEntry): {
     else kind = "system";
   }
 
-  let badge = "SISTEMA";
+  let badge = t("feed.badge.system");
   let badgeCls = "tl-badge";
   let nodeCls = "tl-node";
   let icon = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3"/></svg>`;
 
   if (kind === "buy") {
-    badge = "COMPRA · LONG";
+    badge = t("feed.badge.buy");
     badgeCls = "tl-badge ok";
     nodeCls = "tl-node ok";
     icon = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17L17 7"/><path d="M8 7h9v9"/></svg>`;
   } else if (kind === "sell") {
-    badge = "VENDA · SHORT";
+    badge = t("feed.badge.sell");
     badgeCls = "tl-badge bad";
     nodeCls = "tl-node bad";
     icon = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 7l10 10"/><path d="M17 8v9H8"/></svg>`;
   } else if (kind === "close") {
     const win = l.pnl !== undefined ? l.pnl >= 0 : l.level === "ok";
-    badge = win ? "FECHO · LUCRO" : "FECHO · PERDA";
+    badge = win ? t("feed.badge.closeWin") : t("feed.badge.closeLoss");
     badgeCls = win ? "tl-badge ok" : "tl-badge warn";
     nodeCls = win ? "tl-node ok" : "tl-node warn";
     icon = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg>`;
   } else if (kind === "protect") {
-    badge = "PROTEÇÃO SL";
+    badge = t("feed.badge.protect");
     badgeCls = "tl-badge ok";
     nodeCls = "tl-node ok";
     icon = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>`;
   } else if (kind === "risk") {
-    badge = /pausad/i.test(raw) ? "PAUSA" : "RISCO";
+    badge = /pausad|paus/i.test(raw) ? t("feed.badge.pause") : t("feed.badge.risk");
     badgeCls = l.level === "error" ? "tl-badge bad" : "tl-badge warn";
     nodeCls = l.level === "error" ? "tl-node bad" : "tl-node warn";
     icon = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>`;
   } else if (kind === "config") {
-    badge = "CONFIG";
+    badge = t("feed.badge.config");
     badgeCls = "tl-badge";
     nodeCls = "tl-node";
     icon = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1.5 14h5M9.5 8h5M17.5 16h5"/></svg>`;
@@ -137,16 +138,16 @@ function inferLogMeta(l: LogEntry): {
   };
 }
 
-function fmtRelativeSeconds(ts?: number): string {
+export function fmtRelativeSeconds(ts?: number): string {
   if (!ts || !Number.isFinite(ts)) return "";
   const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
-  if (diffSec < 10) return "agora";
-  if (diffSec < 60) return `há ${diffSec}s`;
+  if (diffSec < 10) return t("time.now");
+  if (diffSec < 60) return t("time.sAgo", { n: diffSec });
   const m = Math.floor(diffSec / 60);
-  if (m < 60) return `há ${m}m`;
+  if (m < 60) return t("time.mAgo", { n: m });
   const h = Math.floor(m / 60);
-  if (h < 24) return `há ${h}h`;
-  return `há ${Math.floor(h / 24)}d`;
+  if (h < 24) return t("time.hAgo", { n: h });
+  return t("time.dAgo", { n: Math.floor(h / 24) });
 }
 
 export function buildCompactFeedHtml(
@@ -154,7 +155,7 @@ export function buildCompactFeedHtml(
   filter: "all" | "trades" | "system" = "all"
 ): string {
   if (!logs || logs.length === 0) {
-    return `<div class="feed-empty">A sincronizar eventos em tempo real...</div>`;
+    return `<div class="feed-empty">${esc(t("feed.empty"))}</div>`;
   }
   const items = logs
     .map((l) => ({ raw: l, meta: inferLogMeta(l) }))
@@ -166,7 +167,7 @@ export function buildCompactFeedHtml(
     .slice(0, 12);
 
   if (items.length === 0) {
-    return `<div class="feed-empty">Sem eventos nesta categoria ainda.</div>`;
+    return `<div class="feed-empty">${esc(t("feed.catEmpty"))}</div>`;
   }
 
   return items
@@ -174,10 +175,10 @@ export function buildCompactFeedHtml(
       const symHtml = meta.symbol ? `<span class="tl-sym mono">${esc(shortSym(meta.symbol))}</span>` : "";
       const detailText =
         meta.detail ||
-        (raw.price && raw.price > 0 ? `Preço ${fmtPrice(raw.price)}` : "Motor Cloud 24/7");
+        (raw.price && raw.price > 0 ? t("feed.price", { price: fmtPrice(raw.price) }) : t("feed.defaultDetail"));
       const pnlHtml =
         raw.pnl !== undefined && Number.isFinite(raw.pnl)
-          ? `<span class="tl-pnl mono ${raw.pnl >= 0 ? "text-ok" : "text-bad"}">${fmtMoney(raw.pnl, true)} USDT</span>`
+          ? `<span class="tl-pnl mono money-val ${raw.pnl >= 0 ? "text-ok" : "text-bad"}">${fmtMoney(raw.pnl, true)} USDT</span>`
           : "";
       const rel = fmtRelativeSeconds(raw.ts);
       const timeFull = raw.time || "--:--:--";
@@ -206,6 +207,9 @@ export function buildCompactFeedHtml(
 export const ICONS = {
   dashboard: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="9" rx="2"/><rect x="14" y="3" width="7" height="5" rx="2"/><rect x="14" y="12" width="7" height="9" rx="2"/><rect x="3" y="16" width="7" height="5" rx="2"/></svg>`,
   positions: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 17l6-6 4 4 8-8"/><path d="M17 7h4v4"/></svg>`,
+  news: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 22h16a2 2 0 0 0 2-2V4a2 2 0 0 0-2-2H8a2 2 0 0 0-2 2v16a2 2 0 0 1-2 2Zm0 0a2 2 0 0 1-2-2v-9c0-1.1.9-2 2-2h2"/><path d="M18 14h-8M15 18h-5"/><rect x="10" y="6" width="8" height="4" rx="1"/></svg>`,
+  eye: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>`,
+  eyeOff: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M17.94 17.94A10.94 10.94 0 0 1 12 19c-6.5 0-10-7-10-7a18.5 18.5 0 0 1 5.06-5.94M9.9 4.24A10.94 10.94 0 0 1 12 4c6.5 0 10 7 10 7a18.5 18.5 0 0 1-2.16 3.19"/><line x1="2" y1="2" x2="22" y2="22"/></svg>`,
   telegram: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M22 2L11 13"/><path d="M22 2L15 22l-4-9-9-4 20-7z"/></svg>`,
   settings: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>`,
   theme: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>`,

@@ -93,6 +93,33 @@ export class PaperBroker {
       }
 
       const openPositions = this.storage.getOpenPositions();
+      const dailyLimitPct = this.config.risk.dailyMaxLossPct ?? 0;
+      if (dailyLimitPct > 0) {
+        const now = new Date();
+        const utcDayStart = Date.UTC(
+          now.getUTCFullYear(),
+          now.getUTCMonth(),
+          now.getUTCDate()
+        );
+        const closedTodayPnl = this.storage
+          .getClosedTrades()
+          .filter((t) => t.exitTime >= utcDayStart)
+          .reduce((acc, t) => acc + t.netPnlUsdt, 0);
+        let openTodayUpnl = 0;
+        for (const p of openPositions) {
+          const tkr = this.latestTickers.get(p.symbol);
+          const mark = tkr?.fairPrice || tkr?.lastPrice || p.entryPrice;
+          openTodayUpnl += calculateUnrealizedPnl(p.side, p.entryPrice, mark, p.quantity);
+        }
+        const dailyPnl = closedTodayPnl + openTodayUpnl;
+        const limitUsdt = this.config.risk.initialCapital * (dailyLimitPct / 100);
+        if (dailyPnl <= -limitUsdt) {
+          return {
+            opened: false,
+            reason: `Daily Max Loss Guard reached (${dailyPnl.toFixed(2)} <= -${limitUsdt.toFixed(2)} USDT). New entries paused until 00:00 UTC.`,
+          };
+        }
+      }
       if (openPositions.some((p) => p.symbol === signal.symbol)) {
         return { opened: false, reason: `Já existe posição aberta em ${signal.symbol}.` };
       }

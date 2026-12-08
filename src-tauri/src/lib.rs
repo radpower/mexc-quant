@@ -260,7 +260,9 @@ async fn bot_action(
         "close-position" => "/api/v1/close-position",
         "open-manual" => "/api/v1/open-manual",
         "settings" => "/api/v1/settings",
-        _ => return Err(format!("Ação desconhecida: {action}")),
+        "alerts" => "/api/v1/alerts",
+        "trade-note" => "/api/v1/trade-note",
+        _ => return Err(format!("Unknown action: {action}")),
     };
 
     let (server_url, token) = {
@@ -470,12 +472,103 @@ async fn bot_get_candles(
         let t = rt
             .active_token
             .clone()
-            .ok_or_else(|| "Sessão não autenticada.".to_string())?;
+            .ok_or_else(|| "Session not authenticated.".to_string())?;
         (rt.session.server_url.clone(), t)
     };
     shared
         .cloud
         .fetch_candles(&server_url, &token, &symbol, limit.unwrap_or(120).clamp(10, 1000))
+        .await
+        .map_err(|e| match e {
+            CloudRequestError::Unauthorized(m) | CloudRequestError::Domain(m) | CloudRequestError::Other(m) => m,
+        })
+}
+
+#[tauri::command]
+async fn bot_get_news(
+    shared: State<'_, SharedState>,
+    refresh: Option<bool>,
+) -> Result<Value, String> {
+    let (server_url, token) = {
+        let rt = shared.runtime.lock().await;
+        let t = rt
+            .active_token
+            .clone()
+            .ok_or_else(|| "Session not authenticated.".to_string())?;
+        (rt.session.server_url.clone(), t)
+    };
+    let endpoint = if refresh.unwrap_or(false) {
+        "/api/v1/news?refresh=1"
+    } else {
+        "/api/v1/news"
+    };
+    shared
+        .cloud
+        .get_json(&server_url, &token, endpoint)
+        .await
+        .map_err(|e| match e {
+            CloudRequestError::Unauthorized(m) | CloudRequestError::Domain(m) | CloudRequestError::Other(m) => m,
+        })
+}
+
+#[tauri::command]
+async fn bot_run_backtest(
+    shared: State<'_, SharedState>,
+    symbol: String,
+    strategy_name: String,
+    days: u32,
+) -> Result<Value, String> {
+    let (server_url, token) = {
+        let rt = shared.runtime.lock().await;
+        let t = rt
+            .active_token
+            .clone()
+            .ok_or_else(|| "Session not authenticated.".to_string())?;
+        (rt.session.server_url.clone(), t)
+    };
+    shared
+        .cloud
+        .post_action(
+            &server_url,
+            &token,
+            "/api/v1/backtest",
+            Some(serde_json::json!({
+                "symbol": symbol,
+                "strategyName": strategy_name,
+                "days": days,
+            })),
+        )
+        .await
+        .map_err(|e| match e {
+            CloudRequestError::Unauthorized(m) | CloudRequestError::Domain(m) | CloudRequestError::Other(m) => m,
+        })
+}
+
+#[tauri::command]
+async fn bot_preflight_live(
+    shared: State<'_, SharedState>,
+    api_key: String,
+    api_secret: String,
+) -> Result<Value, String> {
+    let (server_url, token) = {
+        let rt = shared.runtime.lock().await;
+        let t = rt
+            .active_token
+            .clone()
+            .ok_or_else(|| "Session not authenticated.".to_string())?;
+        (rt.session.server_url.clone(), t)
+    };
+    shared
+        .cloud
+        .post_action(
+            &server_url,
+            &token,
+            "/api/v1/preflight-live",
+            Some(serde_json::json!({
+                "apiKey": api_key,
+                "apiSecret": api_secret,
+            })),
+        )
         .await
         .map_err(|e| match e {
             CloudRequestError::Unauthorized(m) | CloudRequestError::Domain(m) | CloudRequestError::Other(m) => m,
@@ -562,8 +655,8 @@ pub fn run() {
         .manage(SharedState { runtime, cloud })
         .setup(move |app| {
             // Tray icon + quick reopen / exit menu
-            let open_item = MenuItem::with_id(app, "open", "Abrir Dashboard", true, None::<&str>)?;
-            let quit_item = MenuItem::with_id(app, "quit", "Sair", true, None::<&str>)?;
+            let open_item = MenuItem::with_id(app, "open", "Open Dashboard", true, None::<&str>)?;
+            let quit_item = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
             let sep = PredefinedMenuItem::separator(app)?;
             let menu = Menu::with_items(app, &[&open_item, &sep, &quit_item])?;
 
@@ -662,6 +755,9 @@ pub fn run() {
             updater_check,
             updater_install,
             bot_get_candles,
+            bot_get_news,
+            bot_run_backtest,
+            bot_preflight_live,
             notify_native,
             open_external_url
         ])

@@ -13,6 +13,7 @@ import {
   shortSym,
 } from "../format.ts";
 import { animateNumber, flashCard } from "../extras.ts";
+import { t } from "../i18n.ts";
 import { state } from "../state.ts";
 import type { CloudSnapshot, MarketCardSnapshot, OpenPositionWithMark } from "../types.ts";
 
@@ -59,8 +60,8 @@ function buildGaugesHtml(snap: CloudSnapshot): string {
         colorClass: ddColor,
       })}
       <div class="gauge-meta">
-        <div class="gauge-title">Drawdown Guard</div>
-        <div class="gauge-detail mono">Throttle -${config.risk.drawdownThrottlePct}% · Kill -${killLimit}%</div>
+        <div class="gauge-title">${esc(t("dash.drawdownGuard"))}</div>
+        <div class="gauge-detail mono">${esc(t("dash.ddDetail", { throttle: config.risk.drawdownThrottlePct, kill: killLimit }))}</div>
       </div>
     </div>
 
@@ -72,8 +73,8 @@ function buildGaugesHtml(snap: CloudSnapshot): string {
         colorClass: daysPct >= 100 ? "ok" : "neutral",
       })}
       <div class="gauge-meta">
-        <div class="gauge-title">Validação Paper</div>
-        <div class="gauge-detail mono">Posições ${snap.openPositionsWithMark.length}/${config.risk.maxConcurrentPositions} · ${config.risk.maxLeverage}x máx</div>
+        <div class="gauge-title">${esc(t("dash.paperValidation"))}</div>
+        <div class="gauge-detail mono">${esc(t("dash.posCount", { open: snap.openPositionsWithMark.length, max: config.risk.maxConcurrentPositions, lev: config.risk.maxLeverage }))}</div>
       </div>
     </div>
 
@@ -85,8 +86,8 @@ function buildGaugesHtml(snap: CloudSnapshot): string {
         colorClass: wrColor,
       })}
       <div class="gauge-meta">
-        <div class="gauge-title">Performance</div>
-        <div class="gauge-detail mono">${stats.winRatePct.toFixed(0)}% WR · ${stats.closedCount} trades</div>
+        <div class="gauge-title">${esc(t("dash.performance"))}</div>
+        <div class="gauge-detail mono">${esc(t("dash.perfDetail", { wr: stats.winRatePct.toFixed(0), count: stats.closedCount }))}</div>
       </div>
     </div>
   `;
@@ -94,12 +95,12 @@ function buildGaugesHtml(snap: CloudSnapshot): string {
 
 function buildMarketPosHtml(hasPos: OpenPositionWithMark | undefined): string {
   if (!hasPos) {
-    return `<span class="text-faint" style="font-size:11px;">Sem posição</span>`;
+    return `<span class="text-faint" style="font-size:11px;">${esc(t("dash.noPosition"))}</span>`;
   }
   return `
     <div style="display:flex;align-items:center;justify-content:space-between;width:100%;">
       <span class="badge ${hasPos.side === "LONG" ? "badge-ok" : "badge-bad"}">${hasPos.side} ${hasPos.leverage}x</span>
-      <span class="mono ${hasPos.unrealizedPnl >= 0 ? "text-ok" : "text-bad"}" style="font-weight:600;font-size:11.5px;">
+      <span class="mono money-val ${hasPos.unrealizedPnl >= 0 ? "text-ok" : "text-bad"}" style="font-weight:600;font-size:11.5px;">
         ${fmtMoney(hasPos.unrealizedPnl, true)} USDT
       </span>
     </div>
@@ -109,8 +110,8 @@ function buildMarketPosHtml(hasPos: OpenPositionWithMark | undefined): string {
 function getSessionPillMeta(m: MarketCardSnapshot): { cls: string; text: string } {
   if (m.assetClass === "crypto") return { cls: "badge badge-ok", text: "24/7" };
   return m.sessionOpen
-    ? { cls: "badge badge-ok", text: "ABERTO" }
-    : { cls: "badge badge-warn", text: "FDS" };
+    ? { cls: "badge badge-ok", text: t("dash.sessionOpen") }
+    : { cls: "badge badge-warn", text: t("dash.sessionWeekend") };
 }
 
 function buildMarketsHtml(snap: CloudSnapshot): string {
@@ -121,7 +122,7 @@ function buildMarketsHtml(snap: CloudSnapshot): string {
       const spreadWarn = m.spreadPct > snap.config.risk.maxAllowedSpreadPct * 0.7;
       const badge = getSessionPillMeta(m);
       return `
-        <div class="card market-card" data-market-symbol="${esc(m.symbol)}" data-chart-symbol="${esc(m.symbol)}" title="Clica para ver o gráfico de velas">
+        <div class="card market-card" data-market-symbol="${esc(m.symbol)}" data-chart-symbol="${esc(m.symbol)}" title="${esc(t("dash.marketTip"))}">
           <div class="market-head">
             <span class="brand market-sym">${esc(shortSym(m.symbol))}</span>
             <span id="liveSession-${esc(m.symbol)}" class="${badge.cls}">${badge.text}</span>
@@ -148,12 +149,12 @@ function buildControlsRowHtml(snap: CloudSnapshot): string {
   return `
     ${
       stats.paused || stats.killSwitch
-        ? `<button class="btn btn-ok" data-action="resume">Retomar Bot</button>`
-        : `<button class="btn" data-action="pause">Pausar Entradas</button>`
+        ? `<button class="btn btn-ok" data-action="resume">${esc(t("dash.resumeBot"))}</button>`
+        : `<button class="btn" data-action="pause">${esc(t("dash.pauseEntries"))}</button>`
     }
-    <button class="btn btn-primary" data-action="openManualModal">Ordem Manual</button>
+    <button class="btn btn-primary" data-action="openManualModal">${esc(t("dash.manualOrder"))}</button>
     <button id="btnRefreshNow" class="btn" data-action="cycleNow" ${state.isRefreshing ? "disabled" : ""}>
-      ${state.isRefreshing ? `<span class="spinner"></span>` : "Atualizar"}
+      ${state.isRefreshing ? `<span class="spinner"></span>` : esc(t("common.refresh"))}
     </button>
     <button class="btn btn-danger" data-action="askKill">Kill-Switch</button>
   `;
@@ -165,17 +166,17 @@ export function renderDashboardHtml(snap: CloudSnapshot, cloudErr: string): stri
     cloudErr && !state.app?.cloudConnected
       ? `<div id="liveCloudErrorSlot" class="card card-danger" style="margin-bottom:14px;display:flex;align-items:center;justify-content:space-between;gap:12px;">
           <div>
-            <div class="card-title text-warn">A reconectar ao servidor Cloud...</div>
+            <div class="card-title text-warn">${esc(t("dash.cloudReconnectTitle"))}</div>
             <div class="text-muted mono" style="font-size:11px;">${esc(cloudErr)}</div>
           </div>
-          <button class="btn btn-sm" data-action="cycleNow">Tentar agora</button>
+          <button class="btn btn-sm" data-action="cycleNow">${esc(t("dash.retryNow"))}</button>
         </div>`
       : `<div id="liveCloudErrorSlot"></div>`;
 
   const killBanner = stats.killSwitch
     ? `<div id="liveKillBannerSlot" class="card card-danger" style="margin-bottom:14px;display:flex;align-items:center;justify-content:space-between;gap:12px;">
-        <div class="card-title text-bad">KILL-SWITCH (-${config.risk.maxDrawdownKillPct}%) — Entradas bloqueadas</div>
-        <button class="btn btn-primary btn-sm" data-action="resume">Rever &amp; Retomar</button>
+        <div class="card-title text-bad">${esc(t("dash.killBanner", { kill: config.risk.maxDrawdownKillPct }))}</div>
+        <button class="btn btn-primary btn-sm" data-action="resume">${esc(t("dash.reviewResume"))}</button>
       </div>`
     : `<div id="liveKillBannerSlot"></div>`;
 
@@ -187,16 +188,16 @@ export function renderDashboardHtml(snap: CloudSnapshot, cloudErr: string): stri
       <div class="card hero-chart-card">
         <div class="hero-top">
           <div>
-            <div class="label-sm">Equity Paper · ${esc(snap.profileName)}</div>
+            <div class="label-sm">${esc(t("dash.paperEquity"))} · ${esc(snap.profileName)}</div>
             <div class="hero-equity mono">
-              <span id="liveEquity">${fmtMoney(stats.equity)}</span>
+              <span id="liveEquity" class="money-val">${fmtMoney(stats.equity)}</span>
               <span class="hero-unit">USDT</span>
             </div>
             <div class="hero-sub mono">
-              <span id="liveProfit" class="${stats.netProfitUsdt >= 0 ? "text-ok" : "text-bad"}">
+              <span id="liveProfit" class="money-val ${stats.netProfitUsdt >= 0 ? "text-ok" : "text-bad"}">
                 ${fmtMoney(stats.netProfitUsdt, true)} (${fmtPct(stats.netReturnPct)})
               </span>
-              <span id="liveCash" class="text-muted">· Livre ${fmtMoney(stats.cash)}</span>
+              <span id="liveCash" class="text-muted money-val">${esc(t("dash.freeCash", { amount: fmtMoney(stats.cash) }))}</span>
             </div>
           </div>
           <div id="liveClusters" class="cluster-row">${buildClusterPillsHtml(snap)}</div>
@@ -218,14 +219,14 @@ export function renderDashboardHtml(snap: CloudSnapshot, cloudErr: string): stri
     <div class="card activity-card">
       <div class="activity-head">
         <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
-          <div class="card-title">Controlo &amp; Atividade em Direto</div>
+          <div class="card-title">${esc(t("dash.controlsTitle"))}</div>
           <span class="badge mono">${esc(config.strategyName)}</span>
         </div>
         <div class="activity-right">
-          <div class="feed-filters" role="tablist" aria-label="Filtrar eventos">
-            <button class="filter-chip ${state.feedFilter === "all" ? "active" : ""}" data-feed-filter="all">Todos</button>
-            <button class="filter-chip ${state.feedFilter === "trades" ? "active" : ""}" data-feed-filter="trades">Trades</button>
-            <button class="filter-chip ${state.feedFilter === "system" ? "active" : ""}" data-feed-filter="system">Sistema</button>
+          <div class="feed-filters" role="tablist" aria-label="Filter logs">
+            <button class="filter-chip ${state.feedFilter === "all" ? "active" : ""}" data-feed-filter="all">${esc(t("dash.filter.all"))}</button>
+            <button class="filter-chip ${state.feedFilter === "trades" ? "active" : ""}" data-feed-filter="trades">${esc(t("dash.filter.trades"))}</button>
+            <button class="filter-chip ${state.feedFilter === "system" ? "active" : ""}" data-feed-filter="system">${esc(t("dash.filter.system"))}</button>
           </div>
           <div id="botControlRow" class="btn-row">
             ${buildControlsRowHtml(snap)}
@@ -249,7 +250,7 @@ export function patchDashboardInPlace(snap: CloudSnapshot, cloudErr: string): bo
       errSlot.className = "card card-danger";
       errSlot.style.cssText =
         "margin-bottom:14px;display:flex;align-items:center;justify-content:space-between;gap:12px;";
-      errSlot.innerHTML = `<div><div class="card-title text-warn">A reconectar ao servidor Cloud...</div><div class="text-muted mono" style="font-size:11px;">${esc(cloudErr)}</div></div><button class="btn btn-sm" data-action="cycleNow">Tentar agora</button>`;
+      errSlot.innerHTML = `<div><div class="card-title text-warn">${esc(t("dash.cloudReconnectTitle"))}</div><div class="text-muted mono" style="font-size:11px;">${esc(cloudErr)}</div></div><button class="btn btn-sm" data-action="cycleNow">${esc(t("dash.retryNow"))}</button>`;
     } else {
       errSlot.className = "";
       errSlot.style.cssText = "";
@@ -263,7 +264,7 @@ export function patchDashboardInPlace(snap: CloudSnapshot, cloudErr: string): bo
       killSlot.className = "card card-danger";
       killSlot.style.cssText =
         "margin-bottom:14px;display:flex;align-items:center;justify-content:space-between;gap:12px;";
-      killSlot.innerHTML = `<div class="card-title text-bad">KILL-SWITCH (-${snap.config.risk.maxDrawdownKillPct}%) — Entradas bloqueadas</div><button class="btn btn-primary btn-sm" data-action="resume">Rever &amp; Retomar</button>`;
+      killSlot.innerHTML = `<div class="card-title text-bad">${esc(t("dash.killBanner", { kill: snap.config.risk.maxDrawdownKillPct }))}</div><button class="btn btn-primary btn-sm" data-action="resume">${esc(t("dash.reviewResume"))}</button>`;
     } else {
       killSlot.className = "";
       killSlot.style.cssText = "";
@@ -276,14 +277,14 @@ export function patchDashboardInPlace(snap: CloudSnapshot, cloudErr: string): bo
 
   const prof = document.getElementById("liveProfit");
   if (prof) {
-    prof.className = stats.netProfitUsdt >= 0 ? "text-ok" : "text-bad";
+    prof.className = `money-val ${stats.netProfitUsdt >= 0 ? "text-ok" : "text-bad"}`;
     {
     const base = stats.netProfitUsdt || 0;
     animateNumber(prof, base, (v) => `${fmtMoney(v, true)} (${fmtPct(base !== 0 ? stats.netReturnPct * (v / base) : stats.netReturnPct)})`);
     }
   }
   const cash = document.getElementById("liveCash");
-  if (cash) cash.textContent = `· Livre ${fmtMoney(stats.cash)}`;
+  if (cash) cash.textContent = t("dash.freeCash", { amount: fmtMoney(stats.cash) });
 
   const clusters = document.getElementById("liveClusters");
   if (clusters) clusters.innerHTML = buildClusterPillsHtml(snap);

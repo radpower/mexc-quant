@@ -1,4 +1,5 @@
 import { esc, ICONS } from "../format.ts";
+import { getLang, t } from "../i18n.ts";
 import { state } from "../state.ts";
 
 /**
@@ -26,7 +27,7 @@ export function renderSplashOverlay(): void {
         </div>
       </div>
       <div class="splash-brand brand">MEXC QUANT</div>
-      <div class="splash-sub mono">RUST NATIVE · v${esc(ver)}</div>
+      <div class="splash-sub mono">${esc(t("splash.sub", { ver }))}</div>
     </div>
   `;
   document.body.appendChild(el);
@@ -68,11 +69,12 @@ export function mountAuthShell(): void {
         </div>
         <div class="topbar-right">
           <div id="authUpdateSlot"></div>
-          <button class="win-btn" data-action="cycleTheme" title="Mudar Tema" aria-label="Mudar Tema">${ICONS.theme}</button>
+          <button class="btn btn-sm mono" data-action="toggleLang" title="EN / PT-PT" style="height:26px;padding:0 8px;">${getLang() === "pt" ? "PT-PT" : "EN"}</button>
+          <button class="win-btn" data-action="cycleTheme" title="${esc(t("pop.theme", { theme: state.theme.toUpperCase() }))}" aria-label="Theme">${ICONS.theme}</button>
           <div class="win-controls">
-            <button class="win-btn" data-win="min" title="Minimizar" aria-label="Minimizar">${ICONS.min}</button>
-            <button class="win-btn win-max-btn" data-win="max" title="Maximizar" aria-label="Maximizar">${ICONS.max}</button>
-            <button class="win-btn close" data-win="close" title="Fechar" aria-label="Fechar">${ICONS.close}</button>
+            <button class="win-btn" data-win="min" title="${esc(t("win.min"))}" aria-label="${esc(t("win.min"))}">${ICONS.min}</button>
+            <button class="win-btn win-max-btn" data-win="max" title="${esc(t("win.max"))}" aria-label="${esc(t("win.max"))}">${ICONS.max}</button>
+            <button class="win-btn close" data-win="close" title="${esc(t("win.close"))}" aria-label="${esc(t("win.close"))}">${ICONS.close}</button>
           </div>
         </div>
       </header>
@@ -85,8 +87,8 @@ export function mountAuthShell(): void {
         <div id="authSubtitle" class="auth-subtitle">
           ${
             canCreate
-              ? "Configuração inicial — cria a tua conta pessoal 24/7"
-              : "Entra na tua conta para aceder ao dashboard"
+              ? esc(t("auth.subtitle.register"))
+              : esc(t("auth.subtitle.login"))
           }
         </div>
 
@@ -94,18 +96,18 @@ export function mountAuthShell(): void {
           canCreate
             ? `<div id="authTabs" class="auth-tabs" role="tablist">
                 <div class="auth-tab-slider"></div>
-                <button type="button" id="tabLoginBtn" role="tab" class="auth-tab active" data-auth-mode="login">Entrar</button>
-                <button type="button" id="tabRegBtn" role="tab" class="auth-tab" data-auth-mode="register">Criar Conta</button>
+                <button type="button" id="tabLoginBtn" role="tab" class="auth-tab active" data-auth-mode="login">${esc(t("auth.tab.login"))}</button>
+                <button type="button" id="tabRegBtn" role="tab" class="auth-tab" data-auth-mode="register">${esc(t("auth.tab.register"))}</button>
               </div>`
-            : `<div class="auth-device-pill mono">CONTA PESSOAL · CLOUD 24/7</div>`
+            : `<div class="auth-device-pill mono">${esc(t("auth.devicePill"))}</div>`
         }
 
         <form id="authForm" class="auth-form">
           <div id="authErrorSlot"></div>
 
           <div class="field">
-            <label for="authUsername">Username</label>
-            <input id="authUsername" class="input mono" value="${esc(savedUser)}" placeholder="ex: trader01" autocomplete="username" required />
+            <label for="authUsername">${esc(t("auth.username"))}</label>
+            <input id="authUsername" class="input mono" value="${esc(savedUser)}" placeholder="${esc(t("auth.usernamePh"))}" autocomplete="username" required />
           </div>
 
           ${
@@ -114,11 +116,11 @@ export function mountAuthShell(): void {
                   <div class="collapse-inner">
                     <div class="field-row">
                       <div class="field">
-                        <label for="authName">Nome a mostrar</label>
-                        <input id="authName" class="input" placeholder="ex: Alex" />
+                        <label for="authName">${esc(t("auth.displayName"))}</label>
+                        <input id="authName" class="input" placeholder="${esc(t("auth.displayNamePh"))}" />
                       </div>
                       <div class="field">
-                        <label for="authCapital">Capital Paper (USDT)</label>
+                        <label for="authCapital">${esc(t("auth.capital"))}</label>
                         <input id="authCapital" type="number" step="100" min="100" class="input mono" value="1000" />
                       </div>
                     </div>
@@ -128,33 +130,33 @@ export function mountAuthShell(): void {
           }
 
           <div class="field">
-            <label id="authPassLabel" for="authPassword">Password</label>
+            <label id="authPassLabel" for="authPassword">${esc(t("auth.password"))}</label>
             <input id="authPassword" type="password" class="input" placeholder="••••••••" minlength="6" autocomplete="current-password" required />
           </div>
 
           <label class="remember-row">
             <input id="authRemember" type="checkbox" class="toggle-input" ${rememberDefault ? "checked" : ""} />
             <span class="toggle-track"><span class="toggle-thumb"></span></span>
-            <span class="remember-label">Lembrar de mim neste PC</span>
+            <span class="remember-label">${esc(t("auth.remember"))}</span>
           </label>
 
           <div id="serverFieldWrap" class="collapse-wrap" inert>
             <div class="collapse-inner">
               <div class="field" style="margin-top:8px;">
-                <label for="authServerUrl">Servidor Cloud</label>
+                <label for="authServerUrl">${esc(t("auth.serverUrl"))}</label>
                 <input id="authServerUrl" class="input mono" value="${esc(serverUrl)}" />
               </div>
             </div>
           </div>
 
           <button id="authSubmitBtn" type="submit" class="btn btn-primary" style="width:100%;height:38px;margin-top:10px;">
-            Entrar na Conta
+            ${esc(t("auth.submit.login"))}
           </button>
         </form>
 
         <div style="margin-top:12px;width:100%;display:flex;justify-content:center;">
           <button id="toggleServerBtn" type="button" class="link-subtle" data-action="toggleAdvancedServer">
-            Servidor Cloud
+            ${esc(t("auth.serverUrl"))}
           </button>
         </div>
       </div>
@@ -189,14 +191,14 @@ export function syncAuthShellUi(): void {
   const sub = document.getElementById("authSubtitle");
   if (sub) {
     sub.textContent = isReg
-      ? "Primeiro acesso — cria a tua conta pessoal 24/7"
+      ? t("auth.subtitle.register")
       : canCreate
-      ? "Entra ou cria a tua conta pessoal no primeiro acesso"
-      : "Entra na tua conta para aceder ao dashboard";
+      ? t("auth.subtitle.first")
+      : t("auth.subtitle.login");
   }
 
   const srvBtn = document.getElementById("toggleServerBtn");
-  if (srvBtn) srvBtn.textContent = state.showAdvancedServer ? "Ocultar servidor" : "Servidor Cloud";
+  if (srvBtn) srvBtn.textContent = state.showAdvancedServer ? t("auth.serverHide") : t("auth.serverUrl");
 
   const errSlot = document.getElementById("authErrorSlot");
   if (errSlot) {
@@ -209,9 +211,9 @@ export function syncAuthShellUi(): void {
   if (submitBtn) {
     submitBtn.disabled = state.authLoading;
     submitBtn.innerHTML = state.authLoading
-      ? `<span class="spinner"></span> A autenticar...`
+      ? `<span class="spinner"></span> ${esc(t("auth.authenticating"))}`
       : isReg
-      ? "Criar Conta &amp; Entrar"
-      : "Entrar na Conta";
+      ? esc(t("auth.submit.register"))
+      : esc(t("auth.submit.login"));
   }
 }
