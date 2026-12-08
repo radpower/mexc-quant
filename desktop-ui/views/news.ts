@@ -28,6 +28,63 @@ function impactBadgeHtml(impact: NewsItem["impact"]): string {
   return `<span class="news-impact market">${esc(t("news.impact.market"))}</span>`;
 }
 
+function renderImmersiveNewsCard(
+  item: NewsItem,
+  idx: number,
+  total: number,
+  activeSyms: string[],
+  openSet: Set<string>
+): string {
+  const isFeatured = idx === 0 && total >= 2 && Boolean(item.imageUrl);
+  const symPills = item.matchedSymbols
+    .map((s) => {
+      const isOpen = openSet.has(s);
+      const inPlan = activeSyms.includes(s);
+      const cls = isOpen ? "news-sym-pill open" : inPlan ? "news-sym-pill plan" : "news-sym-pill";
+      return `<span class="${cls} mono">${esc(shortSym(s))}</span>`;
+    })
+    .join("");
+
+  const catCls = `news-cat-${item.category}`;
+  const cardCls = [
+    "news-card-immersive",
+    catCls,
+    isFeatured ? "news-card-featured" : "",
+    item.impact === "high" ? "news-card-high" : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+
+  const coverImg = item.imageUrl
+    ? `<img class="news-cover-img" src="${esc(item.imageUrl)}" alt="" loading="lazy" referrerpolicy="no-referrer" />`
+    : "";
+
+  return `
+    <article class="${cardCls}" data-open-url="${esc(item.url)}">
+      <div class="news-ambient" aria-hidden="true"></div>
+      ${coverImg}
+      <div class="news-scrim" aria-hidden="true"></div>
+
+      <div class="news-overlay-top">
+        <div class="news-meta-left">
+          ${impactBadgeHtml(item.impact)}
+          <span class="news-source-pill">${esc(item.source)} · <span class="mono">${esc(fmtRelativeSeconds(item.publishedAt))}</span></span>
+        </div>
+        <div class="news-meta-syms">${symPills}</div>
+      </div>
+
+      <div class="news-overlay-bottom">
+        <h3 class="news-title">${esc(item.title)}</h3>
+        ${item.summary ? `<p class="news-summary">${esc(item.summary)}</p>` : ""}
+        <div class="news-card-foot">
+          <span class="news-reason mono">${esc(buildReasonText(item))}</span>
+          <span class="news-open-pill">${esc(t("news.readMore"))}</span>
+        </div>
+      </div>
+    </article>
+  `;
+}
+
 export function renderNewsHtml(snap: CloudSnapshot): string {
   const data = state.newsData;
   const openSet = new Set(snap.openPositionsWithMark.map((p) => p.symbol));
@@ -80,38 +137,9 @@ export function renderNewsHtml(snap: CloudSnapshot): string {
       bodyHtml = `
         <div class="news-list">
           ${items
-            .map((item) => {
-              const symPills = item.matchedSymbols
-                .map((s) => {
-                  const isOpen = openSet.has(s);
-                  const inPlan = activeSyms.includes(s);
-                  const cls = isOpen ? "badge-ok" : inPlan ? "badge-warn" : "";
-                  return `<span class="badge mono ${cls}">${esc(shortSym(s))}</span>`;
-                })
-                .join("");
-
-              return `
-                <article class="card news-card ${item.impact === "high" ? "news-card-high" : ""}">
-                  <div class="news-card-top">
-                    <div class="news-meta-left">
-                      ${impactBadgeHtml(item.impact)}
-                      <span class="news-source">${esc(item.source)}</span>
-                      <span class="mono text-faint" style="font-size:11px;">${esc(fmtRelativeSeconds(item.publishedAt))}</span>
-                    </div>
-                    <div class="news-meta-syms">${symPills}</div>
-                  </div>
-                  <h3 class="news-title">${esc(item.title)}</h3>
-                  ${
-                    item.summary
-                      ? `<p class="news-summary text-muted">${esc(item.summary)}</p>`
-                      : ""
-                  }
-                  <div class="news-card-foot">
-                    <span class="news-reason mono">${esc(buildReasonText(item))}</span>
-                    <button class="btn btn-sm" data-open-url="${esc(item.url)}">${esc(t("news.readMore"))}</button>
-                  </div>
-                </article>`;
-            })
+            .map((item, idx) =>
+              renderImmersiveNewsCard(item, idx, items.length, activeSyms, openSet)
+            )
             .join("")}
         </div>`;
     }

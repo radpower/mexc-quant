@@ -20,8 +20,15 @@ test("parseRssXml extracts items and strips HTML safely", () => {
       <item>
         <title><![CDATA[Bitcoin surges &amp; leads crypto breakout]]></title>
         <link>https://example.com/btc</link>
+        <media:content url="https://cdn.example.com/btc-cover.jpg?w=1200&amp;q=80" medium="image" />
         <description>&lt;p&gt;BTC rallies past key resistance.&lt;/p&gt;</description>
         <pubDate>Tue, 08 Dec 2026 10:00:00 GMT</pubDate>
+      </item>
+      <item>
+        <title>Gold rally continues</title>
+        <link>https://example.com/gold</link>
+        <enclosure url="https://cdn.example.com/gold.jpg" type="image/jpeg" />
+        <description>Gold futures rise.</description>
       </item>
       <item>
         <title>Invalid JS scheme ignored</title>
@@ -30,10 +37,12 @@ test("parseRssXml extracts items and strips HTML safely", () => {
     </channel></rss>
   `;
   const parsed = parseRssXml(rss, "CoinDesk", "crypto");
-  assert.equal(parsed.length, 1);
+  assert.equal(parsed.length, 2);
   assert.equal(parsed[0]!.title, "Bitcoin surges & leads crypto breakout");
   assert.equal(parsed[0]!.summary, "BTC rallies past key resistance.");
   assert.equal(parsed[0]!.url, "https://example.com/btc");
+  assert.equal(parsed[0]!.imageUrl, "https://cdn.example.com/btc-cover.jpg?w=1200&q=80");
+  assert.equal(parsed[1]!.imageUrl, "https://cdn.example.com/gold.jpg");
 });
 
 test("scoreNewsForPlan ranks open-position news above plan symbols and general news", () => {

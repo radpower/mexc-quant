@@ -1,6 +1,6 @@
 [package]
 name = "mexc-quant"
-version = "3.0.0"
+version = "3.0.1"
 description = "MEXC Quant — Systematic Futures Trading & 24/7 Cloud Dashboard"
 authors = ["MEXC Quant"]
 edition = "2021"

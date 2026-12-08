@@ -8,6 +8,7 @@ export interface RawNewsItem {
   title: string;
   summary: string;
   url: string;
+  imageUrl?: string;
   source: string;
   category: NewsCategory;
   publishedAt: number;
@@ -53,19 +54,19 @@ const RSS_FEEDS: FeedDef[] = [
     category: "macro",
   },
   {
-    source: "Yahoo Finance",
-    url: "https://finance.yahoo.com/news/rssindex",
-    category: "indices",
-  },
-  {
-    source: "Investing.com",
+    source: "Investing Markets",
     url: "https://www.investing.com/rss/news_285.rss",
     category: "macro",
   },
   {
-    source: "CNBC Markets",
-    url: "https://search.cnbc.com/rs/search/combinedcms/view.xml?profile=10000664",
-    category: "macro",
+    source: "Investing Commodities",
+    url: "https://www.investing.com/rss/news_14.rss",
+    category: "metals",
+  },
+  {
+    source: "Investing Equities",
+    url: "https://www.investing.com/rss/news_25.rss",
+    category: "indices",
   },
 ];
 
@@ -150,6 +151,46 @@ function extractAtomLink(block: string): string {
   return decodeEntities(extractTag(block, ["link"])).trim();
 }
 
+function sanitizeImageUrl(raw: string | undefined): string | undefined {
+  if (!raw) return undefined;
+  const cleaned = decodeEntities(raw).trim();
+  if (!cleaned.startsWith("https://") && !cleaned.startsWith("http://")) return undefined;
+  if (/pixel|doubleclick|feedburner|1x1|\.gif($|\?)/i.test(cleaned)) return undefined;
+  return cleaned;
+}
+
+function extractImageUrl(block: string): string | undefined {
+  const mediaMatches = Array.from(block.matchAll(/<media:content\b([^>]*)>/gi));
+  for (const m of mediaMatches) {
+    const attrs = m[1] || "";
+    const url = attrs.match(/\burl=["']([^"']+)["']/i)?.[1];
+    const medium = attrs.match(/\bmedium=["']([^"']+)["']/i)?.[1];
+    if (url && (!medium || medium.toLowerCase() === "image")) {
+      const valid = sanitizeImageUrl(url);
+      if (valid) return valid;
+    }
+  }
+
+  const thumbUrl = block.match(/<media:thumbnail\b[^>]*\burl=["']([^"']+)["']/i)?.[1];
+  const validThumb = sanitizeImageUrl(thumbUrl);
+  if (validThumb) return validThumb;
+
+  const encMatches = Array.from(block.matchAll(/<enclosure\b([^>]*)>/gi));
+  for (const m of encMatches) {
+    const attrs = m[1] || "";
+    const url = attrs.match(/\burl=["']([^"']+)["']/i)?.[1];
+    const encType = attrs.match(/\btype=["']([^"']+)["']/i)?.[1];
+    if (url && (!encType || /image/i.test(encType))) {
+      const valid = sanitizeImageUrl(url);
+      if (valid) return valid;
+    }
+  }
+
+  const decoded = decodeEntities(block);
+  const imgUrl = decoded.match(/<img\b[^>]*\bsrc=["']([^"']+)["']/i)?.[1];
+  return sanitizeImageUrl(imgUrl);
+}
+
 export function parseRssXml(
   xml: string,
   sourceName: string,
@@ -171,6 +212,7 @@ export function parseRssXml(
     const url = extractAtomLink(block);
     if (!url.startsWith("https://") && !url.startsWith("http://")) continue;
 
+    const imageUrl = extractImageUrl(block);
     const rawDesc = extractTag(block, ["description", "summary", "content:encoded", "content"]);
     const summary = cleanText(rawDesc, 220);
 
@@ -192,6 +234,7 @@ export function parseRssXml(
       title,
       summary,
       url,
+      ...(imageUrl ? { imageUrl } : {}),
       source: sourceName,
       category: defaultCategory,
       publishedAt,

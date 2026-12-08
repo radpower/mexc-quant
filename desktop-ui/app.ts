@@ -516,6 +516,18 @@ installChartCrosshair();
 installTooltips();
 window.setInterval(tickCountdown, 1000);
 
+// Hide broken remote cover images gracefully (CSP-safe, no inline onerror)
+document.addEventListener(
+  "error",
+  (ev) => {
+    const img = ev.target as HTMLElement | null;
+    if (img && img.tagName === "IMG" && img.classList.contains("news-cover-img")) {
+      img.classList.add("is-broken");
+    }
+  },
+  true
+);
+
 const SIM_ICON = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3"/><path d="M1.5 14h5M9.5 8h5M17.5 16h5"/></svg>`;
 const TV_ICON = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 17l6-6 4 4 8-8"/><path d="M17 7h4v4"/></svg>`;
 

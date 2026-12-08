@@ -157,6 +157,7 @@ export interface NewsItem {
   title: string;
   summary: string;
   url: string;
+  imageUrl?: string;
   source: string;
   category: "crypto" | "metals" | "indices" | "macro";
   publishedAt: number;
