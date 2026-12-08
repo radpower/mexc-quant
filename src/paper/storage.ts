@@ -1,0 +1,354 @@
+import fs from "node:fs";
+import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import type { ClosedTrade, Position, Side } from "../types.ts";
+
+export interface BotStateRow {
+  cash: number;
+  peakEquity: number;
+  paused: boolean;
+  killSwitch: boolean;
+  lastCandleTsJson: Record<string, number>;
+  lastDailyReportDate: string;
+  startedAt: number;
+}
+
+export class PaperStorage {
+  private readonly db: DatabaseSync;
+  readonly dbPath: string;
+
+  constructor(dbPath: string, initialCapital: number) {
+    this.dbPath = path.resolve(process.cwd(), dbPath);
+    const dir = path.dirname(this.dbPath);
+    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+
+    this.db = new DatabaseSync(this.dbPath);
+    this.db.exec("PRAGMA journal_mode = WAL;");
+    this.initSchema(initialCapital);
+  }
+
+  private initSchema(initialCapital: number): void {
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS bot_state (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        cash REAL NOT NULL,
+        peak_equity REAL NOT NULL,
+        paused INTEGER NOT NULL DEFAULT 0,
+        kill_switch INTEGER NOT NULL DEFAULT 0,
+        last_candle_ts_json TEXT NOT NULL DEFAULT '{}',
+        last_daily_report_date TEXT NOT NULL DEFAULT '',
+        started_at INTEGER NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS open_positions (
+        id TEXT PRIMARY KEY,
+        symbol TEXT NOT NULL UNIQUE,
+        side TEXT NOT NULL,
+        strategy TEXT NOT NULL,
+        entry_time INTEGER NOT NULL,
+        entry_price REAL NOT NULL,
+        quantity REAL NOT NULL,
+        notional REAL NOT NULL,
+        margin_used REAL NOT NULL,
+        leverage REAL NOT NULL,
+        stop_loss REAL NOT NULL,
+        take_profit REAL NOT NULL,
+        trailing_dist REAL NOT NULL DEFAULT 0,
+        best_price REAL NOT NULL DEFAULT 0,
+        initial_risk_usdt REAL NOT NULL,
+        entry_fee_usdt REAL NOT NULL,
+        funding_paid_usdt REAL NOT NULL DEFAULT 0,
+        last_funding_time INTEGER NOT NULL,
+        reason TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS closed_trades (
+        id TEXT PRIMARY KEY,
+        symbol TEXT NOT NULL,
+        side TEXT NOT NULL,
+        strategy TEXT NOT NULL,
+        entry_time INTEGER NOT NULL,
+        exit_time INTEGER NOT NULL,
+        entry_price REAL NOT NULL,
+        exit_price REAL NOT NULL,
+        quantity REAL NOT NULL,
+        notional REAL NOT NULL,
+        margin_used REAL NOT NULL,
+        leverage REAL NOT NULL,
+        stop_loss REAL NOT NULL,
+        take_profit REAL NOT NULL,
+        exit_reason TEXT NOT NULL,
+        gross_pnl_usdt REAL NOT NULL,
+        fees_usdt REAL NOT NULL,
+        funding_usdt REAL NOT NULL,
+        net_pnl_usdt REAL NOT NULL,
+        r_multiple REAL NOT NULL,
+        return_on_equity_pct REAL NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS equity_snapshots (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        timestamp INTEGER NOT NULL,
+        equity REAL NOT NULL,
+        cash REAL NOT NULL,
+        drawdown_pct REAL NOT NULL,
+        open_positions_count INTEGER NOT NULL
+      );
+    `);
+
+    const existing = this.db.prepare("SELECT id FROM bot_state WHERE id = 1").get();
+    if (!existing) {
+      this.db
+        .prepare(
+          `INSERT INTO bot_state (id, cash, peak_equity, paused, kill_switch, last_candle_ts_json, last_daily_report_date, started_at)
+           VALUES (1, ?, ?, 0, 0, '{}', '', ?)`
+        )
+        .run(initialCapital, initialCapital, Date.now());
+    }
+  }
+
+  getState(): BotStateRow {
+    const row = this.db
+      .prepare("SELECT * FROM bot_state WHERE id = 1")
+      .get() as Record<string, unknown>;
+    return {
+      cash: Number(row.cash),
+      peakEquity: Number(row.peak_equity),
+      paused: Number(row.paused) === 1,
+      killSwitch: Number(row.kill_switch) === 1,
+      lastCandleTsJson: JSON.parse(String(row.last_candle_ts_json || "{}")) as Record<
+        string,
+        number
+      >,
+      lastDailyReportDate: String(row.last_daily_report_date || ""),
+      startedAt: Number(row.started_at),
+    };
+  }
+
+  saveState(state: BotStateRow): void {
+    this.db
+      .prepare(
+        `UPDATE bot_state
+         SET cash = ?, peak_equity = ?, paused = ?, kill_switch = ?,
+             last_candle_ts_json = ?, last_daily_report_date = ?
+         WHERE id = 1`
+      )
+      .run(
+        state.cash,
+        state.peakEquity,
+        state.paused ? 1 : 0,
+        state.killSwitch ? 1 : 0,
+        JSON.stringify(state.lastCandleTsJson),
+        state.lastDailyReportDate
+      );
+  }
+
+  getOpenPositions(): Position[] {
+    const rows = this.db
+      .prepare("SELECT * FROM open_positions ORDER BY entry_time ASC")
+      .all() as Array<Record<string, unknown>>;
+    return rows.map((r) => ({
+      id: String(r.id),
+      symbol: String(r.symbol),
+      side: String(r.side) as Side,
+      strategy: String(r.strategy),
+      entryTime: Number(r.entry_time),
+      entryPrice: Number(r.entry_price),
+      quantity: Number(r.quantity),
+      notional: Number(r.notional),
+      marginUsed: Number(r.margin_used),
+      leverage: Number(r.leverage),
+      stopLoss: Number(r.stop_loss),
+      takeProfit: Number(r.take_profit),
+      trailingDist: Number(r.trailing_dist ?? 0),
+      bestPrice: Number(r.best_price ?? r.entry_price),
+      initialRiskUsdt: Number(r.initial_risk_usdt),
+      entryFeeUsdt: Number(r.entry_fee_usdt),
+      fundingPaidUsdt: Number(r.funding_paid_usdt),
+      lastFundingTime: Number(r.last_funding_time),
+      reason: String(r.reason),
+    }));
+  }
+
+  upsertOpenPosition(pos: Position): void {
+    this.db
+      .prepare(
+        `INSERT INTO open_positions (
+          id, symbol, side, strategy, entry_time, entry_price, quantity, notional,
+          margin_used, leverage, stop_loss, take_profit, trailing_dist, best_price, initial_risk_usdt,
+          entry_fee_usdt, funding_paid_usdt, last_funding_time, reason
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(symbol) DO UPDATE SET
+          funding_paid_usdt = excluded.funding_paid_usdt,
+          last_funding_time = excluded.last_funding_time,
+          stop_loss = excluded.stop_loss,
+          take_profit = excluded.take_profit,
+          trailing_dist = excluded.trailing_dist,
+          best_price = excluded.best_price`
+      )
+      .run(
+        pos.id,
+        pos.symbol,
+        pos.side,
+        pos.strategy,
+        pos.entryTime,
+        pos.entryPrice,
+        pos.quantity,
+        pos.notional,
+        pos.marginUsed,
+        pos.leverage,
+        pos.stopLoss,
+        pos.takeProfit,
+        pos.trailingDist ?? 0,
+        pos.bestPrice ?? pos.entryPrice,
+        pos.initialRiskUsdt,
+        pos.entryFeeUsdt,
+        pos.fundingPaidUsdt,
+        pos.lastFundingTime,
+        pos.reason
+      );
+  }
+
+  deleteOpenPosition(symbol: string): void {
+    this.db.prepare("DELETE FROM open_positions WHERE symbol = ?").run(symbol);
+  }
+
+  recordClosedTrade(trade: ClosedTrade): void {
+    this.db
+      .prepare(
+        `INSERT OR REPLACE INTO closed_trades (
+          id, symbol, side, strategy, entry_time, exit_time, entry_price, exit_price,
+          quantity, notional, margin_used, leverage, stop_loss, take_profit,
+          exit_reason, gross_pnl_usdt, fees_usdt, funding_usdt, net_pnl_usdt,
+          r_multiple, return_on_equity_pct
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(
+        trade.id,
+        trade.symbol,
+        trade.side,
+        trade.strategy,
+        trade.entryTime,
+        trade.exitTime,
+        trade.entryPrice,
+        trade.exitPrice,
+        trade.quantity,
+        trade.notional,
+        trade.marginUsed,
+        trade.leverage,
+        trade.stopLoss,
+        trade.takeProfit,
+        trade.exitReason,
+        trade.grossPnlUsdt,
+        trade.feesUsdt,
+        trade.fundingUsdt,
+        trade.netPnlUsdt,
+        trade.rMultiple,
+        trade.returnOnEquityPct
+      );
+  }
+
+  getClosedTrades(limit?: number): ClosedTrade[] {
+    const sql = limit
+      ? "SELECT * FROM closed_trades ORDER BY exit_time DESC LIMIT ?"
+      : "SELECT * FROM closed_trades ORDER BY exit_time ASC";
+    const rows = (
+      limit ? this.db.prepare(sql).all(limit) : this.db.prepare(sql).all()
+    ) as Array<Record<string, unknown>>;
+    return rows.map((r) => ({
+      id: String(r.id),
+      symbol: String(r.symbol),
+      side: String(r.side) as Side,
+      strategy: String(r.strategy),
+      entryTime: Number(r.entry_time),
+      exitTime: Number(r.exit_time),
+      entryPrice: Number(r.entry_price),
+      exitPrice: Number(r.exit_price),
+      quantity: Number(r.quantity),
+      notional: Number(r.notional),
+      marginUsed: Number(r.margin_used),
+      leverage: Number(r.leverage),
+      stopLoss: Number(r.stop_loss),
+      takeProfit: Number(r.take_profit),
+      exitReason: String(r.exit_reason) as ClosedTrade["exitReason"],
+      grossPnlUsdt: Number(r.gross_pnl_usdt),
+      feesUsdt: Number(r.fees_usdt),
+      fundingUsdt: Number(r.funding_usdt),
+      netPnlUsdt: Number(r.net_pnl_usdt),
+      rMultiple: Number(r.r_multiple),
+      returnOnEquityPct: Number(r.return_on_equity_pct),
+    }));
+  }
+
+  recordEquitySnapshot(
+    equity: number,
+    cash: number,
+    drawdownPct: number,
+    openPositionsCount: number
+  ): void {
+    this.db
+      .prepare(
+        `INSERT INTO equity_snapshots (timestamp, equity, cash, drawdown_pct, open_positions_count)
+         VALUES (?, ?, ?, ?, ?)`
+      )
+      .run(Date.now(), equity, cash, drawdownPct, openPositionsCount);
+  }
+
+  exportTradesCsv(outputPath: string): string {
+    const trades = this.getClosedTrades();
+    const resolved = path.resolve(process.cwd(), outputPath);
+    const dir = path.dirname(resolved);
+    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+
+    const header = [
+      "id",
+      "symbol",
+      "side",
+      "strategy",
+      "entry_time_utc",
+      "exit_time_utc",
+      "entry_price",
+      "exit_price",
+      "quantity",
+      "notional_usdt",
+      "margin_used_usdt",
+      "leverage",
+      "exit_reason",
+      "gross_pnl_usdt",
+      "fees_usdt",
+      "funding_usdt",
+      "net_pnl_usdt",
+      "r_multiple",
+    ].join(",");
+
+    const lines = trades.map((t) =>
+      [
+        t.id,
+        t.symbol,
+        t.side,
+        t.strategy,
+        new Date(t.entryTime).toISOString(),
+        new Date(t.exitTime).toISOString(),
+        t.entryPrice.toFixed(4),
+        t.exitPrice.toFixed(4),
+        t.quantity.toFixed(6),
+        t.notional.toFixed(2),
+        t.marginUsed.toFixed(2),
+        t.leverage.toFixed(2),
+        t.exitReason,
+        t.grossPnlUsdt.toFixed(4),
+        t.feesUsdt.toFixed(4),
+        t.fundingUsdt.toFixed(4),
+        t.netPnlUsdt.toFixed(4),
+        t.rMultiple.toFixed(3),
+      ].join(",")
+    );
+
+    fs.writeFileSync(resolved, [header, ...lines].join("\n"), "utf8");
+    return resolved;
+  }
+
+  close(): void {
+    this.db.close();
+  }
+}

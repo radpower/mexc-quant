@@ -1,0 +1,107 @@
+import fs from "node:fs";
+import path from "node:path";
+import type { AssetClass, BotConfig, RiskCluster } from "./types.ts";
+
+const TRADFI_PREFIXES = ["XAU", "XAG", "NAS100", "SPX500", "US30", "UK100", "OIL", "EUR", "GBP", "JPY"];
+const METALS_PREFIXES = ["XAU", "XAG", "GOLD("];
+const INDICES_PREFIXES = ["NAS100", "SPX500", "US30", "UK100", "DE40", "JP225"];
+
+export function classifyAsset(symbol: string): AssetClass {
+  const upper = symbol.toUpperCase();
+  if (upper.includes("STOCK")) return "tradfi";
+  for (const prefix of TRADFI_PREFIXES) {
+    if (upper.startsWith(`${prefix}_`) || upper.startsWith(`GOLD(`)) {
+      return "tradfi";
+    }
+  }
+  return "crypto";
+}
+
+export function classifyCluster(symbol: string): RiskCluster {
+  const upper = symbol.toUpperCase();
+  for (const p of METALS_PREFIXES) {
+    if (upper.startsWith(`${p}_`) || upper.startsWith(p)) return "metals";
+  }
+  for (const p of INDICES_PREFIXES) {
+    if (upper.startsWith(`${p}_`) || upper.includes("STOCK")) return "indices";
+  }
+  if (classifyAsset(upper) === "crypto") return "crypto";
+  return "other";
+}
+
+function parseEnvFile(filePath: string): Record<string, string> {
+  if (!fs.existsSync(filePath)) return {};
+  const content = fs.readFileSync(filePath, "utf8");
+  const env: Record<string, string> = {};
+  for (const rawLine of content.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith("#")) continue;
+    const eqIndex = line.indexOf("=");
+    if (eqIndex <= 0) continue;
+    const key = line.slice(0, eqIndex).trim();
+    let val = line.slice(eqIndex + 1).trim();
+    if (
+      (val.startsWith('"') && val.endsWith('"')) ||
+      (val.startsWith("'") && val.endsWith("'"))
+    ) {
+      val = val.slice(1, -1);
+    }
+    env[key] = val;
+  }
+  return env;
+}
+
+function num(val: string | undefined, fallback: number): number {
+  if (val === undefined || val === "") return fallback;
+  const parsed = Number(val);
+  return Number.isFinite(parsed) ? parsed : fallback;
+}
+
+function bool(val: string | undefined, fallback: boolean): boolean {
+  if (val === undefined || val === "") return fallback;
+  return val.toLowerCase() === "true" || val === "1";
+}
+
+export function loadConfig(envFilePath = ".env"): BotConfig {
+  const resolved = path.resolve(process.cwd(), envFilePath);
+  const fileEnv = parseEnvFile(resolved);
+  const get = (key: string): string | undefined => process.env[key] ?? fileEnv[key];
+
+  const symbolsRaw = get("SYMBOLS") || "BTC_USDT,ETH_USDT,XAU_USDT,NAS100_USDT";
+  const symbols = symbolsRaw
+    .split(",")
+    .map((s) => s.trim().toUpperCase())
+    .filter(Boolean);
+
+  const modeRaw = (get("BOT_MODE") || "paper").toLowerCase();
+  const mode = modeRaw === "live" ? "live" : "paper";
+
+  const maxLeverage = Math.min(Math.max(num(get("MAX_LEVERAGE"), 3), 1), 10);
+
+  return {
+    instanceName: get("BOT_INSTANCE_NAME") || "friend-paper",
+    mode,
+    symbols,
+    strategyName: get("STRATEGY_NAME") || "regime_hybrid",
+    risk: {
+      initialCapital: num(get("INITIAL_CAPITAL"), 1000),
+      riskPerTradePct: num(get("RISK_PER_TRADE_PCT"), 1.0),
+      maxLeverage,
+      maxConcurrentPositions: Math.max(1, Math.floor(num(get("MAX_CONCURRENT_POSITIONS"), 3))),
+      maxPositionsPerCluster: Math.max(1, Math.floor(num(get("MAX_POSITIONS_PER_CLUSTER"), 1))),
+      drawdownThrottlePct: num(get("DRAWDOWN_THROTTLE_PCT"), 15.0),
+      maxDrawdownKillPct: num(get("MAX_DRAWDOWN_KILL_PCT"), 20.0),
+      takerFeeRate: num(get("TAKER_FEE_RATE"), 0.0006),
+      slippageRate: num(get("SLIPPAGE_RATE"), 0.0003),
+      defaultFundingRate8h: num(get("DEFAULT_FUNDING_RATE_8H"), 0.0001),
+      tradfiWeekendFilter: bool(get("TRADFI_WEEKEND_FILTER"), true),
+      maxAllowedSpreadPct: num(get("MAX_ALLOWED_SPREAD_PCT"), 0.15),
+    },
+    telegramBotToken: get("TELEGRAM_BOT_TOKEN") || "",
+    telegramChatId: get("TELEGRAM_CHAT_ID") || "",
+    heartbeatSeconds: Math.max(10, Math.floor(num(get("HEARTBEAT_SECONDS"), 30))),
+    dbPath: get("DB_PATH") || "data/paper_friend.db",
+    mexcApiKey: get("MEXC_API_KEY") || "",
+    mexcApiSecret: get("MEXC_API_SECRET") || "",
+  };
+}

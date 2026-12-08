@@ -1,0 +1,605 @@
+import {
+  adx,
+  atr,
+  ema,
+  prevDonchianHigh,
+  prevDonchianLow,
+  relativeVolume,
+  rsi,
+  sma,
+} from "../indicators/technical.ts";
+import type { Candle, RiskConfig, Signal } from "../types.ts";
+import { isEntrySessionAllowed, type Strategy } from "./base.ts";
+
+/**
+ * Strategy 1: Hardened Tweet Architecture ("trend_atr_breakout")
+ * - 1 Trend Indicator: EMA 50 / EMA 200 alignment
+ * - 1 Volatility Filter: ADX(14) >= 20 & ATR within [0.8x, 3.0x] of 50-bar ATR mean
+ * - Confirmation 1: 24h Donchian Breakout (causal, excluding current bar)
+ * - Confirmation 2 (Orthogonal): Relative Volume >= 1.1 + strong candle close in breakout direction
+ * - Risk: ATR Stop (2.0x ATR) + Fixed R:R (1:2.5)
+ */
+export const trendAtrBreakoutStrategy: Strategy = {
+  name: "trend_atr_breakout",
+  description: "EMA 50/200 trend + ADX/ATR volatility filter + 24h Donchian breakout + Volume/Body confirmation (SL 2.0 ATR, RR 2.5)",
+  minBarsRequired: 220,
+  generateSignals(symbol: string, candles: Candle[], risk: RiskConfig): Array<Signal | null> {
+    const n = candles.length;
+    const out: Array<Signal | null> = new Array(n).fill(null);
+    if (n < this.minBarsRequired) return out;
+
+    const closes = candles.map((c) => c.close);
+    const ema50 = ema(closes, 50);
+    const ema200 = ema(closes, 200);
+    const atr14 = atr(candles, 14);
+    const atrValues = atr14.map((v) => v ?? 0);
+    const atrSma50 = sma(atrValues, 50);
+    const adx14 = adx(candles, 14);
+    const dHigh24 = prevDonchianHigh(candles, 24);
+    const dLow24 = prevDonchianLow(candles, 24);
+    const relVol = relativeVolume(candles, 20);
+
+    const atrMult = 2.0;
+    const rr = 2.5;
+
+    for (let i = this.minBarsRequired; i < n; i++) {
+      const c = candles[i]!;
+      if (!isEntrySessionAllowed(symbol, c.timestamp, risk.tradfiWeekendFilter)) continue;
+
+      const e50 = ema50[i];
+      const e200 = ema200[i];
+      const a = atr14[i];
+      const aMean = atrSma50[i];
+      const adxVal = adx14[i];
+      const dh = dHigh24[i];
+      const dl = dLow24[i];
+      const rv = relVol[i];
+
+      if (
+        e50 === null || e50 === undefined ||
+        e200 === null || e200 === undefined ||
+        a === null || a === undefined || a <= 0 ||
+        aMean === null || aMean === undefined || aMean <= 0 ||
+        adxVal === null || adxVal === undefined ||
+        dh === null || dh === undefined ||
+        dl === null || dl === undefined ||
+        rv === null || rv === undefined
+      ) {
+        continue;
+      }
+
+      // Volatility filter: trending (ADX >= 20) and neither dead nor panicking
+      if (adxVal < 20) continue;
+      if (a < 0.8 * aMean || a > 3.0 * aMean) continue;
+
+      // Orthogonal confirmation 2: volume expansion + decisive candle close
+      if (rv < 1.1) continue;
+      const range = c.high - c.low;
+      if (range <= 0) continue;
+      const closePos = (c.close - c.low) / range; // 0 = closed at low, 1 = closed at high
+
+      const slDist = atrMult * a;
+
+      if (c.close > e200 && e50 > e200 && c.close > dh && closePos >= 0.65) {
+        out[i] = {
+          symbol,
+          side: "LONG",
+          strategy: this.name,
+          reason: `EMA50>200, ADX=${adxVal.toFixed(1)}, 24h Breakout, RelVol=${rv.toFixed(2)}`,
+          signalPrice: c.close,
+          slDistance: slDist,
+          tpDistance: slDist * rr,
+          stopLoss: c.close - slDist,
+          takeProfit: c.close + slDist * rr,
+          atr: a,
+          timestamp: c.timestamp,
+        };
+      } else if (c.close < e200 && e50 < e200 && c.close < dl && closePos <= 0.35) {
+        out[i] = {
+          symbol,
+          side: "SHORT",
+          strategy: this.name,
+          reason: `EMA50<200, ADX=${adxVal.toFixed(1)}, 24h Breakdown, RelVol=${rv.toFixed(2)}`,
+          signalPrice: c.close,
+          slDistance: slDist,
+          tpDistance: slDist * rr,
+          stopLoss: c.close + slDist,
+          takeProfit: c.close - slDist * rr,
+          atr: a,
+          timestamp: c.timestamp,
+        };
+      }
+    }
+
+    return out;
+  },
+};
+
+/**
+ * Strategy 2: Trend Pullback Continuation ("trend_pullback")
+ * - 1 Trend Indicator: EMA 50 vs EMA 200 + positive/negative 24h slope on EMA 200
+ * - 1 Volatility Filter: ADX(14) >= 18 & ATR within normal band
+ * - Confirmation 1: RSI(14) pulled back (<42 long / >58 short) in prior 3 bars and curls back
+ * - Confirmation 2: Price reclaims EMA 20 with directional candle body
+ * - Risk: ATR Stop (2.0x ATR) + Fixed R:R (1:2.0)
+ */
+export const trendPullbackStrategy: Strategy = {
+  name: "trend_pullback",
+  description: "EMA 50/200 trend + ADX filter + RSI pullback re-entry + EMA 20 reclaim (SL 2.0 ATR, RR 2.0)",
+  minBarsRequired: 230,
+  generateSignals(symbol: string, candles: Candle[], risk: RiskConfig): Array<Signal | null> {
+    const n = candles.length;
+    const out: Array<Signal | null> = new Array(n).fill(null);
+    if (n < this.minBarsRequired) return out;
+
+    const closes = candles.map((c) => c.close);
+    const ema20 = ema(closes, 20);
+    const ema50 = ema(closes, 50);
+    const ema200 = ema(closes, 200);
+    const atr14 = atr(candles, 14);
+    const atrSma50 = sma(atr14.map((v) => v ?? 0), 50);
+    const adx14 = adx(candles, 14);
+    const rsi14 = rsi(closes, 14);
+
+    const atrMult = 2.0;
+    const rr = 2.0;
+
+    for (let i = this.minBarsRequired; i < n; i++) {
+      const c = candles[i]!;
+      if (!isEntrySessionAllowed(symbol, c.timestamp, risk.tradfiWeekendFilter)) continue;
+
+      const e20 = ema20[i];
+      const e20Prev = ema20[i - 1];
+      const e50 = ema50[i];
+      const e200 = ema200[i];
+      const e200Old = ema200[i - 24];
+      const a = atr14[i];
+      const aMean = atrSma50[i];
+      const adxVal = adx14[i];
+      const rNow = rsi14[i];
+      const r1 = rsi14[i - 1];
+      const r2 = rsi14[i - 2];
+      const r3 = rsi14[i - 3];
+
+      if (
+        e20 === null || e20 === undefined ||
+        e20Prev === null || e20Prev === undefined ||
+        e50 === null || e50 === undefined ||
+        e200 === null || e200 === undefined ||
+        e200Old === null || e200Old === undefined ||
+        a === null || a === undefined || a <= 0 ||
+        aMean === null || aMean === undefined || aMean <= 0 ||
+        adxVal === null || adxVal === undefined ||
+        rNow === null || rNow === undefined ||
+        r1 === null || r1 === undefined ||
+        r2 === null || r2 === undefined ||
+        r3 === null || r3 === undefined
+      ) {
+        continue;
+      }
+
+      if (adxVal < 18) continue;
+      if (a < 0.7 * aMean || a > 3.0 * aMean) continue;
+
+      const slDist = atrMult * a;
+      const prevCandle = candles[i - 1]!;
+
+      // Long pullback: uptrend + recent RSI dip + reclaim above EMA20 on bullish candle
+      const dippedLow = Math.min(r1, r2, r3) <= 43;
+      const longSetup =
+        e50 > e200 &&
+        e200 > e200Old &&
+        c.close > e200 &&
+        dippedLow &&
+        rNow > 46 &&
+        rNow > r1 &&
+        prevCandle.close <= e20Prev &&
+        c.close > e20 &&
+        c.close > c.open;
+
+      // Short pullback: downtrend + recent RSI bounce + rejection below EMA20 on bearish candle
+      const bouncedHigh = Math.max(r1, r2, r3) >= 57;
+      const shortSetup =
+        e50 < e200 &&
+        e200 < e200Old &&
+        c.close < e200 &&
+        bouncedHigh &&
+        rNow < 54 &&
+        rNow < r1 &&
+        prevCandle.close >= e20Prev &&
+        c.close < e20 &&
+        c.close < c.open;
+
+      if (longSetup) {
+        out[i] = {
+          symbol,
+          side: "LONG",
+          strategy: this.name,
+          reason: `Uptrend pullback reclaim EMA20, RSI=${rNow.toFixed(1)}, ADX=${adxVal.toFixed(1)}`,
+          signalPrice: c.close,
+          slDistance: slDist,
+          tpDistance: slDist * rr,
+          stopLoss: c.close - slDist,
+          takeProfit: c.close + slDist * rr,
+          atr: a,
+          timestamp: c.timestamp,
+        };
+      } else if (shortSetup) {
+        out[i] = {
+          symbol,
+          side: "SHORT",
+          strategy: this.name,
+          reason: `Downtrend rally reject EMA20, RSI=${rNow.toFixed(1)}, ADX=${adxVal.toFixed(1)}`,
+          signalPrice: c.close,
+          slDistance: slDist,
+          tpDistance: slDist * rr,
+          stopLoss: c.close + slDist,
+          takeProfit: c.close - slDist * rr,
+          atr: a,
+          timestamp: c.timestamp,
+        };
+      }
+    }
+
+    return out;
+  },
+};
+
+/**
+ * Strategy 3: Low-Turnover Wide Donchian Trend ("donchian_trend_wide")
+ * Specifically engineered to beat MEXC API fee + slippage drag on 1h charts:
+ * - Wider 48h Donchian breakout (filters hourly noise & slashes overtrading)
+ * - Macro Trend: EMA 50 / EMA 200 + Volatility expansion (ATR > 0.9x SMA50, ADX >= 22)
+ * - Confirmation: RSI momentum (>55 long / <45 short) + close beyond channel
+ * - Risk: Wide 2.5x ATR Stop (makes 0.18% friction < 6% of 1R) + 3.0R Take Profit
+ */
+export const donchianTrendWideStrategy: Strategy = {
+  name: "donchian_trend_wide",
+  description: "Low-turnover 48h Donchian trend breakout with EMA 50/200, ADX>=22, RSI momentum (SL 2.5 ATR, RR 3.0)",
+  minBarsRequired: 220,
+  generateSignals(symbol: string, candles: Candle[], risk: RiskConfig): Array<Signal | null> {
+    const n = candles.length;
+    const out: Array<Signal | null> = new Array(n).fill(null);
+    if (n < this.minBarsRequired) return out;
+
+    const closes = candles.map((c) => c.close);
+    const ema50 = ema(closes, 50);
+    const ema200 = ema(closes, 200);
+    const atr14 = atr(candles, 14);
+    const atrSma50 = sma(atr14.map((v) => v ?? 0), 50);
+    const adx14 = adx(candles, 14);
+    const rsi14 = rsi(closes, 14);
+    const dHigh48 = prevDonchianHigh(candles, 48);
+    const dLow48 = prevDonchianLow(candles, 48);
+
+    const atrMult = 2.5;
+    const rr = 3.0;
+
+    for (let i = this.minBarsRequired; i < n; i++) {
+      const c = candles[i]!;
+      if (!isEntrySessionAllowed(symbol, c.timestamp, risk.tradfiWeekendFilter)) continue;
+
+      const e50 = ema50[i];
+      const e200 = ema200[i];
+      const a = atr14[i];
+      const aMean = atrSma50[i];
+      const adxVal = adx14[i];
+      const r = rsi14[i];
+      const dh = dHigh48[i];
+      const dl = dLow48[i];
+
+      if (
+        e50 === null || e50 === undefined ||
+        e200 === null || e200 === undefined ||
+        a === null || a === undefined || a <= 0 ||
+        aMean === null || aMean === undefined || aMean <= 0 ||
+        adxVal === null || adxVal === undefined ||
+        r === null || r === undefined ||
+        dh === null || dh === undefined ||
+        dl === null || dl === undefined
+      ) {
+        continue;
+      }
+
+      if (adxVal < 22) continue;
+      if (a < 0.9 * aMean || a > 3.2 * aMean) continue;
+
+      const slDist = atrMult * a;
+
+      if (c.close > e200 && e50 > e200 && c.close > dh && r > 55) {
+        out[i] = {
+          symbol,
+          side: "LONG",
+          strategy: this.name,
+          reason: `48h Breakout, EMA50>200, ADX=${adxVal.toFixed(1)}, RSI=${r.toFixed(1)}`,
+          signalPrice: c.close,
+          slDistance: slDist,
+          tpDistance: slDist * rr,
+          stopLoss: c.close - slDist,
+          takeProfit: c.close + slDist * rr,
+          atr: a,
+          timestamp: c.timestamp,
+        };
+      } else if (c.close < e200 && e50 < e200 && c.close < dl && r < 45) {
+        out[i] = {
+          symbol,
+          side: "SHORT",
+          strategy: this.name,
+          reason: `48h Breakdown, EMA50<200, ADX=${adxVal.toFixed(1)}, RSI=${r.toFixed(1)}`,
+          signalPrice: c.close,
+          slDistance: slDist,
+          tpDistance: slDist * rr,
+          stopLoss: c.close + slDist,
+          takeProfit: c.close - slDist * rr,
+          atr: a,
+          timestamp: c.timestamp,
+        };
+      }
+    }
+
+    return out;
+  },
+};
+
+/**
+ * Strategy 4: CTA Uncapped Trailing Trend ("cta_trailing_trend")
+ * Textbook low-turnover CTA trend-following adapted to 1h bars:
+ * - Macro Trend: EMA 100 / EMA 400 (~4d / ~16.6d on 1h bars)
+ * - Volatility Filter: ADX(14) >= 20 & ATR not in extreme flash spike
+ * - Entry Trigger: 96h (4-day) Donchian breakout (slashes fee-burning hourly chop)
+ * - Exits: Initial 3.0x ATR Stop Loss + UNCAPPED 3.5x ATR Chandelier Trailing Stop
+ *   (captures fat-tail trends instead of capping winners at fixed 2R-3R)
+ */
+export const ctaTrailingTrendStrategy: Strategy = {
+  name: "cta_trailing_trend",
+  description: "Low-turnover 4-day (96h) Donchian breakout + EMA 100/400 + Uncapped 3.5x ATR Chandelier Trailing Stop",
+  minBarsRequired: 410,
+  generateSignals(symbol: string, candles: Candle[], risk: RiskConfig): Array<Signal | null> {
+    const n = candles.length;
+    const out: Array<Signal | null> = new Array(n).fill(null);
+    if (n < this.minBarsRequired) return out;
+
+    const closes = candles.map((c) => c.close);
+    const ema100 = ema(closes, 100);
+    const ema400 = ema(closes, 400);
+    const atr14 = atr(candles, 14);
+    const atrSma50 = sma(atr14.map((v) => v ?? 0), 50);
+    const adx14 = adx(candles, 14);
+    const dHigh96 = prevDonchianHigh(candles, 96);
+    const dLow96 = prevDonchianLow(candles, 96);
+
+    const initSlMult = 3.0;
+    const trailMult = 3.5;
+
+    for (let i = this.minBarsRequired; i < n; i++) {
+      const c = candles[i]!;
+      if (!isEntrySessionAllowed(symbol, c.timestamp, risk.tradfiWeekendFilter)) continue;
+
+      const e100 = ema100[i];
+      const e400 = ema400[i];
+      const a = atr14[i];
+      const aMean = atrSma50[i];
+      const adxVal = adx14[i];
+      const dh = dHigh96[i];
+      const dl = dLow96[i];
+
+      if (
+        e100 === null || e100 === undefined ||
+        e400 === null || e400 === undefined ||
+        a === null || a === undefined || a <= 0 ||
+        aMean === null || aMean === undefined || aMean <= 0 ||
+        adxVal === null || adxVal === undefined ||
+        dh === null || dh === undefined ||
+        dl === null || dl === undefined
+      ) {
+        continue;
+      }
+
+      if (adxVal < 20) continue;
+      if (a > 3.5 * aMean) continue;
+
+      const slDist = initSlMult * a;
+
+      if (c.close > e400 && e100 > e400 && c.close > dh) {
+        out[i] = {
+          symbol,
+          side: "LONG",
+          strategy: this.name,
+          reason: `96h Breakout, EMA100>400, ADX=${adxVal.toFixed(1)}, Trail=${trailMult}xATR`,
+          signalPrice: c.close,
+          slDistance: slDist,
+          tpDistance: 0, // Uncapped: managed by Chandelier Trailing Stop
+          stopLoss: c.close - slDist,
+          takeProfit: 0,
+          trailingAtrMult: trailMult,
+          atr: a,
+          timestamp: c.timestamp,
+        };
+      } else if (c.close < e400 && e100 < e400 && c.close < dl) {
+        out[i] = {
+          symbol,
+          side: "SHORT",
+          strategy: this.name,
+          reason: `96h Breakdown, EMA100<400, ADX=${adxVal.toFixed(1)}, Trail=${trailMult}xATR`,
+          signalPrice: c.close,
+          slDistance: slDist,
+          tpDistance: 0,
+          stopLoss: c.close + slDist,
+          takeProfit: 0,
+          trailingAtrMult: trailMult,
+          atr: a,
+          timestamp: c.timestamp,
+        };
+      }
+    }
+
+    return out;
+  },
+};
+
+/**
+ * Strategy 5: Textbook 4h-Resampled CTA Turtle Trend ("turtle_4h_trend")
+ * Resamples the 1h feed causally into 4h bars (evaluated ONLY at completed 4h boundaries:
+ * 00:00, 04:00, 08:00, 12:00, 16:00, 20:00 UTC) so the bot still runs on the 1h loop
+ * while eliminating 1h noise and slashing MEXC API fee drag by ~75%.
+ * - Textbook Turtle parameters (zero curve-fitting): 55-bar 4h breakout (~9 days),
+ *   macro filter EMA(100) on 4h (~16.6 days), fresh breakout crossover (no instant re-entry spam),
+ *   Initial SL = 2.5x 4h-ATR, Uncapped Chandelier Trailing Stop = 3.0x 4h-ATR.
+ */
+export const turtle4hTrendStrategy: Strategy = {
+  name: "turtle_4h_trend",
+  description: "Textbook 4h-resampled CTA Turtle breakout (55-bar 4h channel, EMA100 4h, 2.5x/3.0x 4h-ATR trailing stop)",
+  minBarsRequired: 420,
+  generateSignals(symbol: string, candles: Candle[], risk: RiskConfig): Array<Signal | null> {
+    const n = candles.length;
+    const out: Array<Signal | null> = new Array(n).fill(null);
+    if (n < this.minBarsRequired) return out;
+
+    // Causally build completed 4h bars mapped to the 1h index that completes each 4h bucket
+    const bars4h: Candle[] = [];
+    const bar4hEndIdx: number[] = [];
+
+    let bucketStart = -1;
+    let cur: Candle | null = null;
+    for (let i = 0; i < n; i++) {
+      const c = candles[i]!;
+      const bStart = Math.floor(c.timestamp / (4 * 3_600_000)) * (4 * 3_600_000);
+      if (bStart !== bucketStart) {
+        if (cur !== null && i > 0) {
+          bars4h.push(cur);
+          bar4hEndIdx.push(i - 1);
+        }
+        bucketStart = bStart;
+        cur = {
+          timestamp: bStart,
+          open: c.open,
+          high: c.high,
+          low: c.low,
+          close: c.close,
+          volume: c.volume,
+        };
+      } else if (cur !== null) {
+        if (c.high > cur.high) cur.high = c.high;
+        if (c.low < cur.low) cur.low = c.low;
+        cur.close = c.close;
+        cur.volume += c.volume;
+      }
+      // If this 1h bar is the 4th hour of the 4h bucket (hour % 4 === 3), it completes the bucket right now
+      const utcHour = new Date(c.timestamp).getUTCHours();
+      if (cur !== null && utcHour % 4 === 3) {
+        bars4h.push(cur);
+        bar4hEndIdx.push(i);
+        cur = null;
+        bucketStart = -1;
+      }
+    }
+
+    if (bars4h.length < 110) return out;
+
+    const closes4h = bars4h.map((b) => b.close);
+    const ema100 = ema(closes4h, 100);
+    const atr14 = atr(bars4h, 14);
+    const dHigh55 = prevDonchianHigh(bars4h, 55);
+    const dLow55 = prevDonchianLow(bars4h, 55);
+
+    const initSlMult = 2.5;
+    const trailMult = 3.0;
+
+    for (let j = 101; j < bars4h.length; j++) {
+      const b = bars4h[j]!;
+      const prevB = bars4h[j - 1]!;
+      const idx1h = bar4hEndIdx[j]!;
+      const c1h = candles[idx1h]!;
+
+      if (!isEntrySessionAllowed(symbol, c1h.timestamp, risk.tradfiWeekendFilter)) continue;
+
+      const e100 = ema100[j];
+      const a = atr14[j];
+      const dh = dHigh55[j];
+      const dl = dLow55[j];
+      const prevDh = dHigh55[j - 1];
+      const prevDl = dLow55[j - 1];
+
+      if (
+        e100 === null || e100 === undefined ||
+        a === null || a === undefined || a <= 0 ||
+        dh === null || dh === undefined ||
+        dl === null || dl === undefined ||
+        prevDh === null || prevDh === undefined ||
+        prevDl === null || prevDl === undefined
+      ) {
+        continue;
+      }
+
+      const slDist = initSlMult * a;
+
+      // Fresh breakout only (previous 4h close was inside channel) -> avoids repeated re-entry chop
+      const freshLong = b.close > e100 && b.close > dh && prevB.close <= prevDh;
+      const freshShort = b.close < e100 && b.close < dl && prevB.close >= prevDl;
+
+      if (freshLong) {
+        out[idx1h] = {
+          symbol,
+          side: "LONG",
+          strategy: this.name,
+          reason: `4h Turtle 55-bar Fresh Breakout, Close>EMA100(4h), Trail=${trailMult}xATR4h`,
+          signalPrice: c1h.close,
+          slDistance: slDist,
+          tpDistance: 0,
+          stopLoss: c1h.close - slDist,
+          takeProfit: 0,
+          trailingAtrMult: trailMult,
+          atr: a,
+          timestamp: c1h.timestamp,
+        };
+      } else if (freshShort) {
+        out[idx1h] = {
+          symbol,
+          side: "SHORT",
+          strategy: this.name,
+          reason: `4h Turtle 55-bar Fresh Breakdown, Close<EMA100(4h), Trail=${trailMult}xATR4h`,
+          signalPrice: c1h.close,
+          slDistance: slDist,
+          tpDistance: 0,
+          stopLoss: c1h.close + slDist,
+          takeProfit: 0,
+          trailingAtrMult: trailMult,
+          atr: a,
+          timestamp: c1h.timestamp,
+        };
+      }
+    }
+
+    return out;
+  },
+};
+
+export const STRATEGIES: Record<string, Strategy> = {
+  trend_atr_breakout: trendAtrBreakoutStrategy,
+  trend_pullback: trendPullbackStrategy,
+  donchian_trend_wide: donchianTrendWideStrategy,
+  cta_trailing_trend: ctaTrailingTrendStrategy,
+  turtle_4h_trend: turtle4hTrendStrategy,
+  regime_hybrid: turtle4hTrendStrategy,
+};
+
+export function getStrategy(name: string): Strategy {
+  const key = name.trim().toLowerCase();
+  const strat = STRATEGIES[key];
+  if (!strat) {
+    throw new Error(
+      `Unknown strategy "${name}". Available: ${Object.keys(STRATEGIES).join(", ")}`
+    );
+  }
+  return strat;
+}
+
+export function listPrimaryStrategies(): Strategy[] {
+  return [
+    trendAtrBreakoutStrategy,
+    trendPullbackStrategy,
+    donchianTrendWideStrategy,
+    ctaTrailingTrendStrategy,
+    turtle4hTrendStrategy,
+  ];
+}

@@ -1,0 +1,167 @@
+export type Side = "LONG" | "SHORT";
+
+export type AssetClass = "crypto" | "tradfi";
+
+export type RiskCluster = "crypto" | "indices" | "metals" | "other";
+
+export interface Candle {
+  /** Candle open timestamp in milliseconds (UTC) */
+  timestamp: number;
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+  volume: number;
+}
+
+export interface FundingRateRecord {
+  timestamp: number;
+  fundingRate: number;
+}
+
+export interface ContractSpec {
+  symbol: string;
+  assetClass: AssetClass;
+  contractSize: number;
+  priceUnit: number;
+  volUnit: number;
+  minVol: number;
+  maxLeverage: number;
+  exchangeMakerFee: number;
+  exchangeTakerFee: number;
+}
+
+export interface Signal {
+  symbol: string;
+  side: Side;
+  strategy: string;
+  reason: string;
+  /** Signal candle close price */
+  signalPrice: number;
+  /** Stop loss distance in price units (e.g. k * ATR) */
+  slDistance: number;
+  /** Take profit distance in price units (e.g. R * slDistance) */
+  tpDistance: number;
+  /** Suggested stop loss price based on signal candle close */
+  stopLoss: number;
+  /** Suggested take profit price based on signal candle close (0 = uncapped trailing stop) */
+  takeProfit: number;
+  /** Optional ATR multiplier for Chandelier trailing stop (when set, trails SL with trend) */
+  trailingAtrMult?: number;
+  /** ATR value at signal bar */
+  atr: number;
+  /** Signal bar timestamp (ms) */
+  timestamp: number;
+}
+
+export interface Position {
+  id: string;
+  symbol: string;
+  side: Side;
+  strategy: string;
+  entryTime: number;
+  entryPrice: number;
+  /** Position quantity in base units (e.g. BTC, ETH, XAU oz) */
+  quantity: number;
+  /** Notional value at entry in USDT */
+  notional: number;
+  /** Isolated margin allocated in USDT */
+  marginUsed: number;
+  /** Effective leverage applied (<= maxLeverage) */
+  leverage: number;
+  stopLoss: number;
+  takeProfit: number;
+  /** Optional Chandelier trailing distance in price units (0 = disabled) */
+  trailingDist?: number;
+  /** Best favorable price seen since entry (for trailing stop) */
+  bestPrice?: number;
+  initialRiskUsdt: number;
+  entryFeeUsdt: number;
+  fundingPaidUsdt: number;
+  lastFundingTime: number;
+  reason: string;
+}
+
+export interface ClosedTrade {
+  id: string;
+  symbol: string;
+  side: Side;
+  strategy: string;
+  entryTime: number;
+  exitTime: number;
+  entryPrice: number;
+  exitPrice: number;
+  quantity: number;
+  notional: number;
+  marginUsed: number;
+  leverage: number;
+  stopLoss: number;
+  takeProfit: number;
+  exitReason: "STOP_LOSS" | "TAKE_PROFIT" | "SIGNAL_EXIT" | "KILL_SWITCH" | "MANUAL_CLOSE" | "END_OF_DATA";
+  grossPnlUsdt: number;
+  feesUsdt: number;
+  fundingUsdt: number;
+  netPnlUsdt: number;
+  rMultiple: number;
+  returnOnEquityPct: number;
+}
+
+export interface RiskConfig {
+  initialCapital: number;
+  riskPerTradePct: number;
+  maxLeverage: number;
+  maxConcurrentPositions: number;
+  /** Max simultaneous open positions allowed in the same correlated cluster (e.g. 1 = never hold BTC+ETH or NAS100+SPX500 together) */
+  maxPositionsPerCluster?: number;
+  drawdownThrottlePct: number;
+  maxDrawdownKillPct: number;
+  takerFeeRate: number;
+  slippageRate: number;
+  defaultFundingRate8h: number;
+  tradfiWeekendFilter: boolean;
+  maxAllowedSpreadPct: number;
+}
+
+export interface BotConfig {
+  instanceName: string;
+  mode: "paper" | "live";
+  symbols: string[];
+  strategyName: string;
+  risk: RiskConfig;
+  telegramBotToken: string;
+  telegramChatId: string;
+  heartbeatSeconds: number;
+  dbPath: string;
+  mexcApiKey: string;
+  mexcApiSecret: string;
+}
+
+export interface BacktestMetrics {
+  symbolOrPortfolio: string;
+  strategy: string;
+  startDate: string;
+  endDate: string;
+  barsCount: number;
+  initialCapital: number;
+  finalEquity: number;
+  netProfitUsdt: number;
+  netReturnPct: number;
+  cagrPct: number;
+  maxDrawdownPct: number;
+  maxDrawdownUsdt: number;
+  tradeCount: number;
+  winCount: number;
+  lossCount: number;
+  winRatePct: number;
+  profitFactor: number;
+  expectancyR: number;
+  avgWinR: number;
+  avgLossR: number;
+  sharpeRatio: number;
+  calmarRatio: number;
+  totalFeesUsdt: number;
+  totalFundingUsdt: number;
+  killSwitchTriggered: boolean;
+  buyAndHoldReturnPct?: number;
+  buyAndHoldMaxDdPct?: number;
+}

@@ -1,0 +1,20 @@
+# Secrets & per-user profiles
+.env
+.env.local
+profiles/*.secret.json
+
+# Runtime data, caches, logs & SQLite databases
+data/
+logs/
+reports/*.csv
+*.db
+*.db-wal
+*.db-shm
+
+# Dependencies & OS files
+node_modules/
+dist-desktop/
+dist-server/
+release/
+.DS_Store
+Thumbs.db

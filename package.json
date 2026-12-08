@@ -1,0 +1,70 @@
+{
+  "name": "mexc-quant-bot",
+  "version": "1.2.2",
+  "description": "MEXC Quant — Systematic Futures Research, Walk-Forward Backtester & 24/7 Paper Trading Desktop App",
+  "author": "MEXC Quant",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/radpower/mexc-quant.git"
+  },
+  "main": "dist-desktop/main.cjs",
+  "type": "module",
+  "private": true,
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "scripts": {
+    "fetch": "node src/cli/fetchData.ts",
+    "backtest": "node src/cli/runBacktest.ts",
+    "paper": "node src/cli/runPaper.ts",
+    "check-api": "node src/cli/checkMexcApi.ts",
+    "test": "node --test tests/*.test.ts",
+    "desktop:build": "node desktop/buildDesktop.mjs",
+    "desktop:dev": "node desktop/buildDesktop.mjs && electron .",
+    "desktop:pack": "node desktop/buildDesktop.mjs && electron-builder --win nsis",
+    "server:build": "node deploy/buildServer.mjs",
+    "release": "node scripts/release.mjs"
+  },
+  "build": {
+    "appId": "com.mexcquant.desktop",
+    "productName": "MEXC Quant",
+    "directories": {
+      "output": "release",
+      "buildResources": "build"
+    },
+    "files": [
+      "dist-desktop/**/*",
+      "build/icon.png",
+      "build/icon.ico",
+      "package.json"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.ico",
+      "artifactName": "MEXC-Quant-Setup-${version}.exe"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "MEXC Quant",
+      "runAfterFinish": true,
+      "installerIcon": "build/icon.ico",
+      "uninstallerIcon": "build/icon.ico"
+    }
+  },
+  "devDependencies": {
+    "electron": "^45.6.1",
+    "electron-builder": "^26.8.1",
+    "esbuild": "^0.28.2"
+  }
+}

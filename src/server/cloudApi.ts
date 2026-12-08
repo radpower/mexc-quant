@@ -1,0 +1,235 @@
+import crypto from "node:crypto";
+import http from "node:http";
+
+export interface AuthResponse {
+  ok: boolean;
+  error?: string;
+  token?: string;
+  profileId?: string;
+  username?: string;
+  name?: string;
+  linkCode?: string;
+  snapshot?: unknown;
+}
+
+export interface CloudApiProfileAdapter {
+  findProfileIdByToken: (token: string) => string | null;
+  registerAccount?: (params: {
+    username: string;
+    password: string;
+    name?: string;
+    initialCapital?: number;
+  }) => AuthResponse;
+  loginAccount?: (params: { username: string; password: string }) => AuthResponse;
+  getSnapshotForProfile: (profileId: string) => unknown;
+  pauseProfile: (profileId: string) => unknown;
+  resumeProfile: (profileId: string) => unknown;
+  killProfile: (profileId: string) => unknown;
+  closePositionForProfile: (profileId: string, symbol: string) => unknown;
+  resetProfile: (profileId: string) => unknown;
+  updateProfileSettings: (profileId: string, patch: Record<string, unknown>) => unknown;
+  runCycleNowForProfile: (profileId: string) => Promise<unknown>;
+  exportCsvStringForProfile: (profileId: string) => string;
+}
+
+export function generateApiToken(): string {
+  return `mq_${crypto.randomBytes(24).toString("hex")}`;
+}
+
+export function generateLinkCode(): string {
+  const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+  const bytes = crypto.randomBytes(6);
+  let out = "";
+  for (let i = 0; i < 6; i++) {
+    out += alphabet[bytes[i]! % alphabet.length];
+  }
+  return out;
+}
+
+export function hashPassword(password: string): string {
+  const salt = crypto.randomBytes(16).toString("hex");
+  const key = crypto.scryptSync(password, salt, 64).toString("hex");
+  return `scrypt$${salt}$${key}`;
+}
+
+export function verifyPassword(password: string, storedHash: string): boolean {
+  const parts = storedHash.split("$");
+  if (parts.length !== 3 || parts[0] !== "scrypt") return false;
+  const [, salt, keyHex] = parts;
+  if (!salt || !keyHex) return false;
+  const derived = crypto.scryptSync(password, salt, 64);
+  const expected = Buffer.from(keyHex, "hex");
+  if (derived.length !== expected.length) return false;
+  return crypto.timingSafeEqual(derived, expected);
+}
+
+export function timingSafeTokenEqual(a: string, b: string): boolean {
+  const bufA = Buffer.from(a, "utf8");
+  const bufB = Buffer.from(b, "utf8");
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
+async function readJsonBody(req: http.IncomingMessage): Promise<Record<string, unknown>> {
+  const chunks: Buffer[] = [];
+  let total = 0;
+  for await (const chunk of req) {
+    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    total += buf.length;
+    if (total > 256 * 1024) throw new Error("Request body too large");
+    chunks.push(buf);
+  }
+  const raw = Buffer.concat(chunks).toString("utf8").trim();
+  if (!raw) return {};
+  return JSON.parse(raw) as Record<string, unknown>;
+}
+
+function sendJson(res: http.ServerResponse, status: number, payload: unknown): void {
+  const body = JSON.stringify(payload);
+  res.writeHead(status, {
+    "Content-Type": "application/json; charset=utf-8",
+    "Cache-Control": "no-store",
+    "X-Content-Type-Options": "nosniff",
+  });
+  res.end(body);
+}
+
+/**
+ * Lightweight zero-dependency HTTP JSON API for remote Desktop `.exe` clients.
+ * Supports username/password account creation & login (scrypt), plus per-profile
+ * Bearer token authentication strictly scoped to each user's isolated account.
+ */
+export class CloudApiServer {
+  private readonly adapter: CloudApiProfileAdapter;
+  private readonly port: number;
+  private readonly host: string;
+  private server: http.Server | null = null;
+
+  constructor(adapter: CloudApiProfileAdapter, port = 8787, host = "0.0.0.0") {
+    this.adapter = adapter;
+    this.port = port;
+    this.host = host;
+  }
+
+  async start(): Promise<{ port: number }> {
+    return new Promise((resolve, reject) => {
+      const srv = http.createServer((req, res) => {
+        void this.handleRequest(req, res);
+      });
+      srv.on("error", reject);
+      srv.listen(this.port, this.host, () => {
+        this.server = srv;
+        const addr = srv.address();
+        const boundPort = typeof addr === "object" && addr ? addr.port : this.port;
+        console.log(`[CLOUD-API] Listening on http://${this.host}:${boundPort}`);
+        resolve({ port: boundPort });
+      });
+    });
+  }
+
+  stop(): void {
+    this.server?.close();
+    this.server = null;
+  }
+
+  private async handleRequest(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
+    try {
+      const url = new URL(req.url || "/", `http://${req.headers.host || "localhost"}`);
+      const method = (req.method || "GET").toUpperCase();
+
+      if (method === "GET" && url.pathname === "/api/v1/health") {
+        return sendJson(res, 200, { ok: true, service: "mexc-quant-cloud", timestamp: Date.now() });
+      }
+
+      // Public auth routes: Register & Login
+      if (method === "POST" && url.pathname === "/api/v1/auth/register") {
+        if (!this.adapter.registerAccount) {
+          return sendJson(res, 501, { ok: false, error: "Registration disabled" });
+        }
+        const body = await readJsonBody(req);
+        const result = this.adapter.registerAccount({
+          username: String(body.username ?? ""),
+          password: String(body.password ?? ""),
+          name: body.name ? String(body.name) : undefined,
+          initialCapital: body.initialCapital !== undefined ? Number(body.initialCapital) : undefined,
+        });
+        return sendJson(res, result.ok ? 200 : 400, result);
+      }
+
+      if (method === "POST" && url.pathname === "/api/v1/auth/login") {
+        if (!this.adapter.loginAccount) {
+          return sendJson(res, 501, { ok: false, error: "Login disabled" });
+        }
+        const body = await readJsonBody(req);
+        const result = this.adapter.loginAccount({
+          username: String(body.username ?? ""),
+          password: String(body.password ?? ""),
+        });
+        return sendJson(res, result.ok ? 200 : 401, result);
+      }
+
+      // All routes below require valid per-profile Bearer token
+      const authHeader = req.headers.authorization || "";
+      const token = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
+      if (!token) {
+        return sendJson(res, 401, { ok: false, error: "Missing Authorization Bearer token" });
+      }
+
+      const profileId = this.adapter.findProfileIdByToken(token);
+      if (!profileId) {
+        return sendJson(res, 403, { ok: false, error: "Invalid profile API token" });
+      }
+
+      if (method === "GET" && (url.pathname === "/api/v1/snapshot" || url.pathname === "/api/v1/auth/me")) {
+        return sendJson(res, 200, this.adapter.getSnapshotForProfile(profileId));
+      }
+
+      if (method === "GET" && url.pathname === "/api/v1/export.csv") {
+        const csv = this.adapter.exportCsvStringForProfile(profileId);
+        res.writeHead(200, {
+          "Content-Type": "text/csv; charset=utf-8",
+          "Cache-Control": "no-store",
+        });
+        res.end(csv);
+        return;
+      }
+
+      if (method === "POST" && url.pathname === "/api/v1/pause") {
+        return sendJson(res, 200, this.adapter.pauseProfile(profileId));
+      }
+
+      if (method === "POST" && url.pathname === "/api/v1/resume") {
+        return sendJson(res, 200, this.adapter.resumeProfile(profileId));
+      }
+
+      if (method === "POST" && url.pathname === "/api/v1/kill") {
+        return sendJson(res, 200, this.adapter.killProfile(profileId));
+      }
+
+      if (method === "POST" && url.pathname === "/api/v1/reset") {
+        return sendJson(res, 200, this.adapter.resetProfile(profileId));
+      }
+
+      if (method === "POST" && url.pathname === "/api/v1/cycle") {
+        const snap = await this.adapter.runCycleNowForProfile(profileId);
+        return sendJson(res, 200, snap);
+      }
+
+      if (method === "POST" && url.pathname === "/api/v1/close-position") {
+        const body = await readJsonBody(req);
+        const sym = String(body.symbol || "").toUpperCase();
+        if (!sym) return sendJson(res, 400, { ok: false, error: "Missing symbol" });
+        return sendJson(res, 200, this.adapter.closePositionForProfile(profileId, sym));
+      }
+
+      if (method === "POST" && url.pathname === "/api/v1/settings") {
+        const body = await readJsonBody(req);
+        return sendJson(res, 200, this.adapter.updateProfileSettings(profileId, body));
+      }
+
+      return sendJson(res, 404, { ok: false, error: "Not found" });
+    } catch (err) {
+      return sendJson(res, 500, { ok: false, error: String(err) });
+    }
+  }
+}

@@ -1,0 +1,370 @@
+import crypto from "node:crypto";
+import {
+  applySlippage,
+  calculateUnrealizedPnl,
+  computePositionSize,
+  evaluateDrawdown,
+} from "../engine/riskManager.ts";
+import type { LiveTicker } from "../exchange/mexcPublic.ts";
+import type { BotConfig, ClosedTrade, Position, Signal } from "../types.ts";
+import { PaperStorage } from "./storage.ts";
+
+const EIGHT_HOURS_MS = 8 * 3_600_000;
+
+export interface PaperStats {
+  equity: number;
+  cash: number;
+  peakEquity: number;
+  drawdownPct: number;
+  throttled: boolean;
+  paused: boolean;
+  killSwitch: boolean;
+  openPositions: Position[];
+  closedCount: number;
+  winRatePct: number;
+  profitFactor: number;
+  netProfitUsdt: number;
+  netReturnPct: number;
+  totalFeesUsdt: number;
+  totalFundingUsdt: number;
+  daysRunning: number;
+}
+
+export class PaperBroker {
+  readonly storage: PaperStorage;
+  readonly config: BotConfig;
+  private readonly latestTickers = new Map<string, LiveTicker>();
+
+  constructor(config: BotConfig) {
+    this.config = config;
+    this.storage = new PaperStorage(config.dbPath, config.risk.initialCapital);
+  }
+
+  updateTicker(ticker: LiveTicker): void {
+    this.latestTickers.set(ticker.symbol, ticker);
+  }
+
+  getLatestPrice(symbol: string): number | undefined {
+    return this.latestTickers.get(symbol)?.lastPrice;
+  }
+
+  getEquity(): number {
+    const state = this.storage.getState();
+    const positions = this.storage.getOpenPositions();
+    let eq = state.cash;
+    for (const pos of positions) {
+      const ticker = this.latestTickers.get(pos.symbol);
+      const mark = ticker?.fairPrice || ticker?.lastPrice || pos.entryPrice;
+      const upnl = calculateUnrealizedPnl(pos.side, pos.entryPrice, mark, pos.quantity);
+      eq += pos.marginUsed + upnl;
+    }
+    return eq;
+  }
+
+  openFromSignal(
+    signal: Signal,
+    ticker: LiveTicker
+  ): { opened: boolean; position?: Position; reason: string } {
+    const state = this.storage.getState();
+    if (state.killSwitch) {
+      return { opened: false, reason: "Kill-switch ativo (-20% Max DD)." };
+    }
+    if (state.paused) {
+      return { opened: false, reason: "Bot em pausa manual (/pause)." };
+    }
+
+    const openPositions = this.storage.getOpenPositions();
+    if (openPositions.some((p) => p.symbol === signal.symbol)) {
+      return { opened: false, reason: `Já existe posição aberta em ${signal.symbol}.` };
+    }
+
+    if (ticker.spreadPct > this.config.risk.maxAllowedSpreadPct) {
+      return {
+        opened: false,
+        reason: `Spread excessivo (${ticker.spreadPct.toFixed(3)}% > ${this.config.risk.maxAllowedSpreadPct}%). Entrada bloqueada.`,
+      };
+    }
+
+    // Realistic market order entry: buy at ask1, sell at bid1, plus extra slippage buffer
+    const baseFill = signal.side === "LONG" ? ticker.ask1 || ticker.lastPrice : ticker.bid1 || ticker.lastPrice;
+    const entryPrice = applySlippage(baseFill, signal.side, true, this.config.risk.slippageRate);
+
+    const stopLoss =
+      signal.side === "LONG" ? entryPrice - signal.slDistance : entryPrice + signal.slDistance;
+    const takeProfit =
+      signal.tpDistance > 0
+        ? signal.side === "LONG"
+          ? entryPrice + signal.tpDistance
+          : entryPrice - signal.tpDistance
+        : 0;
+    const trailingDist =
+      signal.trailingAtrMult && signal.trailingAtrMult > 0
+        ? signal.trailingAtrMult * signal.atr
+        : 0;
+
+    const equity = this.getEquity();
+    const sizing = computePositionSize({
+      equity,
+      freeMargin: state.cash,
+      peakEquity: state.peakEquity,
+      entryPrice,
+      stopLoss,
+      side: signal.side,
+      openPositionsCount: openPositions.length,
+      symbol: signal.symbol,
+      openSymbols: openPositions.map((p) => p.symbol),
+      risk: this.config.risk,
+    });
+
+    if (!sizing.allowed) {
+      return { opened: false, reason: sizing.rejectReason ?? "Rejeitado pelo Risk Manager." };
+    }
+
+    const entryFee = sizing.notional * this.config.risk.takerFeeRate;
+    if (state.cash < sizing.marginUsed + entryFee) {
+      return { opened: false, reason: "Margem livre insuficiente após taxa de entrada." };
+    }
+
+    const pos: Position = {
+      id: `PP-${crypto.randomBytes(3).toString("hex").toUpperCase()}`,
+      symbol: signal.symbol,
+      side: signal.side,
+      strategy: signal.strategy,
+      entryTime: Date.now(),
+      entryPrice,
+      quantity: sizing.quantity,
+      notional: sizing.notional,
+      marginUsed: sizing.marginUsed,
+      leverage: sizing.leverage,
+      stopLoss,
+      takeProfit,
+      trailingDist,
+      bestPrice: entryPrice,
+      initialRiskUsdt: sizing.riskUsdt,
+      entryFeeUsdt: entryFee,
+      fundingPaidUsdt: 0,
+      lastFundingTime: Date.now(),
+      reason: signal.reason,
+    };
+
+    state.cash -= pos.marginUsed + entryFee;
+    this.storage.saveState(state);
+    this.storage.upsertOpenPosition(pos);
+
+    return { opened: true, position: pos, reason: "Posição aberta em Paper Trading." };
+  }
+
+  closePosition(
+    pos: Position,
+    rawExitPrice: number,
+    exitReason: ClosedTrade["exitReason"]
+  ): ClosedTrade {
+    const state = this.storage.getState();
+    const exitPrice = applySlippage(rawExitPrice, pos.side, false, this.config.risk.slippageRate);
+    const exitNotional = exitPrice * pos.quantity;
+    const exitFee = exitNotional * this.config.risk.takerFeeRate;
+    const grossPnl = calculateUnrealizedPnl(pos.side, pos.entryPrice, exitPrice, pos.quantity);
+    const totalFees = pos.entryFeeUsdt + exitFee;
+    const netPnl = grossPnl - totalFees - pos.fundingPaidUsdt;
+    const rMultiple = pos.initialRiskUsdt > 0 ? netPnl / pos.initialRiskUsdt : 0;
+
+    state.cash += pos.marginUsed + grossPnl - exitFee;
+    this.storage.deleteOpenPosition(pos.symbol);
+
+    const trade: ClosedTrade = {
+      id: pos.id,
+      symbol: pos.symbol,
+      side: pos.side,
+      strategy: pos.strategy,
+      entryTime: pos.entryTime,
+      exitTime: Date.now(),
+      entryPrice: pos.entryPrice,
+      exitPrice,
+      quantity: pos.quantity,
+      notional: pos.notional,
+      marginUsed: pos.marginUsed,
+      leverage: pos.leverage,
+      stopLoss: pos.stopLoss,
+      takeProfit: pos.takeProfit,
+      exitReason,
+      grossPnlUsdt: grossPnl,
+      feesUsdt: totalFees,
+      fundingUsdt: pos.fundingPaidUsdt,
+      netPnlUsdt: netPnl,
+      rMultiple,
+      returnOnEquityPct: (netPnl / Math.max(1, this.config.risk.initialCapital)) * 100,
+    };
+
+    this.storage.recordClosedTrade(trade);
+
+    // Refresh peak equity after realizing PnL
+    const equityNow = this.getEquity();
+    if (equityNow > state.peakEquity) state.peakEquity = equityNow;
+    this.storage.saveState(state);
+
+    return trade;
+  }
+
+  /**
+   * Heartbeat risk check:
+   * 1. Applies 8h funding payments using live MEXC funding rates
+   * 2. Evaluates SL/TP hits against live bid/ask prices
+   * 3. Enforces hard -20% Max Drawdown Kill-Switch
+   */
+  evaluateOpenPositionsAndRisk(): {
+    closedTrades: ClosedTrade[];
+    killSwitchJustTriggered: boolean;
+  } {
+    const closedTrades: ClosedTrade[] = [];
+    const now = Date.now();
+    const state = this.storage.getState();
+
+    // 1. Apply 8-hour funding if elapsed
+    for (const pos of this.storage.getOpenPositions()) {
+      const ticker = this.latestTickers.get(pos.symbol);
+      if (!ticker) continue;
+
+      if (now - pos.lastFundingTime >= EIGHT_HOURS_MS) {
+        const rate = Number.isFinite(ticker.fundingRate)
+          ? ticker.fundingRate
+          : this.config.risk.defaultFundingRate8h;
+        const mark = ticker.fairPrice || ticker.lastPrice;
+        const payment =
+          pos.side === "LONG" ? pos.quantity * mark * rate : -pos.quantity * mark * rate;
+        pos.fundingPaidUsdt += payment;
+        pos.lastFundingTime = now;
+        state.cash -= payment;
+        this.storage.saveState(state);
+        this.storage.upsertOpenPosition(pos);
+      }
+    }
+
+    // 2. Check SL/TP hits
+    for (const pos of this.storage.getOpenPositions()) {
+      const ticker = this.latestTickers.get(pos.symbol);
+      if (!ticker) continue;
+
+      if (pos.side === "LONG") {
+        const exitMark = ticker.bid1 || ticker.lastPrice;
+        if (exitMark <= pos.stopLoss) {
+          closedTrades.push(this.closePosition(pos, exitMark, "STOP_LOSS"));
+        } else if (pos.takeProfit > 0 && exitMark >= pos.takeProfit) {
+          closedTrades.push(this.closePosition(pos, exitMark, "TAKE_PROFIT"));
+        } else if (pos.trailingDist && pos.trailingDist > 0) {
+          const best = Math.max(pos.bestPrice ?? pos.entryPrice, exitMark);
+          const candidateSl = best - pos.trailingDist;
+          if (best > (pos.bestPrice ?? pos.entryPrice) || candidateSl > pos.stopLoss) {
+            pos.bestPrice = best;
+            if (candidateSl > pos.stopLoss) pos.stopLoss = candidateSl;
+            this.storage.upsertOpenPosition(pos);
+          }
+        }
+      } else {
+        const exitMark = ticker.ask1 || ticker.lastPrice;
+        if (exitMark >= pos.stopLoss) {
+          closedTrades.push(this.closePosition(pos, exitMark, "STOP_LOSS"));
+        } else if (pos.takeProfit > 0 && exitMark <= pos.takeProfit) {
+          closedTrades.push(this.closePosition(pos, exitMark, "TAKE_PROFIT"));
+        } else if (pos.trailingDist && pos.trailingDist > 0) {
+          const best = Math.min(pos.bestPrice ?? pos.entryPrice, exitMark);
+          const candidateSl = best + pos.trailingDist;
+          if (best < (pos.bestPrice ?? pos.entryPrice) || candidateSl < pos.stopLoss) {
+            pos.bestPrice = best;
+            if (candidateSl < pos.stopLoss) pos.stopLoss = candidateSl;
+            this.storage.upsertOpenPosition(pos);
+          }
+        }
+      }
+    }
+
+    // 3. Evaluate portfolio equity & -20% kill-switch
+    const freshState = this.storage.getState();
+    const equity = this.getEquity();
+    if (equity > freshState.peakEquity) {
+      freshState.peakEquity = equity;
+      this.storage.saveState(freshState);
+    }
+
+    const dd = evaluateDrawdown(equity, freshState.peakEquity, this.config.risk);
+    let killSwitchJustTriggered = false;
+
+    if (!freshState.killSwitch && dd.killSwitchTriggered) {
+      killSwitchJustTriggered = true;
+      for (const pos of this.storage.getOpenPositions()) {
+        const ticker = this.latestTickers.get(pos.symbol);
+        const mark = ticker?.lastPrice || pos.entryPrice;
+        closedTrades.push(this.closePosition(pos, mark, "KILL_SWITCH"));
+      }
+      const updated = this.storage.getState();
+      updated.killSwitch = true;
+      updated.paused = true;
+      this.storage.saveState(updated);
+    }
+
+    return { closedTrades, killSwitchJustTriggered };
+  }
+
+  emergencyKillAll(): ClosedTrade[] {
+    const closed: ClosedTrade[] = [];
+    for (const pos of this.storage.getOpenPositions()) {
+      const ticker = this.latestTickers.get(pos.symbol);
+      const mark = ticker?.lastPrice || pos.entryPrice;
+      closed.push(this.closePosition(pos, mark, "MANUAL_CLOSE"));
+    }
+    const state = this.storage.getState();
+    state.paused = true;
+    state.killSwitch = true;
+    this.storage.saveState(state);
+    return closed;
+  }
+
+  setPaused(paused: boolean, resetKillSwitch = false): void {
+    const state = this.storage.getState();
+    state.paused = paused;
+    if (resetKillSwitch) {
+      state.killSwitch = false;
+      state.peakEquity = this.getEquity();
+    }
+    this.storage.saveState(state);
+  }
+
+  getStats(): PaperStats {
+    const state = this.storage.getState();
+    const openPositions = this.storage.getOpenPositions();
+    const closed = this.storage.getClosedTrades();
+    const equity = this.getEquity();
+    const dd = evaluateDrawdown(equity, state.peakEquity, this.config.risk);
+
+    const wins = closed.filter((t) => t.netPnlUsdt > 0);
+    const grossWin = wins.reduce((s, t) => s + t.netPnlUsdt, 0);
+    const grossLoss = Math.abs(
+      closed.filter((t) => t.netPnlUsdt <= 0).reduce((s, t) => s + t.netPnlUsdt, 0)
+    );
+    const profitFactor = grossLoss > 0 ? grossWin / grossLoss : grossWin > 0 ? 99 : 0;
+    const winRatePct = closed.length > 0 ? (wins.length / closed.length) * 100 : 0;
+    const netProfitUsdt = equity - this.config.risk.initialCapital;
+    const netReturnPct = (netProfitUsdt / this.config.risk.initialCapital) * 100;
+    const totalFeesUsdt = closed.reduce((s, t) => s + t.feesUsdt, 0);
+    const totalFundingUsdt = closed.reduce((s, t) => s + t.fundingUsdt, 0);
+    const daysRunning = Math.max(0, (Date.now() - state.startedAt) / 86_400_000);
+
+    return {
+      equity,
+      cash: state.cash,
+      peakEquity: state.peakEquity,
+      drawdownPct: dd.drawdownPct,
+      throttled: dd.throttled,
+      paused: state.paused,
+      killSwitch: state.killSwitch,
+      openPositions,
+      closedCount: closed.length,
+      winRatePct,
+      profitFactor,
+      netProfitUsdt,
+      netReturnPct,
+      totalFeesUsdt,
+      totalFundingUsdt,
+      daysRunning,
+    };
+  }
+}
