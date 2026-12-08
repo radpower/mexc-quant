@@ -292,8 +292,10 @@ function renderActiveTab(
   }
   if (state.activeTab === "simulator") patchSimulator(snap);
   if (state.activeTab === "telegram" || state.activeTab === "dashboard") {
-    vp.querySelectorAll<HTMLElement>(".tg-chat-canvas").forEach((c) => {
-      c.scrollTop = c.scrollHeight;
+    requestAnimationFrame(() => {
+      vp.querySelectorAll<HTMLElement>(".tg-chat-canvas").forEach((c) => {
+        c.scrollTop = c.scrollHeight;
+      });
     });
   }
 }

@@ -257,20 +257,50 @@ export class MultiProfileRunner {
   private mountProfile(spec: UserProfileSpec): ActiveProfileRuntime {
     const broker = new PaperBroker(this.buildProfileBotConfig(spec));
     for (const t of this.latestTickers.values()) broker.updateTicker(t);
+    const seededLogs: ProfileLogEntry[] = [
+      {
+        time: new Date().toTimeString().slice(0, 8),
+        ts: Date.now(),
+        level: "ok",
+        kind: "system",
+        detail: `Estratégia ${spec.strategyName} · ${spec.symbols.length} mercados`,
+        text: `Perfil Cloud ${spec.name} ativo (${spec.strategyName}).`,
+      },
+    ];
+    for (const pos of broker.storage.getOpenPositions()) {
+      seededLogs.push({
+        time: new Date(pos.entryTime).toTimeString().slice(0, 8),
+        ts: pos.entryTime,
+        level: "ok",
+        kind: pos.side === "LONG" ? "buy" : "sell",
+        symbol: pos.symbol,
+        side: pos.side,
+        price: pos.entryPrice,
+        detail: `SL ${fmtPrice(pos.stopLoss)} · TP ${fmtPrice(pos.takeProfit)} · ${pos.leverage}x`,
+        text: `Entrada ${pos.symbol} ${pos.side} @ ${fmtPrice(pos.entryPrice)}`,
+      });
+    }
+    for (const tr of broker.storage.getClosedTrades(6)) {
+      seededLogs.push({
+        time: new Date(tr.exitTime).toTimeString().slice(0, 8),
+        ts: tr.exitTime,
+        level: tr.netPnlUsdt >= 0 ? "ok" : "warn",
+        kind: "close",
+        symbol: tr.symbol,
+        side: tr.side,
+        price: tr.exitPrice,
+        pnl: tr.netPnlUsdt,
+        detail: `${tr.exitReason} · Entrada ${fmtPrice(tr.entryPrice)}`,
+        text: `Fecho ${tr.symbol} ${tr.side} @ ${fmtPrice(tr.exitPrice)}`,
+      });
+    }
+    seededLogs.sort((a, b) => (b.ts ?? 0) - (a.ts ?? 0));
+
     const runtime: ActiveProfileRuntime = {
       spec,
       broker,
       breakevenNotified: new Set<string>(),
-      logs: [
-        {
-          time: new Date().toTimeString().slice(0, 8),
-          ts: Date.now(),
-          level: "ok",
-          kind: "system",
-          detail: `Estratégia ${spec.strategyName} · ${spec.symbols.length} mercados`,
-          text: `Perfil Cloud ${spec.name} ativo (${spec.strategyName}).`,
-        },
-      ],
+      logs: seededLogs.slice(0, 100),
       telegramMessages: [],
     };
     if (spec.chatId) this.profilesByChat.set(spec.chatId, runtime);

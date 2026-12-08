@@ -216,6 +216,6 @@ export function patchTelegramInPlace(snap: CloudSnapshot): boolean {
   if (!vp) return false;
   vp.innerHTML = renderTelegramHtml(snap);
   const canvas = vp.querySelector<HTMLElement>(".tg-chat-canvas");
-  if (canvas) canvas.scrollTop = canvas.scrollHeight;
+  if (canvas) requestAnimationFrame(() => { canvas.scrollTop = canvas.scrollHeight; });
   return true;
 }
