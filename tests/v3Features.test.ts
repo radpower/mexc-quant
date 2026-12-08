@@ -5,6 +5,7 @@ import path from "node:path";
 import test from "node:test";
 import { parseRssXml, scoreNewsForPlan } from "../src/news/newsService.ts";
 import { getClosedCandles } from "../src/exchange/mexcPublic.ts";
+import { getStrategy, listPrimaryStrategies } from "../src/strategies/index.ts";
 import { PaperBroker } from "../src/paper/paperBroker.ts";
 import { PaperStorage } from "../src/paper/storage.ts";
 import { CloudApiServer } from "../src/server/cloudApi.ts";
@@ -308,4 +309,45 @@ test("getClosedCandles respects custom 15m interval within the current hour", ()
     closed15m.map((c) => c.timestamp),
     [hourStart - 15 * 60_000, hourStart]
   );
+});
+
+test("scalp_5m_momentum and scalp_1m_active are causal and listed in primary strategies", () => {
+  const names = listPrimaryStrategies().map((s) => s.name);
+  assert.ok(names.includes("scalp_1m_active"));
+  assert.ok(names.includes("scalp_5m_momentum"));
+
+  const baseRisk: BotConfig["risk"] = {
+    initialCapital: 1000,
+    riskPerTradePct: 1,
+    maxLeverage: 3,
+    maxConcurrentPositions: 3,
+    drawdownThrottlePct: 15,
+    maxDrawdownKillPct: 20,
+    takerFeeRate: 0.0006,
+    slippageRate: 0.0003,
+    defaultFundingRate8h: 0.0001,
+    tradfiWeekendFilter: false,
+    maxAllowedSpreadPct: 0.15,
+  };
+
+  for (const name of ["scalp_5m_momentum", "scalp_1m_active"] as const) {
+    const strat = getStrategy(name);
+    const bars = Array.from({ length: 80 }, (_, idx) => {
+      const px = 50_000 + idx * 35 + Math.sin(idx / 3) * 40;
+      return {
+        timestamp: 1_700_000_000_000 + idx * 60_000,
+        open: px - 10,
+        high: px + 25,
+        low: px - 25,
+        close: px,
+        volume: 100,
+      };
+    });
+    const sigA = strat.generateSignals("BTC_USDT", bars, baseRisk);
+    const mutated = bars.map((b, i) =>
+      i >= 60 ? { ...b, close: b.close * 0.5, low: b.low * 0.5, high: b.high * 0.5 } : b
+    );
+    const sigB = strat.generateSignals("BTC_USDT", mutated, baseRisk);
+    assert.deepEqual(sigA.slice(0, 60), sigB.slice(0, 60));
+  }
 });

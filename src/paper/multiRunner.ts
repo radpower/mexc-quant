@@ -627,6 +627,7 @@ export class MultiProfileRunner {
     const rt = this.getProfileById(profileId);
     const prevCapital = rt.spec.risk.initialCapital;
 
+    const prevStrategy = rt.spec.strategyName;
     if (typeof patch.instanceName === "string" && patch.instanceName.trim()) {
       rt.spec.name = patch.instanceName.trim().slice(0, 40);
     }
@@ -694,6 +695,12 @@ export class MultiProfileRunner {
     rt.broker.storage.close();
     rt.broker = new PaperBroker(this.buildProfileBotConfig(rt.spec));
     for (const t of this.latestTickers.values()) rt.broker.updateTicker(t);
+
+    if (prevStrategy !== rt.spec.strategyName) {
+      const st = rt.broker.storage.getState();
+      st.lastCandleTsJson = {};
+      rt.broker.storage.saveState(st);
+    }
 
     if (
       prevCapital !== rt.spec.risk.initialCapital &&
@@ -914,16 +921,20 @@ export class MultiProfileRunner {
     }
     const strategy = getStrategy(params.strategyName);
     const days = params.days === 90 ? 90 : 30;
-    const interval = strategy.timeframe === "Min15" ? "Min15" : "Min60";
-    // Include ~220 warmup bars for EMA200 / Donchian indicators
+    const interval = strategy.timeframe ?? "Min60";
+    // Include warmup bars + requested lookback window
     const limitBars =
-      interval === "Min15"
-        ? days === 90
-          ? 1500
-          : 1000
-        : days === 90
-          ? 2380
-          : 940;
+      interval === "Min1"
+        ? 900
+        : interval === "Min5"
+          ? 1200
+          : interval === "Min15"
+            ? days === 90
+              ? 1500
+              : 1000
+            : days === 90
+              ? 2380
+              : 940;
 
     const candles = await fetchRecentKlines(symbol, interval, limitBars);
     if (candles.length < strategy.minBarsRequired) {
@@ -1431,13 +1442,41 @@ export class MultiProfileRunner {
       })
     );
 
+    const intervalMsMap: Record<string, number> = {
+      Min1: 60_000,
+      Min5: 5 * 60_000,
+      Min15: 15 * 60_000,
+      Min60: 3_600_000,
+    };
+
     const closedBarsCache = new Map<string, Candle[]>();
-    const closedBars15mCache = new Map<string, Candle[]>();
+    const extraTfCaches = new Map<string, Map<string, Candle[]>>();
     if (!skipKlines) {
-      const symbols15m = new Set<string>();
+      const neededExtra = new Map<string, Set<string>>();
       for (const rt of targets) {
-        if (getStrategy(rt.spec.strategyName).timeframe === "Min15") {
-          for (const s of rt.spec.symbols) symbols15m.add(s);
+        const tf = getStrategy(rt.spec.strategyName).timeframe ?? "Min60";
+        if (tf !== "Min60") {
+          const set = neededExtra.get(tf) ?? new Set<string>();
+          for (const s of rt.spec.symbols) set.add(s);
+          neededExtra.set(tf, set);
+        }
+      }
+
+      const extraJobs: Array<Promise<void>> = [];
+      for (const [tf, syms] of neededExtra.entries()) {
+        const tfMap = new Map<string, Candle[]>();
+        extraTfCaches.set(tf, tfMap);
+        const ms = intervalMsMap[tf] ?? 3_600_000;
+        for (const sym of syms) {
+          extraJobs.push(
+            fetchRecentKlines(sym, tf, 200)
+              .then((raw) => {
+                tfMap.set(sym, getClosedCandles(raw, Date.now(), ms));
+              })
+              .catch((err) => {
+                console.error(`[KLINES-${tf}] Failed for ${sym}:`, err);
+              })
+          );
         }
       }
 
@@ -1457,14 +1496,7 @@ export class MultiProfileRunner {
             console.error(`[KLINES] Failed for ${sym}:`, err);
           }
         }),
-        ...Array.from(symbols15m).map(async (sym) => {
-          try {
-            const raw15 = await fetchRecentKlines(sym, "Min15", 200);
-            closedBars15mCache.set(sym, getClosedCandles(raw15, Date.now(), 15 * 60_000));
-          } catch (err) {
-            console.error(`[KLINES-15M] Failed for ${sym}:`, err);
-          }
-        }),
+        ...extraJobs,
       ]);
     }
 
@@ -1536,10 +1568,11 @@ export class MultiProfileRunner {
         let stateDirty = false;
 
         for (const sym of rt.spec.symbols) {
+          const tf = strat.timeframe ?? "Min60";
           const closedCandles =
-            strat.timeframe === "Min15"
-              ? closedBars15mCache.get(sym)
-              : closedBarsCache.get(sym);
+            tf === "Min60"
+              ? closedBarsCache.get(sym)
+              : extraTfCaches.get(tf)?.get(sym);
           if (!closedCandles || closedCandles.length < strat.minBarsRequired) continue;
 
           const newest = closedCandles[closedCandles.length - 1]!;

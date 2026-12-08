@@ -681,7 +681,159 @@ export const intraday15mMomentumStrategy: Strategy = {
   },
 };
 
+function generateScalpSignals(params: {
+  symbol: string;
+  candles: Candle[];
+  risk: RiskConfig;
+  strategyName: string;
+  label: string;
+  minBars: number;
+  fastEma: number;
+  slowEma: number;
+  rsiPeriod: number;
+  donchianBars: number;
+  rsiLongMin: number;
+  rsiShortMax: number;
+  slAtrMult: number;
+  minSlPct: number;
+  trailAtrMult: number;
+}): Array<Signal | null> {
+  const { candles, risk } = params;
+  const n = candles.length;
+  const out: Array<Signal | null> = new Array(n).fill(null);
+  if (n < params.minBars) return out;
+
+  const closes = candles.map((c) => c.close);
+  const eFast = ema(closes, params.fastEma);
+  const eSlow = ema(closes, params.slowEma);
+  const rArr = rsi(closes, params.rsiPeriod);
+  const a14 = atr(candles, 14);
+  const dHigh = prevDonchianHigh(candles, params.donchianBars);
+  const dLow = prevDonchianLow(candles, params.donchianBars);
+
+  for (let i = Math.max(params.slowEma, params.rsiPeriod, 14); i < n; i++) {
+    const c = candles[i]!;
+    const fast = eFast[i];
+    const slow = eSlow[i];
+    const rv = rArr[i];
+    const av = a14[i];
+    const hi = dHigh[i];
+    const lo = dLow[i];
+
+    if (
+      fast === null || fast === undefined ||
+      slow === null || slow === undefined ||
+      rv === null || rv === undefined ||
+      av === null || av === undefined || av <= 0 ||
+      hi === null || hi === undefined ||
+      lo === null || lo === undefined
+    ) {
+      continue;
+    }
+    if (!isEntrySessionAllowed(params.symbol, c.timestamp, risk.tradfiWeekendFilter)) continue;
+
+    const slDist = Math.max(params.slAtrMult * av, c.close * params.minSlPct);
+    const tpDist = slDist * 2.0;
+
+    if (c.close > fast && fast > slow && rv >= params.rsiLongMin && rv <= 80 && c.close > hi) {
+      out[i] = {
+        symbol: params.symbol,
+        side: "LONG",
+        strategy: params.strategyName,
+        reason: `${params.label} Breakout (EMA${params.fastEma}>${params.slowEma}, RSI=${rv.toFixed(1)}, RR=2.0)`,
+        signalPrice: c.close,
+        slDistance: slDist,
+        tpDistance: tpDist,
+        stopLoss: c.close - slDist,
+        takeProfit: c.close + tpDist,
+        trailingAtrMult: params.trailAtrMult,
+        atr: av,
+        timestamp: c.timestamp,
+      };
+    } else if (c.close < fast && fast < slow && rv <= params.rsiShortMax && rv >= 20 && c.close < lo) {
+      out[i] = {
+        symbol: params.symbol,
+        side: "SHORT",
+        strategy: params.strategyName,
+        reason: `${params.label} Breakdown (EMA${params.fastEma}<${params.slowEma}, RSI=${rv.toFixed(1)}, RR=2.0)`,
+        signalPrice: c.close,
+        slDistance: slDist,
+        tpDistance: tpDist,
+        stopLoss: c.close + slDist,
+        takeProfit: c.close - tpDist,
+        trailingAtrMult: params.trailAtrMult,
+        atr: av,
+        timestamp: c.timestamp,
+      };
+    }
+  }
+
+  return out;
+}
+
+/**
+ * Strategy 7: Active 5m Scalp Momentum ("scalp_5m_momentum")
+ * - Runs on 5-minute closed candles (~every 5m check)
+ */
+export const scalp5mMomentumStrategy: Strategy = {
+  name: "scalp_5m_momentum",
+  description: "Scalp 5m ativo: EMA 9/21 + RSI momentum + rompimento 5 velas, SL 1.6 ATR, RR 2.0",
+  minBarsRequired: 40,
+  timeframe: "Min5",
+  generateSignals(symbol: string, candles: Candle[], risk: RiskConfig): Array<Signal | null> {
+    return generateScalpSignals({
+      symbol,
+      candles,
+      risk,
+      strategyName: this.name,
+      label: "5m Scalp",
+      minBars: this.minBarsRequired,
+      fastEma: 9,
+      slowEma: 21,
+      rsiPeriod: 14,
+      donchianBars: 5,
+      rsiLongMin: 51,
+      rsiShortMax: 49,
+      slAtrMult: 1.6,
+      minSlPct: 0.003,
+      trailAtrMult: 1.8,
+    });
+  },
+};
+
+/**
+ * Strategy 8: Ultra-Active 1m Scalp ("scalp_1m_active")
+ * - Evaluates every closed 1-minute candle synced with the 60s Cloud cycle
+ */
+export const scalp1mActiveStrategy: Strategy = {
+  name: "scalp_1m_active",
+  description: "Scalp 1m minuto-a-minuto: EMA 5/15 + RSI 10 + rompimento rápido 3 velas (ideal p/ testar Paper ativo)",
+  minBarsRequired: 30,
+  timeframe: "Min1",
+  generateSignals(symbol: string, candles: Candle[], risk: RiskConfig): Array<Signal | null> {
+    return generateScalpSignals({
+      symbol,
+      candles,
+      risk,
+      strategyName: this.name,
+      label: "1m Active",
+      minBars: this.minBarsRequired,
+      fastEma: 5,
+      slowEma: 15,
+      rsiPeriod: 10,
+      donchianBars: 3,
+      rsiLongMin: 50,
+      rsiShortMax: 50,
+      slAtrMult: 1.5,
+      minSlPct: 0.0025,
+      trailAtrMult: 1.6,
+    });
+  },
+};
+
 export const STRATEGIES: Record<string, Strategy> = {
+  scalp_1m_active: scalp1mActiveStrategy,
+  scalp_5m_momentum: scalp5mMomentumStrategy,
   intraday_15m_momentum: intraday15mMomentumStrategy,
   trend_atr_breakout: trendAtrBreakoutStrategy,
   trend_pullback: trendPullbackStrategy,
@@ -704,6 +856,8 @@ export function getStrategy(name: string): Strategy {
 
 export function listPrimaryStrategies(): Strategy[] {
   return [
+    scalp1mActiveStrategy,
+    scalp5mMomentumStrategy,
     intraday15mMomentumStrategy,
     trendAtrBreakoutStrategy,
     trendPullbackStrategy,
