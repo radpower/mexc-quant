@@ -291,6 +291,11 @@ function renderActiveTab(
     syncUpdateUi();
   }
   if (state.activeTab === "simulator") patchSimulator(snap);
+  if (state.activeTab === "telegram" || state.activeTab === "dashboard") {
+    vp.querySelectorAll<HTMLElement>(".tg-chat-canvas").forEach((c) => {
+      c.scrollTop = c.scrollHeight;
+    });
+  }
 }
 
 function renderAll(forceTabRemount = false): void {
@@ -525,7 +530,7 @@ document.addEventListener("click", async (e) => {
   }
 
   const el = rawTarget.closest<HTMLElement>(
-    "[data-tab],[data-action],[data-win],[data-close-symbol],[data-auth-mode],[data-copy],[data-chart-symbol],[data-tv-symbol],[data-tv-interval]"
+    "[data-tab],[data-action],[data-win],[data-close-symbol],[data-auth-mode],[data-copy],[data-chart-symbol],[data-tv-symbol],[data-tv-interval],[data-tg-cb]"
   );
   if (!el) return;
 
@@ -616,6 +621,47 @@ document.addEventListener("click", async (e) => {
       if (badge) badge.textContent = resolveTvSymbol(state.tvSymbol).tvSymbol;
       const frame = document.getElementById("tvFrame") as HTMLIFrameElement | null;
       if (frame) frame.src = buildTradingViewUrl(state.tvSymbol, state.tvInterval);
+      return;
+    }
+
+    const tgCb = el.dataset.tgCb;
+    if (tgCb) {
+      if (tgCb === "positions" || tgCb === "pnl" || tgCb === "history") {
+        switchTab("positions");
+      } else if (tgCb === "markets") {
+        switchTab("tradingview");
+      } else if (tgCb === "desktop_key") {
+        switchTab("settings");
+      } else if (tgCb === "status") {
+        state.app = await backend.botAction("cycle");
+        showToast("Estado atualizado.");
+        renderAll(false);
+      } else if (tgCb === "pause") {
+        state.app = await backend.botAction("pause");
+        showToast("Entradas pausadas (Stops ativos).");
+        renderAll(false);
+      } else if (tgCb === "resume") {
+        state.app = await backend.botAction("resume");
+        showToast("Bot retomado com sucesso.");
+        renderAll(false);
+      } else if (tgCb === "export") {
+        const res = await backend.exportCsv();
+        showToast(res.message);
+      } else if (tgCb === "kill_ask" || tgCb === "kill_confirm") {
+        state.confirmModal = {
+          title: "Acionar Kill-Switch de Emergência?",
+          body: "Fecha todas as posições abertas ao mercado e pausa o bot até retomares manualmente.",
+          confirmLabel: "Executar Kill-Switch",
+          danger: true,
+          onConfirm: async () => {
+            state.app = await backend.botAction("kill");
+            showToast("Kill-Switch executado.");
+          },
+        };
+        syncModal();
+      } else {
+        showToast("Comando sincronizado com o Telegram.");
+      }
       return;
     }
 

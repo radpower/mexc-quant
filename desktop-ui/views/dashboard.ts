@@ -15,6 +15,7 @@ import {
 import { animateNumber, flashCard } from "../extras.ts";
 import { state } from "../state.ts";
 import type { CloudSnapshot, MarketCardSnapshot, OpenPositionWithMark } from "../types.ts";
+import { buildTelegramChatFeedHtml, computeTelegramFeedKey } from "./telegram.ts";
 
 function buildClusterPillsHtml(snap: CloudSnapshot): string {
   const counts: Record<"CRYPTO" | "METALS" | "INDICES", number> = {
@@ -175,8 +176,9 @@ function buildTelegramMiniHtml(snap: CloudSnapshot): string {
 
     ${
       bot.linked
-        ? `<div class="tg-linked-row">
-            <span class="text-muted" style="font-size:12px;">Alertas ativos no teu telemóvel</span>
+        ? `${buildTelegramChatFeedHtml(snap, true)}
+          <div class="tg-linked-row">
+            <span class="text-muted" style="font-size:12px;">Espelho em direto · @${esc(bot.username)}</span>
             <button class="btn btn-sm" data-action="openTelegram">Abrir Telegram</button>
           </div>`
         : `<div class="tg-link-box">
@@ -276,7 +278,7 @@ export function renderDashboardHtml(snap: CloudSnapshot, cloudErr: string): stri
         </div>
       </div>
 
-      <div id="liveTelegramMiniCard" class="card tg-mini-card">
+      <div id="liveTelegramMiniCard" class="card tg-mini-card" data-tg-key="${esc(computeTelegramFeedKey(snap))}">
         ${buildTelegramMiniHtml(snap)}
       </div>
     </div>
@@ -394,7 +396,15 @@ export function patchDashboardInPlace(snap: CloudSnapshot, cloudErr: string): bo
   if (feed) feed.innerHTML = buildCompactFeedHtml(snap.logs);
 
   const tgCard = document.getElementById("liveTelegramMiniCard");
-  if (tgCard) tgCard.innerHTML = buildTelegramMiniHtml(snap);
+  if (tgCard) {
+    const nextTgKey = computeTelegramFeedKey(snap);
+    if (tgCard.dataset.tgKey !== nextTgKey) {
+      tgCard.dataset.tgKey = nextTgKey;
+      tgCard.innerHTML = buildTelegramMiniHtml(snap);
+      const canvas = tgCard.querySelector<HTMLElement>(".tg-chat-canvas");
+      if (canvas) canvas.scrollTop = canvas.scrollHeight;
+    }
+  }
 
   return true;
 }

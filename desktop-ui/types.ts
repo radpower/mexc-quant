@@ -128,6 +128,14 @@ export interface CloudSnapshot {
   dailyPnl?: Array<{ date: string; pnl: number; trades: number }>;
   nextCycleAt?: number;
   cycleSeconds?: number;
+  telegramMessages?: TelegramChatMessage[];
+}
+
+export interface TelegramChatMessage {
+  id: string;
+  ts: number;
+  text: string;
+  buttons?: Array<Array<{ text: string; action: string }>>;
 }
 
 export interface PublicSessionInfo {

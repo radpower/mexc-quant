@@ -74,11 +74,19 @@ export interface ProfileLogEntry {
   text: string;
 }
 
+export interface TelegramChatRecord {
+  id: string;
+  ts: number;
+  text: string;
+  buttons?: Array<Array<{ text: string; action: string }>>;
+}
+
 interface ActiveProfileRuntime {
   spec: UserProfileSpec;
   broker: PaperBroker;
   breakevenNotified: Set<string>;
   logs: ProfileLogEntry[];
+  telegramMessages: TelegramChatRecord[];
 }
 
 const ALLOWED_SYMBOL_SET = new Set<string>(ALLOWED_SYMBOLS);
@@ -240,6 +248,7 @@ export class MultiProfileRunner {
           text: `Perfil Cloud ${spec.name} ativo (${spec.strategyName}).`,
         },
       ],
+      telegramMessages: [],
     };
     if (spec.chatId) this.profilesByChat.set(spec.chatId, runtime);
     this.profilesById.set(spec.id, runtime);
@@ -468,6 +477,42 @@ export class MultiProfileRunner {
     }
     equitySeries.push({ timestamp: now, equity: stats.equity, drawdownPct: stats.drawdownPct });
 
+    const statusView = this.buildStatusView(rt);
+    const chatFeed: TelegramChatRecord[] = [...rt.telegramMessages];
+    if (chatFeed.length === 0) {
+      for (const pos of rt.broker.storage.getOpenPositions().slice(0, 2)) {
+        const a = formatOpenAlert(pos, rt.spec.name);
+        chatFeed.push({
+          id: `pos-${pos.id}`,
+          ts: pos.entryTime,
+          text: a.text,
+          buttons: a.keyboard?.map((row) =>
+            row.map((b) => ({ text: b.text, action: b.callback_data }))
+          ),
+        });
+      }
+      for (const tr of rt.broker.storage.getClosedTrades(2)) {
+        const a = formatCloseAlert(tr, stats.equity, rt.spec.name);
+        chatFeed.push({
+          id: `tr-${tr.id}`,
+          ts: tr.exitTime,
+          text: a.text,
+          buttons: a.keyboard?.map((row) =>
+            row.map((b) => ({ text: b.text, action: b.callback_data }))
+          ),
+        });
+      }
+      chatFeed.sort((a, b) => a.ts - b.ts);
+    }
+    chatFeed.push({
+      id: "live-status",
+      ts: now,
+      text: statusView.text,
+      buttons: statusView.keyboard?.map((row) =>
+        row.map((b) => ({ text: b.text, action: b.callback_data }))
+      ),
+    });
+
     return {
       source: "cloud",
       profileId: rt.spec.id,
@@ -510,6 +555,7 @@ export class MultiProfileRunner {
         displayName: this.telegramBotMeta.displayName,
         linked: Boolean(rt.spec.chatId),
       },
+      telegramMessages: chatFeed,
       dataDir: `Cloud VM (${this.cloudPublicUrl})`,
     };
   }
@@ -838,6 +884,17 @@ export class MultiProfileRunner {
   }
 
   private async notifyProfile(rt: ActiveProfileRuntime, text: string, keyboard?: TelegramView["keyboard"]): Promise<void> {
+    rt.telegramMessages.push({
+      id: `tg-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      ts: Date.now(),
+      text,
+      buttons: keyboard?.map((row) =>
+        row.map((b) => ({ text: b.text, action: b.callback_data }))
+      ),
+    });
+    if (rt.telegramMessages.length > 25) {
+      rt.telegramMessages.splice(0, rt.telegramMessages.length - 25);
+    }
     if (!rt.spec.chatId) return;
     await this.telegram.sendMessageTo(rt.spec.chatId, text, keyboard);
   }
