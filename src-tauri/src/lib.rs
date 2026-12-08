@@ -90,7 +90,7 @@ async fn get_app_state(
                 rt.cloud_error = msg;
                 let _ = save_session_to(&rt.session_path, &rt.session);
             }
-            Err(CloudRequestError::Other(msg)) => {
+            Err(CloudRequestError::Domain(msg)) | Err(CloudRequestError::Other(msg)) => {
                 let mut rt = shared.runtime.lock().await;
                 rt.cloud_connected = false;
                 rt.cloud_error = msg;
@@ -134,7 +134,7 @@ async fn auth_login(
             .fetch_snapshot(&target_url, &token)
             .await
             .map_err(|e| match e {
-                CloudRequestError::Unauthorized(m) | CloudRequestError::Other(m) => m,
+                CloudRequestError::Unauthorized(m) | CloudRequestError::Domain(m) | CloudRequestError::Other(m) => m,
             })?,
     };
 
@@ -203,7 +203,7 @@ async fn auth_register(
             .fetch_snapshot(&target_url, &token)
             .await
             .map_err(|e| match e {
-                CloudRequestError::Unauthorized(m) | CloudRequestError::Other(m) => m,
+                CloudRequestError::Unauthorized(m) | CloudRequestError::Domain(m) | CloudRequestError::Other(m) => m,
             })?,
     };
 
@@ -280,20 +280,27 @@ async fn bot_action(
             rt.cloud_error.clear();
         }
         Err(CloudRequestError::Unauthorized(msg)) => {
-            let mut rt = shared.runtime.lock().await;
-            rt.active_token = None;
-            rt.last_snapshot = None;
-            rt.session.saved_token.clear();
-            rt.cloud_connected = false;
-            rt.cloud_error = msg.clone();
-            let _ = save_session_to(&rt.session_path, &rt.session);
+            {
+                let mut rt = shared.runtime.lock().await;
+                rt.active_token = None;
+                rt.last_snapshot = None;
+                rt.session.saved_token.clear();
+                rt.cloud_connected = false;
+                rt.cloud_error = msg.clone();
+                let _ = save_session_to(&rt.session_path, &rt.session);
+            }
             emit_snapshot_state(&app, &shared.runtime).await;
             return Err(msg);
         }
+        Err(CloudRequestError::Domain(msg)) => {
+            return Err(msg);
+        }
         Err(CloudRequestError::Other(msg)) => {
-            let mut rt = shared.runtime.lock().await;
-            rt.cloud_connected = false;
-            rt.cloud_error = msg.clone();
+            {
+                let mut rt = shared.runtime.lock().await;
+                rt.cloud_connected = false;
+                rt.cloud_error = msg.clone();
+            }
             emit_snapshot_state(&app, &shared.runtime).await;
             return Err(msg);
         }
@@ -319,7 +326,7 @@ async fn bot_export_csv(shared: State<'_, SharedState>) -> Result<Value, String>
         .fetch_csv(&server_url, &token)
         .await
         .map_err(|e| match e {
-            CloudRequestError::Unauthorized(m) | CloudRequestError::Other(m) => m,
+            CloudRequestError::Unauthorized(m) | CloudRequestError::Domain(m) | CloudRequestError::Other(m) => m,
         })?;
 
     let safe_user: String = username
@@ -471,7 +478,7 @@ async fn bot_get_candles(
         .fetch_candles(&server_url, &token, &symbol, limit.unwrap_or(120).clamp(10, 1000))
         .await
         .map_err(|e| match e {
-            CloudRequestError::Unauthorized(m) | CloudRequestError::Other(m) => m,
+            CloudRequestError::Unauthorized(m) | CloudRequestError::Domain(m) | CloudRequestError::Other(m) => m,
         })
 }
 
@@ -606,6 +613,7 @@ pub fn run() {
                                 rt.cloud_error = msg;
                                 let _ = save_session_to(&rt.session_path, &rt.session);
                             }
+                            Err(CloudRequestError::Domain(_)) => {}
                             Err(CloudRequestError::Other(msg)) => {
                                 let mut rt = poll_runtime.lock().await;
                                 rt.cloud_connected = false;

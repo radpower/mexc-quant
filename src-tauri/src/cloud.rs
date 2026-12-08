@@ -23,6 +23,7 @@ pub struct AuthApiResponse {
 #[derive(Debug)]
 pub enum CloudRequestError {
     Unauthorized(String),
+    Domain(String),
     Other(String),
 }
 
@@ -147,6 +148,19 @@ impl CloudClient {
                 "Sessão expirada ou inválida. Entra novamente.".to_string(),
             ));
         }
+        if status.as_u16() == 400 {
+            let txt = res.text().await.unwrap_or_default();
+            if let Ok(v) = serde_json::from_str::<Value>(&txt) {
+                if let Some(msg) = v.get("error").and_then(|e| e.as_str()) {
+                    return Err(CloudRequestError::Domain(msg.to_string()));
+                }
+            }
+            return Err(CloudRequestError::Domain(if txt.trim().is_empty() {
+                "Pedido recusado pelo servidor.".to_string()
+            } else {
+                txt.chars().take(160).collect::<String>()
+            }));
+        }
         if !status.is_success() {
             let txt = res.text().await.unwrap_or_default();
             return Err(CloudRequestError::Other(format!(
@@ -173,6 +187,19 @@ impl CloudClient {
             return Err(CloudRequestError::Unauthorized(
                 "Sessão expirada ou inválida.".to_string(),
             ));
+        }
+        if status.as_u16() == 400 {
+            let txt = res.text().await.unwrap_or_default();
+            if let Ok(v) = serde_json::from_str::<Value>(&txt) {
+                if let Some(msg) = v.get("error").and_then(|e| e.as_str()) {
+                    return Err(CloudRequestError::Domain(msg.to_string()));
+                }
+            }
+            return Err(CloudRequestError::Domain(if txt.trim().is_empty() {
+                "Pedido recusado pelo servidor.".to_string()
+            } else {
+                txt.chars().take(160).collect::<String>()
+            }));
         }
         if !status.is_success() {
             return Err(CloudRequestError::Other(format!("Cloud HTTP {status}")));
@@ -204,6 +231,19 @@ impl CloudClient {
             return Err(CloudRequestError::Unauthorized(
                 "Sessão expirada ou inválida. Entra novamente.".to_string(),
             ));
+        }
+        if status.as_u16() == 400 {
+            let txt = res.text().await.unwrap_or_default();
+            if let Ok(v) = serde_json::from_str::<Value>(&txt) {
+                if let Some(msg) = v.get("error").and_then(|e| e.as_str()) {
+                    return Err(CloudRequestError::Domain(msg.to_string()));
+                }
+            }
+            return Err(CloudRequestError::Domain(if txt.trim().is_empty() {
+                "Pedido recusado pelo servidor.".to_string()
+            } else {
+                txt.chars().take(160).collect::<String>()
+            }));
         }
         if !status.is_success() {
             let txt = res.text().await.unwrap_or_default();
