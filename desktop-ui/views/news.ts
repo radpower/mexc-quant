@@ -3,82 +3,136 @@ import { t } from "../i18n.ts";
 import { state } from "../state.ts";
 import type { CloudSnapshot, NewsItem } from "../types.ts";
 
-function buildReasonText(item: NewsItem): string {
-  if (item.openPositionMatches.length > 0) {
-    return t("news.reason.open", {
-      syms: item.openPositionMatches.map(shortSym).join(", "),
-    });
-  }
-  if (item.matchedSymbols.length > 0) {
-    return t("news.reason.plan", {
-      syms: item.matchedSymbols.map(shortSym).join(", "),
-    });
-  }
-  if (item.isMacro) return t("news.reason.macro");
-  return t("news.reason.general");
-}
-
-function impactBadgeHtml(impact: NewsItem["impact"]): string {
-  if (impact === "high") {
-    return `<span class="news-impact high">${esc(t("news.impact.high"))}</span>`;
-  }
-  if (impact === "relevant") {
-    return `<span class="news-impact relevant">${esc(t("news.impact.relevant"))}</span>`;
-  }
-  return `<span class="news-impact market">${esc(t("news.impact.market"))}</span>`;
-}
-
-function renderImmersiveNewsCard(
-  item: NewsItem,
-  idx: number,
-  total: number,
-  activeSyms: string[],
-  openSet: Set<string>
+function tickerChipsHtml(
+  symbols: string[],
+  openSet: Set<string>,
+  activeSet: Set<string>
 ): string {
-  const isFeatured = idx === 0 && total >= 2 && Boolean(item.imageUrl);
-  const symPills = item.matchedSymbols
+  return symbols
     .map((s) => {
-      const isOpen = openSet.has(s);
-      const inPlan = activeSyms.includes(s);
-      const cls = isOpen ? "news-sym-pill open" : inPlan ? "news-sym-pill plan" : "news-sym-pill";
+      const cls = openSet.has(s)
+        ? "news-ticker open"
+        : activeSet.has(s)
+        ? "news-ticker plan"
+        : "news-ticker";
       return `<span class="${cls} mono">${esc(shortSym(s))}</span>`;
     })
     .join("");
+}
 
+function impactTagHtml(impact: NewsItem["impact"]): string {
+  if (impact === "high") {
+    return `<span class="news-tag high">${esc(t("news.impact.high"))}</span>`;
+  }
+  if (impact === "relevant") {
+    return `<span class="news-tag relevant">${esc(t("news.impact.relevant"))}</span>`;
+  }
+  return `<span class="news-tag market">${esc(t("news.impact.market"))}</span>`;
+}
+
+function buildPlanGuidance(item: NewsItem, stratName: string): string {
+  if (item.openPositionMatches.length > 0) {
+    return t("news.planImpactOpen", {
+      syms: item.openPositionMatches.map((s) => `${shortSym(s)}-PERP`).join(", "),
+    });
+  }
+  if (item.matchedSymbols.length > 0) {
+    return t("news.planImpactPlan", {
+      syms: item.matchedSymbols.map(shortSym).join(", "),
+      strat: stratName,
+    });
+  }
+  return t("news.planImpactMacro");
+}
+
+function buildFooterTagHtml(item: NewsItem, activeSet: Set<string>): string {
+  if (item.openPositionMatches.length > 0) {
+    const syms = item.openPositionMatches.map((s) => `${shortSym(s)}-PERP`).join(", ");
+    return `<span class="news-foot-tag open mono"><i class="news-dot"></i>${esc(t("news.openPosTag", { syms }))}</span>`;
+  }
+  if (item.matchedSymbols.some((s) => activeSet.has(s))) {
+    return `<span class="news-foot-tag plan mono">${esc(t("news.planTickerTag"))}</span>`;
+  }
+  if (item.isMacro) {
+    return `<span class="news-foot-tag mono">${esc(t("news.macroTag"))}</span>`;
+  }
+  return `<span class="news-foot-tag mono">${esc(t("news.reason.general"))}</span>`;
+}
+
+function renderHeroCard(
+  item: NewsItem,
+  stratName: string,
+  openSet: Set<string>,
+  activeSet: Set<string>
+): string {
   const catCls = `news-cat-${item.category}`;
-  const cardCls = [
-    "news-card-immersive",
-    catCls,
-    isFeatured ? "news-card-featured" : "",
-    item.impact === "high" ? "news-card-high" : "",
-  ]
-    .filter(Boolean)
-    .join(" ");
-
-  const coverImg = item.imageUrl
-    ? `<img class="news-cover-img" src="${esc(item.imageUrl)}" alt="" loading="lazy" referrerpolicy="no-referrer" />`
+  const mediaImg = item.imageUrl
+    ? `<img class="news-cover-img" src="${esc(item.imageUrl)}" alt="" loading="eager" referrerpolicy="no-referrer" />`
     : "";
+  const tickers = tickerChipsHtml(item.matchedSymbols, openSet, activeSet);
 
   return `
-    <article class="${cardCls}" data-open-url="${esc(item.url)}">
-      <div class="news-ambient" aria-hidden="true"></div>
-      ${coverImg}
-      <div class="news-scrim" aria-hidden="true"></div>
-
-      <div class="news-overlay-top">
-        <div class="news-meta-left">
-          ${impactBadgeHtml(item.impact)}
-          <span class="news-source-pill">${esc(item.source)} · <span class="mono">${esc(fmtRelativeSeconds(item.publishedAt))}</span></span>
-        </div>
-        <div class="news-meta-syms">${symPills}</div>
+    <article class="news-hero-card ${catCls}" data-open-url="${esc(item.url)}">
+      <div class="news-hero-media">
+        <div class="news-ambient" aria-hidden="true"></div>
+        ${mediaImg}
       </div>
+      <div class="news-hero-body">
+        <div class="news-card-meta-row">
+          ${impactTagHtml(item.impact)}
+          <span class="news-source-line mono">${esc(item.source)} · ${esc(fmtRelativeSeconds(item.publishedAt))}</span>
+        </div>
 
-      <div class="news-overlay-bottom">
-        <h3 class="news-title">${esc(item.title)}</h3>
-        ${item.summary ? `<p class="news-summary">${esc(item.summary)}</p>` : ""}
-        <div class="news-card-foot">
-          <span class="news-reason mono">${esc(buildReasonText(item))}</span>
-          <span class="news-open-pill">${esc(t("news.readMore"))}</span>
+        <h2 class="news-hero-title">${esc(item.title)}</h2>
+        ${item.summary ? `<p class="news-hero-summary">${esc(item.summary)}</p>` : ""}
+
+        ${tickers ? `<div class="news-tickers-row">${tickers}</div>` : ""}
+
+        <div class="news-plan-callout">
+          <div class="news-callout-head mono">
+            <span class="news-callout-bolt">⚡</span>
+            <span>${esc(t("news.planImpactBox", { strat: stratName.toUpperCase() }))}</span>
+          </div>
+          <p class="news-callout-text">${esc(buildPlanGuidance(item, stratName))}</p>
+        </div>
+
+        <div class="news-hero-foot">
+          ${buildFooterTagHtml(item, activeSet)}
+          <span class="news-hero-cta">${esc(t("news.readMore"))}</span>
+        </div>
+      </div>
+    </article>
+  `;
+}
+
+function renderGridCard(
+  item: NewsItem,
+  openSet: Set<string>,
+  activeSet: Set<string>
+): string {
+  const catCls = `news-cat-${item.category}`;
+  const mediaImg = item.imageUrl
+    ? `<img class="news-cover-img" src="${esc(item.imageUrl)}" alt="" loading="lazy" referrerpolicy="no-referrer" />`
+    : "";
+  const tickers = tickerChipsHtml(item.matchedSymbols, openSet, activeSet);
+
+  return `
+    <article class="news-grid-card ${catCls}" data-open-url="${esc(item.url)}">
+      <div class="news-card-media">
+        <div class="news-ambient" aria-hidden="true"></div>
+        ${mediaImg}
+        <div class="news-media-badge">${impactTagHtml(item.impact)}</div>
+      </div>
+      <div class="news-card-body">
+        <div class="news-card-meta-row">
+          <div class="news-tickers-row">${tickers}</div>
+          <span class="news-source-line mono">${esc(item.source)} · ${esc(fmtRelativeSeconds(item.publishedAt))}</span>
+        </div>
+        <h3 class="news-grid-title">${esc(item.title)}</h3>
+        ${item.summary ? `<p class="news-grid-summary">${esc(item.summary)}</p>` : ""}
+        <div class="news-grid-foot">
+          ${buildFooterTagHtml(item, activeSet)}
+          <span class="news-card-link">${esc(t("news.readMore"))}</span>
         </div>
       </div>
     </article>
@@ -89,24 +143,38 @@ export function renderNewsHtml(snap: CloudSnapshot): string {
   const data = state.newsData;
   const openSet = new Set(snap.openPositionsWithMark.map((p) => p.symbol));
   const activeSyms = snap.config.symbols;
-  const updatedStr = data?.updatedAt ? fmtRelativeSeconds(data.updatedAt) : "";
+  const activeSet = new Set(activeSyms);
+  const allItems = data?.items ?? [];
 
-  const planSymsHtml = activeSyms
+  const updatedRel = data?.updatedAt ? fmtRelativeSeconds(data.updatedAt) : "";
+  const syncedLabel = updatedRel ? t("news.synced", { time: updatedRel }) : "";
+
+  const planTickersHtml = activeSyms
     .map((sym) => {
-      const isOpen = openSet.has(sym);
-      return `<span class="badge mono ${isOpen ? "badge-ok" : ""}">${esc(shortSym(sym))}${isOpen ? " ●" : ""}</span>`;
+      const cls = openSet.has(sym) ? "news-ticker open" : "news-ticker plan";
+      return `<span class="${cls} mono">${esc(shortSym(sym))}</span>`;
     })
     .join("");
 
-  const filterChips = [
-    { id: "all", label: t("news.filter.all") },
-    { id: "high", label: t("news.filter.high") },
-    { id: "relevant", label: t("news.filter.relevant") },
-    ...activeSyms.map((s) => ({ id: s, label: shortSym(s) })),
+  const highCount = allItems.filter((i) => i.impact === "high").length;
+  const relCount = allItems.filter((i) => i.impact === "relevant").length;
+  const openMatchedCount = allItems.filter((i) => i.openPositionMatches.length > 0).length;
+
+  const mainFilters = [
+    { id: "all", label: `${t("news.filter.all")} (${allItems.length})` },
+    { id: "high", label: `• ${t("news.filter.high")} (${highCount})` },
+    { id: "relevant", label: `${t("news.filter.relevant")} (${relCount})` },
   ]
     .map(
       (f) =>
-        `<button class="filter-chip ${state.newsFilter === f.id ? "active" : ""}" data-news-filter="${esc(f.id)}">${esc(f.label)}</button>`
+        `<button class="news-filter-btn ${state.newsFilter === f.id ? "active" : ""}" data-news-filter="${esc(f.id)}">${esc(f.label)}</button>`
+    )
+    .join("");
+
+  const symFilters = activeSyms
+    .map(
+      (s) =>
+        `<button class="news-filter-btn mono ${state.newsFilter === s ? "active" : ""}" data-news-filter="${esc(s)}">${esc(shortSym(s))}</button>`
     )
     .join("");
 
@@ -116,13 +184,11 @@ export function renderNewsHtml(snap: CloudSnapshot): string {
   } else if (state.newsError && !data) {
     bodyHtml = `
       <div class="card card-danger" style="display:flex;align-items:center;justify-content:space-between;gap:12px;">
-        <div>
-          <div class="card-title text-warn">${esc(state.newsError)}</div>
-        </div>
+        <div class="card-title text-warn">${esc(state.newsError)}</div>
         <button class="btn btn-sm btn-primary" data-action="refreshNews">${esc(t("common.refresh"))}</button>
       </div>`;
   } else {
-    const items = (data?.items ?? []).filter((item) => {
+    const filtered = allItems.filter((item) => {
       if (state.newsFilter === "all") return true;
       if (state.newsFilter === "high") return item.impact === "high";
       if (state.newsFilter === "relevant") {
@@ -131,44 +197,64 @@ export function renderNewsHtml(snap: CloudSnapshot): string {
       return item.matchedSymbols.includes(state.newsFilter);
     });
 
-    if (items.length === 0) {
+    if (filtered.length === 0) {
       bodyHtml = `<div class="card"><div class="feed-empty">${esc(t("news.empty"))}</div></div>`;
     } else {
+      const heroItem =
+        filtered.find((i) => i.impact === "high" && Boolean(i.imageUrl)) ??
+        filtered.find((i) => Boolean(i.imageUrl)) ??
+        filtered[0]!;
+      const gridItems = filtered.filter((i) => i.id !== heroItem.id);
+
       bodyHtml = `
-        <div class="news-list">
-          ${items
-            .map((item, idx) =>
-              renderImmersiveNewsCard(item, idx, items.length, activeSyms, openSet)
-            )
-            .join("")}
-        </div>`;
+        ${renderHeroCard(heroItem, snap.config.strategyName, openSet, activeSet)}
+
+        ${
+          gridItems.length > 0
+            ? `<div class="news-section-head">
+                <h3 class="news-section-title">${esc(t("news.sectionTitle"))}</h3>
+                <span class="mono text-faint" style="font-size:11.5px;">${esc(t("news.showingStories", { n: gridItems.length }))}</span>
+              </div>
+              <div class="news-grid">
+                ${gridItems.map((it) => renderGridCard(it, openSet, activeSet)).join("")}
+              </div>`
+            : ""
+        }
+      `;
     }
   }
 
   return `
-    <div id="newsRoot">
-      <div class="card news-banner" style="margin-bottom:14px;">
-        <div class="card-header" style="margin-bottom:8px;">
-          <div>
-            <div class="card-title">${esc(t("news.planTitle"))}</div>
-            <div class="text-muted" style="font-size:12px;margin-top:3px;">${esc(t("news.planDesc"))}</div>
+    <div id="newsRoot" class="news-shell">
+      <div class="news-radar-card">
+        <div class="news-radar-top">
+          <div class="news-radar-left">
+            <span class="news-radar-kicker mono">${esc(t("news.radarLabel"))}</span>
+            <span class="news-strat-pill mono"><i class="news-dot"></i>${esc(snap.config.strategyName)}</span>
+            <span class="text-faint" style="font-size:11.5px;">${esc(t("news.activePlan"))}:</span>
+            <div class="news-tickers-row">${planTickersHtml}</div>
           </div>
-          <div style="display:flex;align-items:center;gap:8px;flex-shrink:0;">
-            ${updatedStr ? `<span class="mono text-faint" style="font-size:11px;">${esc(t("news.updated", { time: updatedStr }))}</span>` : ""}
-            <button class="btn btn-sm btn-primary" data-action="refreshNews" ${state.newsLoading ? "disabled" : ""}>
-              ${state.newsLoading ? `<span class="spinner"></span> ${esc(t("news.refreshing"))}` : esc(t("news.refresh"))}
+          <div class="news-radar-right">
+            ${syncedLabel ? `<span class="mono text-faint" style="font-size:11px;">${esc(syncedLabel)}</span>` : ""}
+            <button class="news-refresh-btn" data-action="refreshNews" ${state.newsLoading ? "disabled" : ""}>
+              ${state.newsLoading ? `<span class="spinner"></span> ${esc(t("news.refreshing"))}` : `↻ ${esc(t("common.refresh"))}`}
             </button>
           </div>
         </div>
-        <div class="news-plan-row">
-          <div class="news-plan-chips">
-            <span class="label-sm" style="margin-right:4px;">${esc(t("news.activePlan"))}:</span>
-            <span class="badge mono">${esc(snap.config.strategyName)}</span>
-            ${planSymsHtml}
+
+        <div class="news-radar-bottom">
+          <div class="news-filter-strip">
+            ${mainFilters}
+            <span class="news-filter-sep"></span>
+            ${symFilters}
           </div>
-          <div class="feed-filters">${filterChips}</div>
+          <div class="news-matched-stat mono">
+            <i class="news-dot"></i>
+            <span>${esc(t("news.openMatched", { n: openMatchedCount }))}</span>
+          </div>
         </div>
       </div>
+
       ${bodyHtml}
     </div>
   `;
