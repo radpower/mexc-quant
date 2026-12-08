@@ -456,22 +456,47 @@ pub fn batch_escape(s: &str) -> String {
     s.replace('%', "%%").replace('"', "")
 }
 
-/// Candidate locations of the installed executable after an NSIS (currentUser) install.
-/// Tauri v2 installs `<productName>.exe` into `%LOCALAPPDATA%\<productName>`.
+/// Fallback locations of the installed executable (default NSIS currentUser install).
+/// Tauri v2 NSIS installs the cargo binary name (`mexc-quant.exe`).
 pub fn install_exe_candidates() -> Vec<String> {
     vec![
-        "%LOCALAPPDATA%\\MEXC Quant\\MEXC Quant.exe".to_string(),
         "%LOCALAPPDATA%\\MEXC Quant\\mexc-quant.exe".to_string(),
-        "%LOCALAPPDATA%\\Programs\\MEXC Quant\\MEXC Quant.exe".to_string(),
+        "%LOCALAPPDATA%\\MEXC Quant\\MEXC Quant.exe".to_string(),
         "%LOCALAPPDATA%\\Programs\\MEXC Quant\\mexc-quant.exe".to_string(),
+        "%LOCALAPPDATA%\\Programs\\MEXC Quant\\MEXC Quant.exe".to_string(),
     ]
 }
 
-/// Builds the CRLF batch script that waits for the PID, installs silently and relaunches.
-pub fn build_update_script(pid: u32, installer: &str, current_exe: &str, log_path: &str) -> String {
+/// Install dir to pass to NSIS via /D= (the folder of the running exe), unless it is a dev build.
+pub fn install_dir_for(exe: &Path) -> Option<String> {
+    let dir = exe.parent()?.to_string_lossy().to_string();
+    let low = dir.to_lowercase().replace('/', "\\");
+    if low.contains("\\target\\debug") || low.contains("\\target\\release") {
+        return None;
+    }
+    if dir.is_empty() {
+        return None;
+    }
+    Some(dir)
+}
+
+/// Builds the CRLF batch script that waits for the PID, installs silently into the
+/// current install folder and relaunches the updated executable.
+pub fn build_update_script(
+    pid: u32,
+    installer: &str,
+    current_exe: &str,
+    install_dir: Option<&str>,
+    log_path: &str,
+) -> String {
     let inst = batch_escape(installer);
     let cur = batch_escape(current_exe);
     let log = batch_escape(log_path);
+    // NSIS: /D= must be the LAST argument and must NOT be quoted (even with spaces).
+    let dir_arg = match install_dir {
+        Some(d) if !d.trim().is_empty() => format!(" /D={}", batch_escape(d.trim_end_matches('\\'))),
+        _ => String::new(),
+    };
     let mut lines: Vec<String> = vec![
         "@echo off".into(),
         "setlocal".into(),
@@ -483,14 +508,19 @@ pub fn build_update_script(pid: u32, installer: &str, current_exe: &str, log_pat
         ")".into(),
         ":RUN_INSTALL".into(),
         "ping -n 2 127.0.0.1 >nul".into(),
-        format!("echo [%date% %time%] instalar >> \"{log}\""),
-        format!("start /wait \"\" \"{inst}\" /S"),
-        format!("echo [%date% %time%] installer exit=%errorlevel% >> \"{log}\""),
-        "if not \"%errorlevel%\"==\"0\" (".into(),
+        format!("echo [%date% %time%] instalar{dir_arg} >> \"{log}\""),
+        format!("start /wait \"\" \"{inst}\" /S{dir_arg}"),
+        "set \"RC=%errorlevel%\"".into(),
+        format!("echo [%date% %time%] installer exit=%RC% >> \"{log}\""),
+        "if not \"%RC%\"==\"0\" (".into(),
         format!("  start \"\" \"{inst}\""),
         "  exit /b".into(),
         ")".into(),
         "ping -n 3 127.0.0.1 >nul".into(),
+        format!("if exist \"{cur}\" ("),
+        format!("  start \"\" \"{cur}\""),
+        "  goto DONE".into(),
+        ")".into(),
     ];
     for cand in install_exe_candidates() {
         lines.push(format!("if exist \"{cand}\" ("));
@@ -498,19 +528,26 @@ pub fn build_update_script(pid: u32, installer: &str, current_exe: &str, log_pat
         lines.push("  goto DONE".into());
         lines.push(")".into());
     }
-    lines.push(format!("if exist \"{cur}\" start \"\" \"{cur}\""));
     lines.push(":DONE".into());
     lines.push(format!("echo [%date% %time%] concluido >> \"{log}\""));
     lines.push("exit /b 0".into());
     lines.join("\r\n") + "\r\n"
 }
 
+/// Spawns a `.cmd` script detached and hidden. Quoting: `cmd /D /C call "path"`.
 #[cfg(target_os = "windows")]
-pub fn spawn_self_update_batch(installer_path: &Path) -> Result<(), String> {
+pub fn spawn_cmd_script(batch_path: &Path) -> std::io::Result<std::process::Child> {
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+    std::process::Command::new("cmd.exe")
+        .raw_arg(format!("/D /C call \"{}\"", batch_path.to_string_lossy()))
+        .creation_flags(CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP)
+        .spawn()
+}
 
+#[cfg(target_os = "windows")]
+pub fn spawn_self_update_batch(installer_path: &Path) -> Result<(), String> {
     let current_pid = std::process::id();
     let current_exe = std::env::current_exe()
         .map_err(|e| format!("Não foi possível localizar o executável atual: {e}"))?;
@@ -520,25 +557,20 @@ pub fn spawn_self_update_batch(installer_path: &Path) -> Result<(), String> {
     let batch_path = update_dir.join("apply_update.cmd");
     let log_path = update_dir.join("update.log");
 
+    let install_dir = install_dir_for(&current_exe);
     let script = build_update_script(
         current_pid,
         &installer_path.to_string_lossy(),
         &current_exe.to_string_lossy(),
+        install_dir.as_deref(),
         &log_path.to_string_lossy(),
     );
     fs::write(&batch_path, script).map_err(|e| format!("Falha ao gravar script de update: {e}"))?;
 
-    // raw_arg: avoid Rust's quoting breaking `cmd /C "path with spaces"`.
-    std::process::Command::new("cmd.exe")
-        .raw_arg("/D /C")
-        .raw_arg(format!("\"\"{}\"\"", batch_path.to_string_lossy()))
-        .creation_flags(CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP)
-        .spawn()
+    spawn_cmd_script(&batch_path)
         .map_err(|e| format!("Falha ao iniciar processo de atualização: {e}"))?;
-
     Ok(())
 }
-
 #[cfg(not(target_os = "windows"))]
 pub fn spawn_self_update_batch(_installer_path: &Path) -> Result<(), String> {
     Err("Auto-update suportado apenas em Windows.".to_string())
@@ -599,21 +631,54 @@ mod tests {
         assert!(s.error.is_none());
 
         let c = install_exe_candidates();
-        assert_eq!(c[0], "%LOCALAPPDATA%\\MEXC Quant\\MEXC Quant.exe");
-        assert!(c.iter().all(|p| p.contains("MEXC Quant")));
+        assert_eq!(c[0], "%LOCALAPPDATA%\\MEXC Quant\\mexc-quant.exe");
+
+        let exe = Path::new("D:\\Quantum\\MEXC Quant\\mexc-quant.exe");
+        let dir = install_dir_for(exe);
+        assert_eq!(dir.as_deref(), Some("D:\\Quantum\\MEXC Quant"));
+        assert!(install_dir_for(Path::new("C:\\p\\target\\debug\\mexc-quant.exe")).is_none());
 
         let script = build_update_script(
             4242,
             "C:\\Users\\a b\\100%\\Setup.exe",
-            "C:\\Apps\\MEXC Quant.exe",
+            "D:\\Quantum\\MEXC Quant\\mexc-quant.exe",
+            dir.as_deref(),
             "C:\\t\\update.log",
         );
         assert!(script.contains("PID eq 4242"));
         assert!(script.contains("for /L %%i in (1,1,40) do ("));
-        assert!(script.contains("start /wait \"\" \"C:\\Users\\a b\\100%%\\Setup.exe\" /S"));
-        assert!(script.contains("start \"\" \"%LOCALAPPDATA%\\MEXC Quant\\MEXC Quant.exe\""));
-        assert!(script.contains("start \"\" \"C:\\Apps\\MEXC Quant.exe\""));
-        assert!(script.contains("\r\n"));
+        assert!(script.contains(
+            "start /wait \"\" \"C:\\Users\\a b\\100%%\\Setup.exe\" /S /D=D:\\Quantum\\MEXC Quant\r\n"
+        ));
+        assert!(script.contains("set \"RC=%errorlevel%\"\r\n"));
+        assert!(script.contains("if not \"%RC%\"==\"0\" ("));
+        let cur_pos = script.find("start \"\" \"D:\\Quantum\\MEXC Quant\\mexc-quant.exe\"").unwrap();
+        let loc_pos = script.find("start \"\" \"%LOCALAPPDATA%").unwrap();
+        assert!(cur_pos < loc_pos, "current exe must be relaunched first");
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn spawn_cmd_script_really_runs_with_spaces_in_path() {
+        let dir = std::env::temp_dir().join(format!("mq upd test {}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let marker = dir.join("marker.txt");
+        let batch = dir.join("apply test.cmd");
+        fs::write(
+            &batch,
+            format!("@echo off\r\necho ok > \"{}\"\r\n", marker.to_string_lossy()),
+        )
+        .unwrap();
+        let mut child = spawn_cmd_script(&batch).unwrap();
+        let _ = child.wait();
+        for _ in 0..50 {
+            if marker.exists() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        assert!(marker.exists(), "script did not execute");
+        let _ = fs::remove_dir_all(&dir);
     }
     #[test]
     fn sha256sums_parser_matches_exact_filename() {
