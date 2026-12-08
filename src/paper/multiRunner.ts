@@ -1460,7 +1460,7 @@ export class MultiProfileRunner {
         ...Array.from(symbols15m).map(async (sym) => {
           try {
             const raw15 = await fetchRecentKlines(sym, "Min15", 200);
-            closedBars15mCache.set(sym, getClosedCandles(raw15));
+            closedBars15mCache.set(sym, getClosedCandles(raw15, Date.now(), 15 * 60_000));
           } catch (err) {
             console.error(`[KLINES-15M] Failed for ${sym}:`, err);
           }

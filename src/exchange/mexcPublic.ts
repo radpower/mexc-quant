@@ -321,9 +321,14 @@ export function loadCachedFunding(symbol: string, dataDir = "data"): FundingRate
 }
 
 /**
- * Returns only fully closed 1h candles (drops the currently forming candle).
+ * Returns only fully closed candles for the given interval (drops the currently forming candle).
  */
-export function getClosedCandles(candles: Candle[], nowMs = Date.now()): Candle[] {
-  const currentHourOpen = Math.floor(nowMs / HOUR_MS) * HOUR_MS;
-  return candles.filter((c) => c.timestamp < currentHourOpen);
+export function getClosedCandles(
+  candles: Candle[],
+  nowMs = Date.now(),
+  intervalMs = HOUR_MS
+): Candle[] {
+  const safeInterval = Math.max(60_000, intervalMs);
+  const currentBucketOpen = Math.floor(nowMs / safeInterval) * safeInterval;
+  return candles.filter((c) => c.timestamp < currentBucketOpen);
 }

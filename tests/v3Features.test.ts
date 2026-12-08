@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { parseRssXml, scoreNewsForPlan } from "../src/news/newsService.ts";
+import { getClosedCandles } from "../src/exchange/mexcPublic.ts";
 import { PaperBroker } from "../src/paper/paperBroker.ts";
 import { PaperStorage } from "../src/paper/storage.ts";
 import { CloudApiServer } from "../src/server/cloudApi.ts";
@@ -292,4 +293,19 @@ test("CloudApiServer routes /news, /alerts, /trade-note, and /preflight-live", a
   } finally {
     server.stop();
   }
+});
+
+test("getClosedCandles respects custom 15m interval within the current hour", () => {
+  const hourStart = Date.UTC(2026, 11, 8, 23, 0, 0);
+  const nowMs = hourStart + 20 * 60_000; // 23:20:00 UTC -> 23:00 closed, 23:15 forming
+  const candles = [
+    { timestamp: hourStart - 15 * 60_000, open: 1, high: 1, low: 1, close: 1, volume: 1 }, // 22:45
+    { timestamp: hourStart, open: 2, high: 2, low: 2, close: 2, volume: 2 }, // 23:00 (closed!)
+    { timestamp: hourStart + 15 * 60_000, open: 3, high: 3, low: 3, close: 3, volume: 3 }, // 23:15 (forming!)
+  ];
+  const closed15m = getClosedCandles(candles, nowMs, 15 * 60_000);
+  assert.deepEqual(
+    closed15m.map((c) => c.timestamp),
+    [hourStart - 15 * 60_000, hourStart]
+  );
 });
