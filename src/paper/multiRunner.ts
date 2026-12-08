@@ -90,6 +90,12 @@ export class MultiProfileRunner {
   private readonly profilesByUsername = new Map<string, ActiveProfileRuntime>();
   private readonly pendingRequests = new Map<string, { firstName: string; username?: string }>();
   private readonly latestTickers = new Map<string, LiveTicker>();
+  private readonly recentSparklines = new Map<string, number[]>();
+  private telegramBotMeta = {
+    online: false,
+    username: "quantum_mexc_bot",
+    displayName: "MEXC Quant Bot",
+  };
   private readonly cloudApiPort: number;
   private readonly cloudPublicUrl: string;
   private cloudApi: CloudApiServer | null = null;
@@ -389,6 +395,7 @@ export class MultiProfileRunner {
         fundingRate: t?.fundingRate ?? 0,
         volume24h: t?.volume24h ?? 0,
         updatedAt: t?.timestamp ?? 0,
+        sparkline: this.recentSparklines.get(sym) ?? [],
       };
     });
 
@@ -468,6 +475,12 @@ export class MultiProfileRunner {
       cacheInfo: {},
       logs: rt.logs,
       telegramConnected: this.telegram.isEnabled(),
+      telegramBot: {
+        online: this.telegram.isEnabled() && this.telegramBotMeta.online,
+        username: this.telegramBotMeta.username,
+        displayName: this.telegramBotMeta.displayName,
+        linked: Boolean(rt.spec.chatId),
+      },
       dataDir: `Cloud VM (${this.cloudPublicUrl})`,
     };
   }
@@ -793,7 +806,14 @@ export class MultiProfileRunner {
         Array.from(allSymbols).map(async (sym) => {
           try {
             const raw = await fetchRecentKlines(sym, "Min60", 480);
-            closedBarsCache.set(sym, getClosedCandles(raw));
+            const closed = getClosedCandles(raw);
+            closedBarsCache.set(sym, closed);
+            if (closed.length > 0) {
+              this.recentSparklines.set(
+                sym,
+                closed.slice(-24).map((c) => c.close)
+              );
+            }
           } catch (err) {
             console.error(`[KLINES] Failed for ${sym}:`, err);
           }
@@ -950,6 +970,7 @@ export class MultiProfileRunner {
     }
 
     this.running = true;
+    this.telegramBotMeta = await this.telegram.getBotInfo(true);
     this.telegram.startPolling({
       isAuthorized: (chatId) => this.profilesByChat.has(chatId),
       onUnknownUser: async ({ chatId, firstName, username, text }) => {

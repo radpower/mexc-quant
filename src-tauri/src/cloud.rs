@@ -1,0 +1,185 @@
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::time::Duration;
+
+#[derive(Debug, Clone)]
+pub struct CloudClient {
+    http: reqwest::Client,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AuthApiResponse {
+    pub ok: bool,
+    pub error: Option<String>,
+    pub token: Option<String>,
+    pub profile_id: Option<String>,
+    pub username: Option<String>,
+    pub name: Option<String>,
+    pub link_code: Option<String>,
+    pub snapshot: Option<Value>,
+}
+
+#[derive(Debug)]
+pub enum CloudRequestError {
+    Unauthorized(String),
+    Other(String),
+}
+
+impl CloudClient {
+    pub fn new() -> Self {
+        let http = reqwest::Client::builder()
+            .timeout(Duration::from_secs(14))
+            .user_agent(concat!("MEXC-Quant-Rust/", env!("CARGO_PKG_VERSION")))
+            .build()
+            .expect("failed to build reqwest client");
+        Self { http }
+    }
+
+    fn clean_url(base: &str) -> String {
+        base.trim().trim_end_matches('/').to_string()
+    }
+
+    pub async fn login(
+        &self,
+        server_url: &str,
+        username: &str,
+        password: &str,
+    ) -> Result<AuthApiResponse, String> {
+        let url = format!("{}/api/v1/auth/login", Self::clean_url(server_url));
+        let res = self
+            .http
+            .post(&url)
+            .json(&json!({ "username": username, "password": password }))
+            .send()
+            .await
+            .map_err(|e| format!("Não foi possível ligar ao servidor ({server_url}): {e}"))?;
+
+        let status = res.status();
+        let data: AuthApiResponse = res
+            .json()
+            .await
+            .map_err(|e| format!("Resposta inválida do servidor (HTTP {status}): {e}"))?;
+
+        if !status.is_success() || !data.ok || data.token.is_none() {
+            return Err(data
+                .error
+                .unwrap_or_else(|| format!("Credenciais inválidas (HTTP {status})")));
+        }
+        Ok(data)
+    }
+
+    pub async fn register(
+        &self,
+        server_url: &str,
+        username: &str,
+        password: &str,
+        name: Option<&str>,
+        initial_capital: Option<f64>,
+    ) -> Result<AuthApiResponse, String> {
+        let url = format!("{}/api/v1/auth/register", Self::clean_url(server_url));
+        let res = self
+            .http
+            .post(&url)
+            .json(&json!({
+                "username": username,
+                "password": password,
+                "name": name,
+                "initialCapital": initial_capital.unwrap_or(1000.0)
+            }))
+            .send()
+            .await
+            .map_err(|e| format!("Não foi possível ligar ao servidor ({server_url}): {e}"))?;
+
+        let status = res.status();
+        let data: AuthApiResponse = res
+            .json()
+            .await
+            .map_err(|e| format!("Resposta inválida do servidor (HTTP {status}): {e}"))?;
+
+        if !status.is_success() || !data.ok || data.token.is_none() {
+            return Err(data
+                .error
+                .unwrap_or_else(|| format!("Erro ao criar conta (HTTP {status})")));
+        }
+        Ok(data)
+    }
+
+    pub async fn fetch_snapshot(
+        &self,
+        server_url: &str,
+        token: &str,
+    ) -> Result<Value, CloudRequestError> {
+        self.call_authed(server_url, token, reqwest::Method::GET, "/api/v1/snapshot", None)
+            .await
+    }
+
+    pub async fn post_action(
+        &self,
+        server_url: &str,
+        token: &str,
+        endpoint: &str,
+        body: Option<Value>,
+    ) -> Result<Value, CloudRequestError> {
+        self.call_authed(server_url, token, reqwest::Method::POST, endpoint, body)
+            .await
+    }
+
+    pub async fn fetch_csv(&self, server_url: &str, token: &str) -> Result<String, CloudRequestError> {
+        let url = format!("{}/api/v1/export.csv", Self::clean_url(server_url));
+        let res = self
+            .http
+            .get(&url)
+            .bearer_auth(token)
+            .send()
+            .await
+            .map_err(|e| CloudRequestError::Other(format!("Falha de rede: {e}")))?;
+        let status = res.status();
+        if status.as_u16() == 401 || status.as_u16() == 403 {
+            return Err(CloudRequestError::Unauthorized(
+                "Sessão expirada ou inválida.".to_string(),
+            ));
+        }
+        if !status.is_success() {
+            return Err(CloudRequestError::Other(format!("Cloud HTTP {status}")));
+        }
+        res.text()
+            .await
+            .map_err(|e| CloudRequestError::Other(format!("Erro ao ler CSV: {e}")))
+    }
+
+    async fn call_authed(
+        &self,
+        server_url: &str,
+        token: &str,
+        method: reqwest::Method,
+        endpoint: &str,
+        body: Option<Value>,
+    ) -> Result<Value, CloudRequestError> {
+        let url = format!("{}{}", Self::clean_url(server_url), endpoint);
+        let mut req = self.http.request(method, &url).bearer_auth(token);
+        if let Some(payload) = body {
+            req = req.json(&payload);
+        }
+        let res = req
+            .send()
+            .await
+            .map_err(|e| CloudRequestError::Other(format!("Sem ligação à Cloud: {e}")))?;
+        let status = res.status();
+        if status.as_u16() == 401 || status.as_u16() == 403 {
+            return Err(CloudRequestError::Unauthorized(
+                "Sessão expirada ou inválida. Entra novamente.".to_string(),
+            ));
+        }
+        if !status.is_success() {
+            let txt = res.text().await.unwrap_or_default();
+            return Err(CloudRequestError::Other(format!(
+                "Cloud HTTP {status}: {}",
+                txt.chars().take(120).collect::<String>()
+            )));
+        }
+        res.json::<Value>()
+            .await
+            .map_err(|e| CloudRequestError::Other(format!("JSON inválido: {e}")))
+    }
+}

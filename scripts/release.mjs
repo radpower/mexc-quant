@@ -1,72 +1,71 @@
-import { execFileSync } from "node:child_process";
-import crypto from "node:crypto";
-import fs from "node:fs";
-import path from "node:path";
+import { createHash } from 'node:crypto';
+import { execSync } from 'node:child_process';
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import { resolve } from 'node:path';
 
-const root = process.cwd();
-const pkg = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
+const ROOT = process.cwd();
+const pkg = JSON.parse(readFileSync(resolve(ROOT, 'package.json'), 'utf8'));
 const version = pkg.version;
 const tag = `v${version}`;
-const exePath = path.join(root, "release", `MEXC-Quant-Setup-${version}.exe`);
-const sumsPath = path.join(root, "release", "SHA256SUMS.txt");
+const releaseDir = resolve(ROOT, 'release');
+const setupName = `MEXC-Quant-Setup-${version}.exe`;
+const setupOut = resolve(releaseDir, setupName);
+const checksumPath = resolve(ROOT, 'dist-ui', 'SHA256SUMS.txt');
 
-function run(cmd, args, shell = false) {
-  console.log(`\n> ${cmd} ${args.join(" ")}`);
-  execFileSync(cmd, args, { stdio: "inherit", cwd: root, shell });
+const cargoBin = resolve(process.env.USERPROFILE || '', '.cargo', 'bin');
+const envWithCargo = {
+  ...process.env,
+  PATH: cargoBin ? `${cargoBin};${process.env.PATH || ''}` : process.env.PATH,
+};
+
+function run(cmd, cwd = ROOT) {
+  console.log(`\n> ${cmd}`);
+  execSync(cmd, { cwd, stdio: 'inherit', env: envWithCargo });
 }
 
-function capture(cmd, args) {
-  return execFileSync(cmd, args, { encoding: "utf8", cwd: root }).trim();
+function findNsisInstaller() {
+  const nsisDir = resolve(ROOT, 'src-tauri', 'target', 'release', 'bundle', 'nsis');
+  if (!existsSync(nsisDir)) {
+    throw new Error(`NSIS output folder not found: ${nsisDir}`);
+  }
+  const exe = readdirSync(nsisDir).find((f) => f.toLowerCase().endsWith('-setup.exe'));
+  if (!exe) {
+    throw new Error(`No *-setup.exe found inside ${nsisDir}`);
+  }
+  return resolve(nsisDir, exe);
 }
 
-// 0. Preflight checks
-if (capture("git", ["status", "--porcelain"]).length > 0) {
-  throw new Error("Working tree is dirty. Commit or stash changes before releasing.");
+console.log(`=== MEXC Quant Tauri Release ${tag} ===`);
+
+run('npm.cmd run typecheck');
+run('npm.cmd test');
+run('node desktop-ui/buildUi.mjs');
+run('cargo test', resolve(ROOT, 'src-tauri'));
+run('npx.cmd tauri build --bundles nsis');
+
+// Wipe release/ completely so ONLY the single clean installer remains
+rmSync(releaseDir, { recursive: true, force: true });
+mkdirSync(releaseDir, { recursive: true });
+
+const builtInstaller = findNsisInstaller();
+copyFileSync(builtInstaller, setupOut);
+
+// Write SHA256SUMS.txt inside dist-ui/ so release/ contains strictly ONE file
+const sha = createHash('sha256').update(readFileSync(setupOut)).digest('hex');
+writeFileSync(checksumPath, `${sha}  ${setupName}\n`, 'utf8');
+console.log(`\nClean installer: ${setupOut}`);
+console.log(`SHA256 (${checksumPath}): ${sha}  ${setupName}`);
+
+if (process.argv.includes('--publish')) {
+  run(`gh release create "${tag}" "${setupOut}" "${checksumPath}" --title "MEXC Quant ${tag}" --notes "Atualizacao ${tag}"`);
+} else {
+  console.log(`\nBuild complete. Run with --publish or upload ${setupName} + SHA256SUMS.txt to GitHub Release ${tag}.`);
 }
-const branch = capture("git", ["rev-parse", "--abbrev-ref", "HEAD"]);
-if (branch !== "main") {
-  throw new Error(`Expected branch "main", got "${branch}".`);
-}
-run("gh", ["auth", "status"]);
-
-// 1. Strict Typecheck + full test suite
-const npmCmd = process.platform === "win32" ? "npm.cmd" : "npm";
-run(npmCmd, ["run", "typecheck"], process.platform === "win32");
-run(npmCmd, ["test"], process.platform === "win32");
-
-// 2. Build desktop bundle & Windows NSIS installer
-run(process.execPath, ["desktop/buildDesktop.mjs"]);
-const builderBin = path.join(
-  root,
-  "node_modules",
-  ".bin",
-  process.platform === "win32" ? "electron-builder.cmd" : "electron-builder"
-);
-run(builderBin, ["--win", "nsis"], process.platform === "win32");
-
-if (!fs.existsSync(exePath)) {
-  throw new Error(`Instalador esperado não encontrado em: ${exePath}`);
-}
-
-// 3. Generate SHA256SUMS.txt for strict updater integrity verification
-const hash = crypto.createHash("sha256").update(fs.readFileSync(exePath)).digest("hex");
-const sumsLine = `${hash}  ${path.basename(exePath)}\n`;
-fs.writeFileSync(sumsPath, sumsLine, "utf8");
-console.log(`SHA-256: ${sumsLine.trim()}`);
-
-// 4. Push main and publish GitHub Release with .exe + SHA256SUMS.txt
-run("git", ["push", "origin", "main"]);
-const notes = process.argv.slice(2).join(" ").trim() || `Atualização MEXC Quant ${tag}`;
-run("gh", [
-  "release",
-  "create",
-  tag,
-  exePath,
-  sumsPath,
-  "--title",
-  `MEXC Quant ${tag}`,
-  "--notes",
-  notes,
-]);
-
-console.log(`\nRelease ${tag} publicada com sucesso no GitHub!`);

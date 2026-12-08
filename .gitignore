@@ -14,7 +14,10 @@ reports/*.csv
 # Dependencies & OS files
 node_modules/
 dist-desktop/
+dist-ui/
 dist-server/
+src-tauri/target/
+src-tauri/gen/
 release/
 .DS_Store
 Thumbs.db

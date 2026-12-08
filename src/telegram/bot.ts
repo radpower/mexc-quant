@@ -81,6 +81,7 @@ export class TelegramController {
   private offset = 0;
   private running = false;
   private pollAbort: AbortController | null = null;
+  private cachedBotInfo: { online: boolean; username: string; displayName: string } | null = null;
 
   constructor(token: string, defaultChatId: string) {
     this.token = token.trim();
@@ -90,6 +91,44 @@ export class TelegramController {
 
   isEnabled(): boolean {
     return this.enabled;
+  }
+
+  async getBotInfo(forceRefresh = false): Promise<{
+    online: boolean;
+    username: string;
+    displayName: string;
+  }> {
+    if (!this.token) {
+      return { online: false, username: "quantum_mexc_bot", displayName: "MEXC Quant Bot" };
+    }
+    if (this.cachedBotInfo && !forceRefresh && this.cachedBotInfo.online) {
+      return this.cachedBotInfo;
+    }
+    try {
+      const res = await fetch(`https://api.telegram.org/bot${this.token}/getMe`, {
+        signal: AbortSignal.timeout(8_000),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const payload = (await res.json()) as {
+        ok: boolean;
+        result?: { username?: string; first_name?: string };
+      };
+      if (!payload.ok || !payload.result) throw new Error("Invalid getMe response");
+      this.cachedBotInfo = {
+        online: true,
+        username: payload.result.username || "quantum_mexc_bot",
+        displayName: payload.result.first_name || "MEXC Quant Bot",
+      };
+      return this.cachedBotInfo;
+    } catch {
+      const fallback = {
+        online: false,
+        username: this.cachedBotInfo?.username || "quantum_mexc_bot",
+        displayName: this.cachedBotInfo?.displayName || "MEXC Quant Bot",
+      };
+      this.cachedBotInfo = fallback;
+      return fallback;
+    }
   }
 
   async registerCommandsMenu(): Promise<void> {
