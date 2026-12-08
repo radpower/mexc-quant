@@ -3,13 +3,14 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import type { FrontendAppState, PublicSessionInfo, UpdateState } from "./types.ts";
 
-export type TabId = "dashboard" | "positions" | "telegram" | "settings";
+export type TabId = "dashboard" | "positions" | "simulator" | "telegram" | "settings";
 export type ThemeId = "obsidian" | "graphite" | "frost";
 
-export const TAB_ORDER: TabId[] = ["dashboard", "positions", "telegram", "settings"];
+export const TAB_ORDER: TabId[] = ["dashboard", "positions", "simulator", "telegram", "settings"];
 export const TAB_TITLES: Record<TabId, string> = {
   dashboard: "Dashboard",
   positions: "Posições & Histórico",
+  simulator: "Simulador de Risco",
   telegram: "Telegram Bot",
   settings: "Definições",
 };
@@ -33,6 +34,9 @@ export const state = {
   theme: loadInitialTheme(),
   app: null as FrontendAppState | null,
   updateBannerDismissed: false,
+  updateBusy: null as "check" | "install" | null,
+  lastSnapshotAt: 0,
+  prevSnap: null as import("./types.ts").CloudSnapshot | null,
   isRefreshing: false,
   inFlightAction: null as string | null,
   settingsDirty: false,
@@ -50,6 +54,7 @@ export function resetSessionState(): void {
   state.settingsDirty = false;
   state.confirmModal = null;
   state.lastPrices.clear();
+  state.prevSnap = null;
   state.accountPopoverOpen = false;
   state.activeTab = "dashboard";
   state.prevTabIdx = 0;
@@ -87,11 +92,21 @@ export const backend = {
   getUpdateState: () => invoke<UpdateState>("updater_get_state"),
   checkForUpdates: () => invoke<UpdateState>("updater_check"),
   installUpdate: () => invoke<{ ok: boolean; message: string }>("updater_install"),
+  getCandles: (symbol: string, limit = 120) =>
+    invoke<unknown>("bot_get_candles", { symbol, limit }),
+  notifyNative: (title: string, body: string) =>
+    invoke<void>("notify_native", { title, body }),
   openExternalUrl: (url: string) => invoke<void>("open_external_url", { url }),
   onBotUpdate: (cb: (s: FrontendAppState) => void): Promise<UnlistenFn> =>
     listen<FrontendAppState>("bot:update", (ev) => cb(ev.payload)),
-  onUpdateState: (cb: (u: UpdateState) => void): Promise<UnlistenFn> =>
-    listen<UpdateState>("updater:changed", (ev) => cb(ev.payload)),
+  onUpdateState: async (cb: (u: UpdateState) => void): Promise<UnlistenFn> => {
+    const a = await listen<UpdateState>("updater:changed", (ev) => cb(ev.payload));
+    const b = await listen<UpdateState>("updater-changed", (ev) => cb(ev.payload));
+    return () => {
+      a();
+      b();
+    };
+  },
 };
 
 export function fallbackSession(): PublicSessionInfo {

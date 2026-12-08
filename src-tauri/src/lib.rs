@@ -1,4 +1,4 @@
-mod cloud;
+﻿mod cloud;
 mod session;
 mod updater;
 
@@ -357,8 +357,7 @@ async fn updater_check(
 ) -> Result<UpdateState, String> {
     let current = {
         let mut rt = shared.runtime.lock().await;
-        rt.updater.status = "checking".to_string();
-        rt.updater.error = None;
+        updater::mark_checking(&mut rt.updater);
         let snapshot_upd = rt.updater.clone();
         let _ = app.emit("updater:changed", &snapshot_upd);
         rt.updater.current_version.clone()
@@ -450,6 +449,61 @@ async fn updater_install(
             Ok(serde_json::json!({ "ok": false, "message": err }))
         }
     }
+}
+
+#[tauri::command]
+async fn bot_get_candles(
+    shared: State<'_, SharedState>,
+    symbol: String,
+    limit: Option<u32>,
+) -> Result<Value, String> {
+    let (server_url, token) = {
+        let rt = shared.runtime.lock().await;
+        let t = rt
+            .active_token
+            .clone()
+            .ok_or_else(|| "Sessão não autenticada.".to_string())?;
+        (rt.session.server_url.clone(), t)
+    };
+    shared
+        .cloud
+        .fetch_candles(&server_url, &token, &symbol, limit.unwrap_or(120).clamp(10, 1000))
+        .await
+        .map_err(|e| match e {
+            CloudRequestError::Unauthorized(m) | CloudRequestError::Other(m) => m,
+        })
+}
+
+#[tauri::command]
+async fn notify_native(title: String, body: String) -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const PS: &str = r#"
+[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null
+[Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime] | Out-Null
+$esc = { param($s) [System.Security.SecurityElement]::Escape($s) }
+$xml = New-Object Windows.Data.Xml.Dom.XmlDocument
+$xml.LoadXml("<toast><visual><binding template='ToastGeneric'><text>" + (& $esc $env:MQ_TITLE) + "</text><text>" + (& $esc $env:MQ_BODY) + "</text></binding></visual></toast>")
+$toast = New-Object Windows.UI.Notifications.ToastNotification $xml
+$appId = '{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShell\v1.0\powershell.exe'
+[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($appId).Show($toast)
+"#;
+        let title: String = title.chars().take(120).collect();
+        let body: String = body.chars().take(400).collect();
+        std::process::Command::new("powershell.exe")
+            .args(["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", PS])
+            .env("MQ_TITLE", title)
+            .env("MQ_BODY", body)
+            .creation_flags(0x0800_0000)
+            .spawn()
+            .map_err(|e| format!("Falha ao enviar notificação: {e}"))?;
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = (title, body);
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -598,6 +652,8 @@ pub fn run() {
             updater_get_state,
             updater_check,
             updater_install,
+            bot_get_candles,
+            notify_native,
             open_external_url
         ])
         .run(tauri::generate_context!())

@@ -1,4 +1,4 @@
-use serde::{Deserialize, Serialize};
+﻿use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::time::Duration;
 
@@ -123,6 +123,40 @@ impl CloudClient {
     ) -> Result<Value, CloudRequestError> {
         self.call_authed(server_url, token, reqwest::Method::POST, endpoint, body)
             .await
+    }
+
+    pub async fn fetch_candles(
+        &self,
+        server_url: &str,
+        token: &str,
+        symbol: &str,
+        limit: u32,
+    ) -> Result<Value, CloudRequestError> {
+        let url = format!("{}/api/v1/candles", Self::clean_url(server_url));
+        let res = self
+            .http
+            .get(&url)
+            .query(&[("symbol", symbol.to_string()), ("limit", limit.to_string())])
+            .bearer_auth(token)
+            .send()
+            .await
+            .map_err(|e| CloudRequestError::Other(format!("Sem ligação à Cloud: {e}")))?;
+        let status = res.status();
+        if status.as_u16() == 401 || status.as_u16() == 403 {
+            return Err(CloudRequestError::Unauthorized(
+                "Sessão expirada ou inválida. Entra novamente.".to_string(),
+            ));
+        }
+        if !status.is_success() {
+            let txt = res.text().await.unwrap_or_default();
+            return Err(CloudRequestError::Other(format!(
+                "Candles HTTP {status}: {}",
+                txt.chars().take(120).collect::<String>()
+            )));
+        }
+        res.json::<Value>()
+            .await
+            .map_err(|e| CloudRequestError::Other(format!("JSON inválido: {e}")))
     }
 
     pub async fn fetch_csv(&self, server_url: &str, token: &str) -> Result<String, CloudRequestError> {

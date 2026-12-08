@@ -1,4 +1,4 @@
-use futures_util::StreamExt;
+﻿use futures_util::StreamExt;
 use semver::Version;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -202,6 +202,12 @@ pub fn parse_sha256_sums(text: &str, target_file_name: &str) -> Option<String> {
     None
 }
 
+pub fn mark_checking(state: &mut UpdateState) {
+    state.status = "checking".to_string();
+    state.error = None;
+    state.progress_pct = 0;
+}
+
 fn now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -244,7 +250,10 @@ pub async fn check_for_updates(
             state.error = if silent {
                 None
             } else {
-                Some(format!("GitHub respondeu HTTP {}", resp.status()))
+                Some(match resp.status().as_u16() {
+                    403 | 429 => "O GitHub limitou temporariamente os pedidos. Tenta novamente dentro de alguns minutos.".to_string(),
+                    s => format!("O GitHub respondeu com erro HTTP {s}. Tenta novamente mais tarde."),
+                })
             };
             state
         }
@@ -288,7 +297,7 @@ pub async fn check_for_updates(
             state.error = if silent {
                 None
             } else {
-                Some(format!("Sem ligação ao GitHub ({e})."))
+                Some(format!("Sem ligação ao GitHub — verifica a tua internet ({e})."))
             };
             state
         }
@@ -441,11 +450,66 @@ where
     Ok((final_path, progress_state))
 }
 
+
+/// Escapes a value for use inside a double-quoted cmd.exe batch string.
+pub fn batch_escape(s: &str) -> String {
+    s.replace('%', "%%").replace('"', "")
+}
+
+/// Candidate locations of the installed executable after an NSIS (currentUser) install.
+/// Tauri v2 installs `<productName>.exe` into `%LOCALAPPDATA%\<productName>`.
+pub fn install_exe_candidates() -> Vec<String> {
+    vec![
+        "%LOCALAPPDATA%\\MEXC Quant\\MEXC Quant.exe".to_string(),
+        "%LOCALAPPDATA%\\MEXC Quant\\mexc-quant.exe".to_string(),
+        "%LOCALAPPDATA%\\Programs\\MEXC Quant\\MEXC Quant.exe".to_string(),
+        "%LOCALAPPDATA%\\Programs\\MEXC Quant\\mexc-quant.exe".to_string(),
+    ]
+}
+
+/// Builds the CRLF batch script that waits for the PID, installs silently and relaunches.
+pub fn build_update_script(pid: u32, installer: &str, current_exe: &str, log_path: &str) -> String {
+    let inst = batch_escape(installer);
+    let cur = batch_escape(current_exe);
+    let log = batch_escape(log_path);
+    let mut lines: Vec<String> = vec![
+        "@echo off".into(),
+        "setlocal".into(),
+        format!("echo [%date% %time%] aguardar PID {pid} > \"{log}\""),
+        "for /L %%i in (1,1,40) do (".into(),
+        format!("  tasklist /FI \"PID eq {pid}\" 2>nul | findstr /C:\"{pid}\" >nul"),
+        "  if errorlevel 1 goto RUN_INSTALL".into(),
+        "  ping -n 2 127.0.0.1 >nul".into(),
+        ")".into(),
+        ":RUN_INSTALL".into(),
+        "ping -n 2 127.0.0.1 >nul".into(),
+        format!("echo [%date% %time%] instalar >> \"{log}\""),
+        format!("start /wait \"\" \"{inst}\" /S"),
+        format!("echo [%date% %time%] installer exit=%errorlevel% >> \"{log}\""),
+        "if not \"%errorlevel%\"==\"0\" (".into(),
+        format!("  start \"\" \"{inst}\""),
+        "  exit /b".into(),
+        ")".into(),
+        "ping -n 3 127.0.0.1 >nul".into(),
+    ];
+    for cand in install_exe_candidates() {
+        lines.push(format!("if exist \"{cand}\" ("));
+        lines.push(format!("  start \"\" \"{cand}\""));
+        lines.push("  goto DONE".into());
+        lines.push(")".into());
+    }
+    lines.push(format!("if exist \"{cur}\" start \"\" \"{cur}\""));
+    lines.push(":DONE".into());
+    lines.push(format!("echo [%date% %time%] concluido >> \"{log}\""));
+    lines.push("exit /b 0".into());
+    lines.join("\r\n") + "\r\n"
+}
+
 #[cfg(target_os = "windows")]
 pub fn spawn_self_update_batch(installer_path: &Path) -> Result<(), String> {
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    const DETACHED_PROCESS: u32 = 0x0000_0008;
+    const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
 
     let current_pid = std::process::id();
     let current_exe = std::env::current_exe()
@@ -454,43 +518,21 @@ pub fn spawn_self_update_batch(installer_path: &Path) -> Result<(), String> {
     let update_dir = std::env::temp_dir().join("mexc-quant-updates");
     fs::create_dir_all(&update_dir).map_err(|e| format!("Erro pasta temp: {e}"))?;
     let batch_path = update_dir.join("apply_update.cmd");
+    let log_path = update_dir.join("update.log");
 
-    let inst_str = installer_path.to_string_lossy();
-    let exe_str = current_exe.to_string_lossy();
-
-    // Deterministic Windows upgrade script:
-    // 1. Waits cleanly until current PID terminates completely (avoids locked EXE)
-    // 2. Runs NSIS silent installer (/S) and waits for finish
-    // 3. Falls back to interactive installer if silent returns non-zero
-    // 4. Relaunches MEXC Quant automatically!
-    let script = format!(
-        "@echo off\r\n\
-         setlocal\r\n\
-         for /L %%i in (1,1,30) do (\r\n\
-           tasklist /FI \"PID eq {current_pid}\" 2>nul | findstr /C:\"{current_pid}\" >nul\r\n\
-           if errorlevel 1 goto RUN_INSTALL\r\n\
-           ping -n 2 127.0.0.1 >nul\r\n\
-         )\r\n\
-         :RUN_INSTALL\r\n\
-         start /wait \"\" \"{inst_str}\" /S\r\n\
-         if errorlevel 1 (\r\n\
-           start \"\" \"{inst_str}\"\r\n\
-           exit /b\r\n\
-         )\r\n\
-         if exist \"{exe_str}\" (\r\n\
-           start \"\" \"{exe_str}\"\r\n\
-         ) else if exist \"%LOCALAPPDATA%\\MEXC Quant\\mexc-quant.exe\" (\r\n\
-           start \"\" \"%LOCALAPPDATA%\\MEXC Quant\\mexc-quant.exe\"\r\n\
-         ) else if exist \"%LOCALAPPDATA%\\Programs\\MEXC Quant\\MEXC Quant.exe\" (\r\n\
-           start \"\" \"%LOCALAPPDATA%\\Programs\\MEXC Quant\\MEXC Quant.exe\"\r\n\
-         )\r\n"
+    let script = build_update_script(
+        current_pid,
+        &installer_path.to_string_lossy(),
+        &current_exe.to_string_lossy(),
+        &log_path.to_string_lossy(),
     );
-
     fs::write(&batch_path, script).map_err(|e| format!("Falha ao gravar script de update: {e}"))?;
 
+    // raw_arg: avoid Rust's quoting breaking `cmd /C "path with spaces"`.
     std::process::Command::new("cmd.exe")
-        .args(["/C", &batch_path.to_string_lossy()])
-        .creation_flags(CREATE_NO_WINDOW | DETACHED_PROCESS)
+        .raw_arg("/D /C")
+        .raw_arg(format!("\"\"{}\"\"", batch_path.to_string_lossy()))
+        .creation_flags(CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP)
         .spawn()
         .map_err(|e| format!("Falha ao iniciar processo de atualização: {e}"))?;
 
@@ -547,6 +589,32 @@ mod tests {
         assert!(!same.has_update);
     }
 
+    #[test]
+    fn state_transitions_and_script_paths() {
+        let mut s = UpdateState::new("v2.0.0");
+        assert_eq!(s.status, "idle");
+        assert_eq!(s.current_version, "2.0.0");
+        mark_checking(&mut s);
+        assert_eq!(s.status, "checking");
+        assert!(s.error.is_none());
+
+        let c = install_exe_candidates();
+        assert_eq!(c[0], "%LOCALAPPDATA%\\MEXC Quant\\MEXC Quant.exe");
+        assert!(c.iter().all(|p| p.contains("MEXC Quant")));
+
+        let script = build_update_script(
+            4242,
+            "C:\\Users\\a b\\100%\\Setup.exe",
+            "C:\\Apps\\MEXC Quant.exe",
+            "C:\\t\\update.log",
+        );
+        assert!(script.contains("PID eq 4242"));
+        assert!(script.contains("for /L %%i in (1,1,40) do ("));
+        assert!(script.contains("start /wait \"\" \"C:\\Users\\a b\\100%%\\Setup.exe\" /S"));
+        assert!(script.contains("start \"\" \"%LOCALAPPDATA%\\MEXC Quant\\MEXC Quant.exe\""));
+        assert!(script.contains("start \"\" \"C:\\Apps\\MEXC Quant.exe\""));
+        assert!(script.contains("\r\n"));
+    }
     #[test]
     fn sha256sums_parser_matches_exact_filename() {
         let h = "b".repeat(64);

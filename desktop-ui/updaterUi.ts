@@ -32,13 +32,34 @@ export function syncUpdateUi(): void {
   }
 
   const popVerBtn = document.getElementById("popUpdateBtn");
+  const checking = upd.status === "checking" || state.updateBusy === "check";
+  const working = upd.status === "downloading" || upd.status === "installing" || state.updateBusy === "install";
+  const setBtn = (b: HTMLElement | null, html: string, disabled: boolean): void => {
+    if (!b) return;
+    if (b.dataset.html !== html) {
+      b.dataset.html = html;
+      b.innerHTML = html;
+    }
+    (b as HTMLButtonElement).disabled = disabled;
+  };
+  const spin = `<span class="spinner"></span> `;
+  const settingsCheck = document.getElementById("settingsCheckBtn");
+  setBtn(settingsCheck, checking ? `${spin}A verificar…` : "Verificar Atualizações", checking || working);
+  const settingsInstall = document.getElementById("settingsInstallBtn") as HTMLButtonElement | null;
+  if (settingsInstall) {
+    settingsInstall.hidden = !(upd.status === "available" || upd.status === "error" || working) || !upd.latestVersion;
+    setBtn(settingsInstall, working ? `${spin}A atualizar…` : `Atualizar Agora (v${esc(upd.latestVersion || "")})`, working);
+  }
   if (popVerBtn) {
-    popVerBtn.textContent =
-      upd.status === "checking"
-        ? "A verificar atualizações..."
+    setBtn(
+      popVerBtn,
+      checking
+        ? `${spin}A verificar atualizações…`
         : upd.status === "available" && upd.latestVersion
-        ? `Nova versão v${upd.latestVersion} disponível!`
-        : `Verificar Atualizações (${verText})`;
+        ? `Nova versão v${esc(upd.latestVersion)} disponível!`
+        : `Verificar Atualizações (${esc(verText)})`,
+      checking || working
+    );
   }
 
   const settingsVerBadge = document.getElementById("settingsVersionBadge");
@@ -53,6 +74,10 @@ export function syncUpdateUi(): void {
         ? `Versão atual ${verText} · A verificar GitHub...`
         : upd.status === "up-to-date"
         ? `Versão atual ${verText} · Estás na versão mais recente`
+        : upd.status === "downloading" || upd.status === "installing"
+        ? `Versão atual ${verText} · A atualizar para v${upd.latestVersion ?? ""}…`
+        : upd.status === "error"
+        ? `Versão atual ${verText} · Erro: ${upd.error ?? "desconhecido"}`
         : `Versão atual ${verText} · Atualizações automáticas via GitHub`;
   }
 

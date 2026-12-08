@@ -1,4 +1,5 @@
 import { esc } from "../format.ts";
+import { alertsEnabled } from "../extras.ts";
 import { state } from "../state.ts";
 import type { CloudSnapshot } from "../types.ts";
 
@@ -76,12 +77,18 @@ export function renderSettingsHtml(snap: CloudSnapshot): string {
           <input id="cfgSpreadPct" type="number" step="0.01" min="0.01" max="5" class="input mono" value="${config.risk.maxAllowedSpreadPct}" />
         </div>
 
+        <label class="check-row" style="margin-top:14px;">
+          <input id="cfgAlerts" type="checkbox" ${alertsEnabled() ? "checked" : ""} />
+          <span>Alertas Sonoros &amp; Notificações Windows</span>
+        </label>
+
         <div id="settingsUpdateStatus" class="text-muted" style="font-size:12px;margin:10px 0 12px;">
           Versão atual v${esc(ver)} · Atualizações automáticas via GitHub
         </div>
 
         <div class="btn-row">
-          <button class="btn btn-primary" data-action="checkUpdates">Verificar Atualizações</button>
+          <button id="settingsCheckBtn" class="btn btn-primary" data-action="checkUpdates">Verificar Atualizações</button>
+          <button id="settingsInstallBtn" class="btn btn-ok" data-action="installUpdate" hidden>Atualizar Agora</button>
           <button class="btn" data-action="exportCsv">Exportar CSV</button>
         </div>
 

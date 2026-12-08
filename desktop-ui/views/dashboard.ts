@@ -12,6 +12,7 @@ import {
   fmtPrice,
   shortSym,
 } from "../format.ts";
+import { animateNumber, flashCard } from "../extras.ts";
 import { state } from "../state.ts";
 import type { CloudSnapshot, MarketCardSnapshot, OpenPositionWithMark } from "../types.ts";
 
@@ -120,7 +121,7 @@ function buildMarketsHtml(snap: CloudSnapshot): string {
       const spreadWarn = m.spreadPct > snap.config.risk.maxAllowedSpreadPct * 0.7;
       const badge = getSessionPillMeta(m);
       return `
-        <div class="card market-card" data-market-symbol="${esc(m.symbol)}">
+        <div class="card market-card" data-market-symbol="${esc(m.symbol)}" data-chart-symbol="${esc(m.symbol)}" title="Clica para ver o gráfico de velas">
           <div class="market-head">
             <span class="brand market-sym">${esc(shortSym(m.symbol))}</span>
             <span id="liveSession-${esc(m.symbol)}" class="${badge.cls}">${badge.text}</span>
@@ -314,12 +315,15 @@ export function patchDashboardInPlace(snap: CloudSnapshot, cloudErr: string): bo
   }
 
   const { stats, config, markets, openPositionsWithMark } = snap;
-  eq.textContent = fmtMoney(stats.equity);
+  animateNumber(eq, stats.equity, (v) => fmtMoney(v));
 
   const prof = document.getElementById("liveProfit");
   if (prof) {
     prof.className = stats.netProfitUsdt >= 0 ? "text-ok" : "text-bad";
-    prof.textContent = `${fmtMoney(stats.netProfitUsdt, true)} (${fmtPct(stats.netReturnPct)})`;
+    {
+    const base = stats.netProfitUsdt || 0;
+    animateNumber(prof, base, (v) => `${fmtMoney(v, true)} (${fmtPct(base !== 0 ? stats.netReturnPct * (v / base) : stats.netReturnPct)})`);
+    }
   }
   const cash = document.getElementById("liveCash");
   if (cash) cash.textContent = `· Livre ${fmtMoney(stats.cash)}`;
@@ -346,11 +350,12 @@ export function patchDashboardInPlace(snap: CloudSnapshot, cloudErr: string): bo
         const pEl = document.getElementById(`livePrice-${m.symbol}`);
         if (pEl) {
           const prev = state.lastPrices.get(m.symbol) ?? m.lastPrice;
-          pEl.textContent = fmtPrice(m.lastPrice);
+          animateNumber(pEl, m.lastPrice, fmtPrice, 450);
           if (prev > 0 && m.lastPrice !== prev) {
             pEl.classList.remove("tick-up", "tick-down");
             void pEl.offsetWidth;
             pEl.classList.add(m.lastPrice > prev ? "tick-up" : "tick-down");
+            flashCard(pEl.closest(".market-card"), m.lastPrice > prev ? "up" : "down");
           }
           state.lastPrices.set(m.symbol, m.lastPrice);
         }

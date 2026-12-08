@@ -27,6 +27,13 @@ import {
 import type { BotConfig, Candle, RiskConfig } from "../types.ts";
 import { PaperBroker } from "./paperBroker.ts";
 import {
+  computeDailyPnl,
+  computeWeeklySummary,
+  formatWeeklyReport,
+  isoWeekKey,
+  shouldSendWeeklyReport,
+} from "./weeklyReport.ts";
+import {
   buildHistoryView,
   buildMainKeyboard,
   buildMarketsView,
@@ -104,6 +111,8 @@ export class MultiProfileRunner {
   private lastSnapshotTime = 0;
   private cycleInFlight: Promise<void> | null = null;
   private readonly lastProfileCycleAt = new Map<string, number>();
+  private nextCycleAt = 0;
+  private readonly candleCache = new Map<string, { at: number; candles: Candle[] }>();
 
   constructor(
     baseConfig: BotConfig,
@@ -424,7 +433,19 @@ export class MultiProfileRunner {
     });
 
     const allClosed = rt.broker.storage.getClosedTrades();
-    const closedTrades = allClosed.slice(-80).reverse();
+    const closedTrades = allClosed
+      .slice(-80)
+      .reverse()
+      .map((t) => ({
+        ...t,
+        pnl: t.netPnlUsdt,
+        closedAt: t.exitTime,
+        openedAt: t.entryTime,
+        riskAmount: Math.abs(t.entryPrice - t.stopLoss) * t.quantity,
+      }));
+    const dailyPnl = computeDailyPnl(allClosed, now, 90);
+    const nextCycleAt =
+      this.nextCycleAt > now ? this.nextCycleAt : now + this.baseConfig.heartbeatSeconds * 1000;
     const state = rt.broker.storage.getState();
     const equitySeries: Array<{ timestamp: number; equity: number; drawdownPct: number }> = [
       { timestamp: state.startedAt, equity: rt.spec.risk.initialCapital, drawdownPct: 0 },
@@ -467,6 +488,9 @@ export class MultiProfileRunner {
       markets,
       openPositionsWithMark,
       closedTrades,
+      dailyPnl,
+      nextCycleAt,
+      cycleSeconds: this.baseConfig.heartbeatSeconds,
       equitySeries,
       strategies: listPrimaryStrategies().map((s) => ({
         name: s.name,
@@ -635,10 +659,109 @@ export class MultiProfileRunner {
           return this.getSnapshotForProfile(id);
         },
         exportCsvStringForProfile: (id) => this.exportCsvStringForProfile(id),
+        getCandlesForProfile: (id, symbol, limit, tf) => this.getCandlesForProfile(id, symbol, limit, tf),
       },
       this.cloudApiPort
     );
     return this.cloudApi.start();
+  }
+
+  async getCandlesForProfile(
+    profileId: string,
+    symbol: string,
+    limit = 72,
+    timeframe = "Min60"
+  ): Promise<Record<string, unknown>> {
+    const rt = this.getProfileById(profileId);
+    if (!ALLOWED_SYMBOL_SET.has(symbol)) throw new Error(`Símbolo não suportado: ${symbol}`);
+    const allowedTf = ["Min5", "Min15", "Min30", "Min60", "Hour4", "Day1"];
+    const tf = allowedTf.includes(timeframe) ? timeframe : "Min60";
+    const key = `${symbol}|${tf}|${limit}`;
+    const cached = this.candleCache.get(key);
+    let candles: Candle[];
+    if (cached && Date.now() - cached.at < 20_000) {
+      candles = cached.candles;
+    } else {
+      candles = await fetchRecentKlines(symbol, tf, limit);
+      this.candleCache.set(key, { at: Date.now(), candles });
+      if (this.candleCache.size > 100) {
+        const first = this.candleCache.keys().next().value;
+        if (first !== undefined) this.candleCache.delete(first);
+      }
+    }
+    const pos = rt.broker.storage.getOpenPositions().find((p) => p.symbol === symbol);
+    let openPosition: Record<string, unknown> | null = null;
+    if (pos) {
+      const markPrice = rt.broker.getLatestPrice(symbol) ?? pos.entryPrice;
+      openPosition = {
+        id: pos.id,
+        symbol: pos.symbol,
+        side: pos.side,
+        entryTime: pos.entryTime,
+        entryPrice: pos.entryPrice,
+        stopLoss: pos.stopLoss,
+        takeProfit: pos.takeProfit,
+        quantity: pos.quantity,
+        notional: pos.notional,
+        leverage: pos.leverage,
+        markPrice,
+        unrealizedPnl: calculateUnrealizedPnl(pos.side, pos.entryPrice, markPrice, pos.quantity),
+      };
+    }
+    const recentTrades = rt.broker.storage
+      .getClosedTrades()
+      .filter((t) => t.symbol === symbol)
+      .slice(-20)
+      .map((t) => ({
+        id: t.id,
+        symbol: t.symbol,
+        side: t.side,
+        entryTime: t.entryTime,
+        exitTime: t.exitTime,
+        entryPrice: t.entryPrice,
+        exitPrice: t.exitPrice,
+        stopLoss: t.stopLoss,
+        takeProfit: t.takeProfit,
+        exitReason: t.exitReason,
+        pnl: t.netPnlUsdt,
+      }));
+    return {
+      ok: true,
+      symbol,
+      timeframe: tf,
+      candles: candles.map((c) => ({
+        ts: c.timestamp,
+        open: c.open,
+        high: c.high,
+        low: c.low,
+        close: c.close,
+        volume: c.volume,
+      })),
+      openPosition,
+      recentTrades,
+    };
+  }
+
+  /** Sends the Sunday weekly summary at most once per ISO week per linked profile. */
+  private async maybeSendWeeklyReports(nowMs = Date.now()): Promise<void> {
+    for (const rt of this.profilesById.values()) {
+      try {
+        if (!rt.spec.chatId) continue;
+        const last = rt.broker.storage.getMeta("last_weekly_report_week");
+        if (!shouldSendWeeklyReport(nowMs, last)) continue;
+        const summary = computeWeeklySummary(
+          rt.broker.storage.getClosedTrades(),
+          rt.spec.risk.initialCapital,
+          nowMs
+        );
+        const days = rt.broker.getStats().daysRunning;
+        // Persist first so a send failure never causes duplicate spam.
+        rt.broker.storage.setMeta("last_weekly_report_week", isoWeekKey(nowMs));
+        await this.notifyProfile(rt, formatWeeklyReport(rt.spec.name, summary, days));
+      } catch (err) {
+        console.error(`[WEEKLY-REPORT] ${rt.spec.id}:`, err);
+      }
+    }
   }
 
   private viewContextFor(rt: ActiveProfileRuntime): TelegramProfileViewContext {
@@ -1128,6 +1251,8 @@ export class MultiProfileRunner {
       } catch (err) {
         console.error("[MULTI-RUNNER] Unhandled error in runSingleCycle:", err);
       }
+      await this.maybeSendWeeklyReports();
+      this.nextCycleAt = Date.now() + this.baseConfig.heartbeatSeconds * 1000;
       await new Promise((r) => setTimeout(r, this.baseConfig.heartbeatSeconds * 1000));
     }
   }

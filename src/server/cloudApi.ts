@@ -33,6 +33,12 @@ export interface CloudApiProfileAdapter {
   updateProfileSettings: (profileId: string, patch: Record<string, unknown>) => unknown | Promise<unknown>;
   runCycleNowForProfile: (profileId: string) => Promise<unknown>;
   exportCsvStringForProfile: (profileId: string) => string;
+  getCandlesForProfile?: (
+    profileId: string,
+    symbol: string,
+    limit: number,
+    timeframe: string
+  ) => Promise<unknown>;
 }
 
 export function generateApiToken(): string {
@@ -236,6 +242,25 @@ export class CloudApiServer {
 
       if (method === "GET" && (url.pathname === "/api/v1/snapshot" || url.pathname === "/api/v1/auth/me")) {
         return sendJson(res, 200, this.adapter.getSnapshotForProfile(profileId));
+      }
+
+      if (method === "GET" && url.pathname === "/api/v1/candles") {
+        if (!this.adapter.getCandlesForProfile) {
+          return sendJson(res, 501, { ok: false, error: "Candles unavailable" });
+        }
+        const symbol = (url.searchParams.get("symbol") || "").toUpperCase();
+        if (!/^[A-Z0-9]{2,20}_[A-Z0-9]{2,10}$/.test(symbol)) {
+          return sendJson(res, 400, { ok: false, error: "Invalid or missing symbol" });
+        }
+        const limitRaw = Number(url.searchParams.get("limit") || 72);
+        const limit = Math.max(10, Math.min(300, Number.isFinite(limitRaw) ? Math.floor(limitRaw) : 72));
+        const timeframe = url.searchParams.get("timeframe") || "Min60";
+        try {
+          const out = await this.adapter.getCandlesForProfile(profileId, symbol, limit, timeframe);
+          return sendJson(res, 200, out);
+        } catch (err) {
+          return sendJson(res, 400, { ok: false, error: err instanceof Error ? err.message : String(err) });
+        }
       }
 
       if (method === "GET" && url.pathname === "/api/v1/export.csv") {

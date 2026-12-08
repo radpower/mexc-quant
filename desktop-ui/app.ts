@@ -1,4 +1,15 @@
 import { installChartCrosshair } from "./charts.ts";
+import { closeCandleModal, isCandleModalOpen, openCandleModal } from "./chartModal.ts";
+import {
+  animateNumber,
+  detectTradeAlerts,
+  fireAlert,
+  installTooltips,
+  playChime,
+  setAlertsEnabled,
+  showToast,
+  tickCountdown,
+} from "./extras.ts";
 import { esc, fmtMoney, ICONS } from "./format.ts";
 import {
   backend,
@@ -20,10 +31,14 @@ import {
 } from "./views/auth.ts";
 import { patchDashboardInPlace, renderDashboardHtml } from "./views/dashboard.ts";
 import { patchPositionsInPlace, renderPositionsHtml } from "./views/positions.ts";
+import {
+  patchSimulator,
+  renderSimulatorHtml,
+  resetSimSliders,
+  simParams,
+} from "./views/analytics.ts";
 import { collectSettingsPatch, renderSettingsHtml } from "./views/settings.ts";
 import { patchTelegramInPlace, renderTelegramHtml } from "./views/telegram.ts";
-
-let toastTimer: number | null = null;
 
 function applyTheme(next: ThemeId): void {
   state.theme = next;
@@ -33,23 +48,6 @@ function applyTheme(next: ThemeId): void {
 
   const popThemeBtn = document.getElementById("popThemeLabel");
   if (popThemeBtn) popThemeBtn.textContent = `Tema: ${state.theme.toUpperCase()} (trocar)`;
-}
-
-function showToast(msg: string): void {
-  let el = document.getElementById("globalToast");
-  if (!el) {
-    el = document.createElement("div");
-    el.id = "globalToast";
-    el.className = "toast";
-    document.body.appendChild(el);
-  }
-  el.textContent = msg;
-  void el.offsetWidth;
-  el.classList.add("show");
-  if (toastTimer !== null) window.clearTimeout(toastTimer);
-  toastTimer = window.setTimeout(() => {
-    el?.classList.remove("show");
-  }, 3400);
 }
 
 async function syncMaxButtonIcon(): Promise<void> {
@@ -89,6 +87,7 @@ function mountAppShell(snap: CloudSnapshot): void {
           <div id="railIndicator" class="rail-indicator"></div>
           <button class="rail-btn" data-tab="dashboard" title="Dashboard">${ICONS.dashboard}</button>
           <button class="rail-btn" data-tab="positions" title="Posições &amp; Histórico">${ICONS.positions}</button>
+          <button class="rail-btn" data-tab="simulator" title="Simulador de Risco">${SIM_ICON}</button>
           <button class="rail-btn" data-tab="telegram" title="Telegram Bot">${ICONS.telegram}</button>
           <button class="rail-btn" data-tab="settings" title="Definições">${ICONS.settings}</button>
         </nav>
@@ -111,6 +110,10 @@ function mountAppShell(snap: CloudSnapshot): void {
 
           <div class="topbar-right">
             <div id="topbarUpdateSlot"></div>
+            <div id="topbarScan" class="scan-pill" title="Tempo até ao próximo ciclo do bot na Cloud">
+              <svg width="18" height="18" viewBox="0 0 20 20"><circle cx="10" cy="10" r="8" fill="none" stroke="currentColor" stroke-opacity=".18" stroke-width="2"/><circle id="topbarScanRing" cx="10" cy="10" r="8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-dasharray="50.27" stroke-dashoffset="50.27" transform="rotate(-90 10 10)"/></svg>
+              <span id="topbarScanLabel" class="mono">Scan --:--</span>
+            </div>
             <div class="status-pill">
               <span id="topbarDot" class="status-dot"></span>
               <span id="topbarStatus">24/7</span>
@@ -214,7 +217,7 @@ function syncShellChrome(snap: CloudSnapshot): void {
   }
 
   const eqEl = document.getElementById("topbarEquity");
-  if (eqEl) eqEl.textContent = `${fmtMoney(snap.stats.equity)} USDT`;
+  if (eqEl) animateNumber(eqEl, snap.stats.equity, (v) => `${fmtMoney(v)} USDT`);
 
   const avatarBtn = document.getElementById("railAvatarBtn");
   if (avatarBtn) {
@@ -253,6 +256,7 @@ function renderActiveTab(
   let inner = "";
   if (state.activeTab === "dashboard") inner = renderDashboardHtml(snap, err);
   else if (state.activeTab === "positions") inner = renderPositionsHtml(snap);
+  else if (state.activeTab === "simulator") inner = renderSimulatorHtml(snap);
   else if (state.activeTab === "telegram") inner = renderTelegramHtml(snap);
   else inner = renderSettingsHtml(snap);
 
@@ -271,6 +275,7 @@ function renderActiveTab(
   if (state.activeTab === "settings") {
     syncUpdateUi();
   }
+  if (state.activeTab === "simulator") patchSimulator(snap);
 }
 
 function renderAll(forceTabRemount = false): void {
@@ -303,8 +308,83 @@ function renderAll(forceTabRemount = false): void {
     if (!patchDashboardInPlace(snap, appState.cloudError)) renderActiveTab(snap, "none");
   } else if (state.activeTab === "positions") {
     if (!patchPositionsInPlace(snap)) renderActiveTab(snap, "none");
+  } else if (state.activeTab === "simulator") {
+    if (!patchSimulator(snap)) renderActiveTab(snap, "none");
   } else if (state.activeTab === "telegram") {
     if (!patchTelegramInPlace(snap)) renderActiveTab(snap, "none");
+  }
+}
+
+function withTimeout<T>(p: Promise<T>, ms: number, msg: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const t = window.setTimeout(() => reject(new Error(msg)), ms);
+    p.then(
+      (v) => {
+        window.clearTimeout(t);
+        resolve(v);
+      },
+      (e) => {
+        window.clearTimeout(t);
+        reject(e);
+      }
+    );
+  });
+}
+
+async function runUpdateCheck(): Promise<void> {
+  if (state.updateBusy) return;
+  state.accountPopoverOpen = false;
+  document.getElementById("accountPopover")?.classList.remove("open");
+  state.updateBannerDismissed = false;
+  state.updateBusy = "check";
+  if (state.app) state.app.updater = { ...state.app.updater, status: "checking", error: null };
+  syncUpdateUi();
+  showToast("A verificar atualizações no GitHub…");
+  try {
+    const nextUpd = await withTimeout(
+      backend.checkForUpdates(),
+      30000,
+      "Tempo esgotado ao contactar o GitHub. Tenta novamente."
+    );
+    if (state.app) state.app.updater = nextUpd;
+    state.updateBusy = null;
+    syncUpdateUi();
+    if (nextUpd.status === "available" && nextUpd.latestVersion) {
+      showToast(`Nova versão v${nextUpd.latestVersion} disponível!`);
+    } else if (nextUpd.status === "error") {
+      showToast(nextUpd.error || "Não foi possível verificar atualizações.");
+    } else {
+      showToast("Já estás na versão mais recente" + (nextUpd.currentVersion ? ` (v${nextUpd.currentVersion})` : "") + ".");
+    }
+  } catch (err) {
+    if (state.app) {
+      state.app.updater = {
+        ...state.app.updater,
+        status: "error",
+        error: err instanceof Error ? err.message : String(err),
+      };
+    }
+    showToast(`Erro ao verificar: ${err instanceof Error ? err.message : String(err)}`);
+  } finally {
+    state.updateBusy = null;
+    syncUpdateUi();
+  }
+}
+
+async function runUpdateInstall(): Promise<void> {
+  if (state.updateBusy === "install") return;
+  state.updateBannerDismissed = false;
+  state.updateBusy = "install";
+  syncUpdateUi();
+  showToast("A iniciar a atualização… a app vai reiniciar.");
+  try {
+    const res = await backend.installUpdate();
+    if (!res.ok) showToast(res.message || "Falha ao instalar a atualização.");
+  } catch (err) {
+    showToast(`Erro ao atualizar: ${err instanceof Error ? err.message : String(err)}`);
+  } finally {
+    state.updateBusy = null;
+    syncUpdateUi();
   }
 }
 
@@ -316,6 +396,10 @@ function switchTab(nextTab: TabId): void {
 }
 
 installChartCrosshair();
+installTooltips();
+window.setInterval(tickCountdown, 1000);
+
+const SIM_ICON = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3"/><path d="M1.5 14h5M9.5 8h5M17.5 16h5"/></svg>`;
 
 document.addEventListener("pointermove", (e) => {
   const card = (e.target as HTMLElement | null)?.closest<HTMLElement>(".gauge-card, .market-card, .hero-chart-card");
@@ -327,6 +411,17 @@ document.addEventListener("pointermove", (e) => {
 
 document.addEventListener("input", (e) => {
   const target = e.target as HTMLElement;
+  if (target.id === "simRisk" || target.id === "simLev") {
+    if (state.app?.snapshot) patchSimulator(state.app.snapshot);
+    return;
+  }
+  if (target.id === "cfgAlerts") {
+    const on = (target as HTMLInputElement).checked;
+    setAlertsEnabled(on);
+    if (on) playChime("open");
+    showToast(on ? "Alertas sonoros & notificações ativados." : "Alertas desativados.");
+    return;
+  }
   if (state.activeTab === "settings" && target.closest("#viewport")) {
     state.settingsDirty = true;
   }
@@ -334,7 +429,9 @@ document.addEventListener("input", (e) => {
 
 document.addEventListener("keydown", (e) => {
   if (e.key !== "Escape") return;
-  if (state.confirmModal) {
+  if (isCandleModalOpen()) {
+    closeCandleModal();
+  } else if (state.confirmModal) {
     state.confirmModal = null;
     syncModal();
   } else if (state.accountPopoverOpen) {
@@ -410,7 +507,7 @@ document.addEventListener("click", async (e) => {
   }
 
   const el = rawTarget.closest<HTMLElement>(
-    "[data-tab],[data-action],[data-win],[data-close-symbol],[data-auth-mode],[data-copy]"
+    "[data-tab],[data-action],[data-win],[data-close-symbol],[data-auth-mode],[data-copy],[data-chart-symbol]"
   );
   if (!el) return;
 
@@ -480,8 +577,48 @@ document.addEventListener("click", async (e) => {
       return;
     }
 
+    const chartSym = el.dataset.chartSymbol;
+    if (chartSym && !el.dataset.action) {
+      void openCandleModal(chartSym);
+      return;
+    }
+
     const action = el.dataset.action;
     if (!action) return;
+
+    if (action === "checkUpdates") {
+      await runUpdateCheck();
+      return;
+    }
+    if (action === "installUpdate") {
+      await runUpdateInstall();
+      return;
+    }
+    if (action === "applySim") {
+      const p = simParams();
+      const cur = state.app?.snapshot;
+      if (!p || !cur) return;
+      state.confirmModal = {
+        title: "Aplicar parâmetros simulados?",
+        body: `Risco/Trade ${p.riskPerTradePct.toFixed(1)}% · Alavancagem máx ${p.maxLeverage}x serão guardados na Cloud.`,
+        confirmLabel: "Aplicar",
+        onConfirm: async () => {
+          state.app = await backend.botAction("settings", {
+            instanceName: cur.profileName,
+            strategyName: cur.config.strategyName,
+            symbols: cur.config.symbols,
+            risk: { ...cur.config.risk, ...p },
+          });
+          showToast("Parâmetros aplicados com sucesso!");
+        },
+      };
+      syncModal();
+      return;
+    }
+    if (action === "resetSim") {
+      if (state.app?.snapshot) resetSimSliders(state.app.snapshot);
+      return;
+    }
 
     if (action === "toggleAccountPopover") {
       state.accountPopoverOpen = !state.accountPopoverOpen;
@@ -600,26 +737,6 @@ document.addEventListener("click", async (e) => {
       } else if (action === "exportCsv") {
         const res = await backend.exportCsv();
         showToast(res.message);
-      } else if (action === "checkUpdates") {
-        state.accountPopoverOpen = false;
-        document.getElementById("accountPopover")?.classList.remove("open");
-        state.updateBannerDismissed = false;
-        showToast("A verificar atualizações no GitHub...");
-        const nextUpd = await backend.checkForUpdates();
-        if (state.app) state.app.updater = nextUpd;
-        syncUpdateUi();
-        if (nextUpd.status === "available" && nextUpd.latestVersion) {
-          showToast(`Nova versão v${nextUpd.latestVersion} disponível!`);
-        } else if (nextUpd.status === "up-to-date") {
-          showToast(`Já tens a versão mais recente (v${nextUpd.currentVersion}).`);
-        } else if (nextUpd.status === "error" && nextUpd.error) {
-          showToast(nextUpd.error);
-        }
-      } else if (action === "installUpdate") {
-        state.updateBannerDismissed = false;
-        syncUpdateUi();
-        const res = await backend.installUpdate();
-        if (!res.ok) showToast(res.message);
       } else if (action === "openReleasePage") {
         const url = state.app?.updater.releaseUrl || "https://github.com/radpower/mexc-quant/releases";
         await backend.openExternalUrl(url);
@@ -672,10 +789,18 @@ async function bootstrap(): Promise<void> {
 
   renderAll(true);
   syncUpdateUi();
+  state.prevSnap = state.app?.snapshot ?? null;
+  state.lastSnapshotAt = Date.now();
 
   await backend.onBotUpdate((next) => {
     const wasAuth = state.app?.authenticated ?? false;
+    const prevSnap = state.prevSnap;
     state.app = next;
+    state.lastSnapshotAt = Date.now();
+    if (next.snapshot) {
+      detectTradeAlerts(prevSnap, next.snapshot);
+      state.prevSnap = next.snapshot;
+    }
     if (!next.authenticated) {
       if (wasAuth) {
         resetSessionState();
@@ -692,7 +817,10 @@ async function bootstrap(): Promise<void> {
       const becameAvailable =
         nextUpd.status === "available" && state.app.updater.status !== "available";
       state.app.updater = nextUpd;
-      if (becameAvailable) state.updateBannerDismissed = false;
+      if (becameAvailable) {
+        state.updateBannerDismissed = false;
+        fireAlert("Nova versão disponível", `MEXC Quant v${nextUpd.latestVersion ?? ""} está pronta a instalar.`, "update");
+      }
       syncUpdateUi();
     }
   });

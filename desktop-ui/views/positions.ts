@@ -1,5 +1,6 @@
 import { esc, exitLabel, fmtDate, fmtMoney, fmtPrice } from "../format.ts";
 import { state } from "../state.ts";
+import { buildPnlCalendarHtml, patchPnlCalendar } from "./analytics.ts";
 import type { CloudSnapshot } from "../types.ts";
 
 function fmtFunding(v: number): string {
@@ -52,7 +53,7 @@ function buildClosedRows(snap: CloudSnapshot): string {
     .join("");
 }
 
-export function renderPositionsHtml(snap: CloudSnapshot): string {
+function renderPositionsInner(snap: CloudSnapshot): string {
   return `
     <div class="card" style="margin-bottom:14px;">
       <div class="card-header">
@@ -97,5 +98,10 @@ export function patchPositionsInPlace(snap: CloudSnapshot): boolean {
   openBody.innerHTML = buildOpenRows(snap);
   closedTitle.textContent = `Histórico (${snap.closedTrades.length})`;
   closedBody.innerHTML = buildClosedRows(snap);
+  patchPnlCalendar(snap);
   return true;
+}
+
+export function renderPositionsHtml(snap: CloudSnapshot): string {
+  return buildPnlCalendarHtml(snap) + renderPositionsInner(snap);
 }

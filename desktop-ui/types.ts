@@ -125,6 +125,9 @@ export interface CloudSnapshot {
   strategies: Array<{ name: string; description: string }>;
   logs: LogEntry[];
   dataDir: string;
+  dailyPnl?: Array<{ date: string; pnl: number; trades: number }>;
+  nextCycleAt?: number;
+  cycleSeconds?: number;
 }
 
 export interface PublicSessionInfo {

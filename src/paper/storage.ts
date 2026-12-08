@@ -129,6 +129,11 @@ export class PaperStorage {
         open_positions_count INTEGER NOT NULL
       );
 
+      CREATE TABLE IF NOT EXISTS kv_meta (
+        key TEXT PRIMARY KEY,
+        value TEXT NOT NULL
+      );
+
       CREATE INDEX IF NOT EXISTS idx_closed_trades_exit ON closed_trades(exit_time);
       CREATE INDEX IF NOT EXISTS idx_equity_snapshots_ts ON equity_snapshots(timestamp);
     `);
@@ -142,6 +147,21 @@ export class PaperStorage {
         )
         .run(initialCapital, initialCapital, Date.now());
     }
+  }
+
+  getMeta(key: string): string {
+    const row = this.db.prepare("SELECT value FROM kv_meta WHERE key = ?").get(key) as
+      | { value: string }
+      | undefined;
+    return row ? String(row.value) : "";
+  }
+
+  setMeta(key: string, value: string): void {
+    this.db
+      .prepare(
+        "INSERT INTO kv_meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value"
+      )
+      .run(key, value);
   }
 
   getState(): BotStateRow {
