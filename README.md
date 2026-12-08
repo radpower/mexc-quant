@@ -1,5 +1,9 @@
 <p align="center">
-  <img src="./docs/assets/hero.svg" alt="MEXC Quant — Native Rust Futures Terminal & 24/7 Cloud Engine" width="100%" />
+  <img src="./docs/assets/hero-v2.svg" alt="MEXC Quant — Native Rust Futures Terminal & 24/7 Cloud Engine" width="100%" />
+</p>
+
+<p align="center">
+  <img src="./docs/assets/logo.png" alt="MEXC Quant Logo" width="76" />
 </p>
 
 <h1 align="center">MEXC Quant</h1>
@@ -38,7 +42,7 @@
 ## Architecture
 
 <p align="center">
-  <img src="./docs/assets/architecture.svg" alt="MEXC Quant Architecture Pipeline" width="100%" />
+  <img src="./docs/assets/architecture-v2.svg" alt="MEXC Quant Architecture Pipeline" width="100%" />
 </p>
 
 ---
