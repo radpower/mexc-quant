@@ -26,7 +26,9 @@ export interface TelegramCommandHandlers {
   onKillExecute: (chatId: string) => TelegramView;
   /** Optional: custom authorization check for multi-profile mode */
   isAuthorized?: (chatId: string) => boolean;
-  /** Optional: called when an unrecognized user sends any message (including `/link CODE`) */
+  /** Optional: handles `/link <CODE>` from any user (including already-linked accounts) */
+  onLinkCommand?: (chatId: string, code: string) => Promise<void> | void;
+  /** Optional: called when an unrecognized user sends any message */
   onUnknownUser?: (info: {
     chatId: string;
     firstName: string;
@@ -324,6 +326,12 @@ export class TelegramController {
 
           if (upd.message?.text) {
             const chatId = String(upd.message.chat.id);
+            const trimmedText = upd.message.text.trim();
+            const linkMatch = trimmedText.match(/^\/link(?:@\S+)?\s+([A-Za-z0-9]{4,12})$/i);
+            if (linkMatch && handlers.onLinkCommand) {
+              await handlers.onLinkCommand(chatId, linkMatch[1]!);
+              continue;
+            }
             if (!this.isAllowed(chatId, handlers)) {
               if (handlers.onUnknownUser) {
                 await handlers.onUnknownUser({
@@ -331,12 +339,12 @@ export class TelegramController {
                   firstName:
                     upd.message.from?.first_name || upd.message.chat.first_name || "Amigo",
                   username: upd.message.from?.username || upd.message.chat.username,
-                  text: upd.message.text.trim(),
+                  text: trimmedText,
                 });
               }
               continue;
             }
-            const cmd = upd.message.text.trim().split(/\s+/)[0]!.split("@")[0]!.toLowerCase();
+            const cmd = trimmedText.split(/\s+/)[0]!.split("@")[0]!.toLowerCase();
             await this.handleCommand(chatId, cmd, handlers);
           }
         }

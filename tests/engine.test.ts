@@ -720,3 +720,51 @@ test("computeFileSha256 computes exact SHA-256 hex digest", async () => {
     fs.rmSync(tmpFile, { force: true });
   }
 });
+
+test("linkTelegramByCode moves chatId cleanly from an already-linked profile to a newly created profile", async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "mexc-relink-test-"));
+  const profilesPath = path.join(tmpDir, "profiles.json");
+  const cfg: BotConfig = {
+    instanceName: "afonso",
+    mode: "paper",
+    symbols: ["BTC_USDT"],
+    strategyName: "turtle_4h_trend",
+    risk: baseRisk,
+    telegramBotToken: "",
+    telegramChatId: "111111",
+    heartbeatSeconds: 30,
+    dbPath: path.join(tmpDir, "afonso.db"),
+    mexcApiKey: "",
+    mexcApiSecret: "",
+  };
+  const runner = new MultiProfileRunner(cfg, profilesPath, { cloudApiPort: 0 });
+  const { port } = await runner.startCloudApi();
+  const base = `http://127.0.0.1:${port}`;
+  try {
+    const reg = await fetch(`${base}/api/v1/auth/register`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ username: "radelas", name: "Afonso", password: "validPassword123" }),
+    });
+    assert.equal(reg.status, 200);
+    const regData = (await reg.json()) as {
+      snapshot: { profileId: string; telegramLinkCode: string; telegramLinked: boolean };
+    };
+    assert.equal(regData.snapshot.telegramLinked, false);
+
+    // Re-link the same chatId ("111111") from profile "afonso" to "radelas"
+    const linked = runner.linkTelegramByCode(regData.snapshot.telegramLinkCode, "111111");
+    assert.ok(linked);
+    assert.equal(linked.spec.id, regData.snapshot.profileId);
+
+    const oldSnap = runner.getSnapshotForProfile("afonso") as { telegramLinked: boolean };
+    const newSnap = runner.getSnapshotForProfile(regData.snapshot.profileId) as {
+      telegramLinked: boolean;
+    };
+    assert.equal(oldSnap.telegramLinked, false);
+    assert.equal(newSnap.telegramLinked, true);
+  } finally {
+    runner.shutdown();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

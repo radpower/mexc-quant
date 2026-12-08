@@ -365,6 +365,10 @@ export class MultiProfileRunner {
     const code = codeRaw.trim().toUpperCase();
     for (const rt of this.profilesById.values()) {
       if (rt.spec.linkCode && rt.spec.linkCode.toUpperCase() === code) {
+        const prev = this.profilesByChat.get(chatId);
+        if (prev && prev !== rt) {
+          prev.spec.chatId = "";
+        }
         if (rt.spec.chatId) this.profilesByChat.delete(rt.spec.chatId);
         rt.spec.chatId = chatId;
         rt.spec.linkCode = generateLinkCode(); // rotate code after successful bind
@@ -1096,26 +1100,23 @@ export class MultiProfileRunner {
     this.telegramBotMeta = await this.telegram.getBotInfo(true);
     this.telegram.startPolling({
       isAuthorized: (chatId) => this.profilesByChat.has(chatId),
-      onUnknownUser: async ({ chatId, firstName, username, text }) => {
-        // Check if user sent `/link CODE` from the Desktop `.exe`
-        const linkMatch = text.match(/^\/link\s+([A-Za-z0-9]{4,12})$/i);
-        if (linkMatch) {
-          const linked = this.linkTelegramByCode(linkMatch[1]!, chatId);
-          if (linked) {
-            const view = this.buildStatusView(linked);
-            await this.telegram.sendMessageTo(
-              chatId,
-              `✅ <b>Conta ligada com sucesso!</b>\n\n${view.text}`,
-              view.keyboard
-            );
-            return;
-          }
+      onLinkCommand: async (chatId, code) => {
+        const linked = this.linkTelegramByCode(code, chatId);
+        if (linked) {
+          const view = this.buildStatusView(linked);
           await this.telegram.sendMessageTo(
             chatId,
-            `❌ Código inválido ou expirado. Copia o código atualizado na app <b>MEXC Quant</b> (Definições → Ligar Telegram).`
+            `✅ <b>Conta ligada com sucesso!</b>\n\n${view.text}`,
+            view.keyboard
           );
           return;
         }
+        await this.telegram.sendMessageTo(
+          chatId,
+          `❌ Código inválido ou expirado. Copia o código atualizado na app <b>MEXC Quant</b> (Telegram → Ligar Telegram).`
+        );
+      },
+      onUnknownUser: async ({ chatId, firstName, username }) => {
 
         const alreadyPending = this.pendingRequests.has(chatId);
         this.pendingRequests.set(chatId, { firstName, username });
