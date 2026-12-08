@@ -11,12 +11,12 @@
 
 <p align="center">
   <a href="https://github.com/radpower/mexc-quant/releases/latest">
-    <img src="https://img.shields.io/github/v/release/radpower/mexc-quant?style=flat-square&color=10b981&label=Latest%20Release" alt="Latest Release" />
+    <img src="https://img.shields.io/github/v/release/radpower/mexc-quant?style=flat-square&labelColor=0a0a0a&color=7fe3c4&label=Latest%20Release" alt="Latest Release" />
   </a>
-  <img src="https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011-0ea5e9?style=flat-square" alt="Windows 10/11" />
-  <img src="https://img.shields.io/badge/Desktop-Rust%20%2B%20Tauri%20v2-18181b?style=flat-square&logo=rust" alt="Rust + Tauri v2" />
-  <img src="https://img.shields.io/badge/Engine-Node.js%2022%2B%20%C2%B7%20SQLite-10b981?style=flat-square&logo=nodedotjs" alt="Node.js 22+ & SQLite" />
-  <img src="https://img.shields.io/badge/Strategies-6%20Causal%20Systems-8b5cf6?style=flat-square" alt="6 Causal Strategies" />
+  <img src="https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011-171717?style=flat-square&labelColor=0a0a0a" alt="Windows 10/11" />
+  <img src="https://img.shields.io/badge/Desktop-Rust%20%2B%20Tauri%20v2-171717?style=flat-square&labelColor=0a0a0a&logo=rust&logoColor=7fe3c4" alt="Rust + Tauri v2" />
+  <img src="https://img.shields.io/badge/Engine-Node.js%2022%2B%20%C2%B7%20SQLite-171717?style=flat-square&labelColor=0a0a0a&logo=nodedotjs&logoColor=7fe3c4" alt="Node.js 22+ & SQLite" />
+  <img src="https://img.shields.io/badge/Theme-Obsidian%20OLED-0a0a0a?style=flat-square&labelColor=0a0a0a&color=7fe3c4" alt="Obsidian OLED" />
 </p>
 
 <p align="center">

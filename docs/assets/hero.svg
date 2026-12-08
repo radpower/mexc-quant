@@ -1,110 +1,141 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="320" viewBox="0 0 1200 320" fill="none">
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="340" viewBox="0 0 1200 340" fill="none">
   <defs>
-    <linearGradient id="bg" x1="0" y1="0" x2="1200" y2="320" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#07080a" />
-      <stop offset="55%" stop-color="#0b0d12" />
-      <stop offset="100%" stop-color="#07090d" />
-    </linearGradient>
-    <radialGradient id="glowEmerald" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(260 155) rotate(15) scale(360 190)">
-      <stop offset="0%" stop-color="#10b981" stop-opacity="0.18" />
-      <stop offset="100%" stop-color="#10b981" stop-opacity="0" />
+    <radialGradient id="topGlow" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(600 10) rotate(90) scale(210 520)">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.065" />
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0" />
     </radialGradient>
-    <radialGradient id="glowSky" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(960 150) rotate(-12) scale(340 190)">
-      <stop offset="0%" stop-color="#0ea5e9" stop-opacity="0.16" />
-      <stop offset="100%" stop-color="#0ea5e9" stop-opacity="0" />
+    <radialGradient id="mintGlow" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(106 106) scale(130)">
+      <stop offset="0%" stop-color="#7fe3c4" stop-opacity="0.18" />
+      <stop offset="100%" stop-color="#7fe3c4" stop-opacity="0" />
     </radialGradient>
-    <linearGradient id="curve" x1="680" y1="225" x2="1130" y2="78" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#10b981" stop-opacity="0.3" />
-      <stop offset="55%" stop-color="#10b981" />
-      <stop offset="100%" stop-color="#38bdf8" />
+    <linearGradient id="eqFill" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#7fe3c4" stop-opacity="0.24" />
+      <stop offset="100%" stop-color="#7fe3c4" stop-opacity="0" />
     </linearGradient>
-    <linearGradient id="curveFill" x1="900" y1="78" x2="900" y2="265" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#10b981" stop-opacity="0.22" />
-      <stop offset="100%" stop-color="#10b981" stop-opacity="0" />
+    <linearGradient id="tileGrad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#141414" />
+      <stop offset="100%" stop-color="#0a0a0a" />
     </linearGradient>
-    <pattern id="grid" width="32" height="32" patternUnits="userSpaceOnUse">
-      <path d="M 32 0 L 0 0 0 32" fill="none" stroke="#ffffff" stroke-opacity="0.035" stroke-width="1" />
-    </pattern>
   </defs>
 
-  <rect x="1" y="1" width="1198" height="318" rx="22" fill="url(#bg)" stroke="#27272a" stroke-width="1.5" />
-  <rect x="2" y="2" width="1196" height="316" rx="21" fill="url(#grid)" />
-  <rect x="2" y="2" width="1196" height="316" rx="21" fill="url(#glowEmerald)" />
-  <rect x="2" y="2" width="1196" height="316" rx="21" fill="url(#glowSky)" />
+  <!-- Pure Obsidian App Canvas -->
+  <rect x="1" y="1" width="1198" height="338" rx="20" fill="#000000" stroke="#ffffff" stroke-opacity="0.14" stroke-width="1.2" />
+  <rect x="2" y="2" width="1196" height="336" rx="19" fill="url(#topGlow)" />
+  <rect x="2" y="2" width="1196" height="336" rx="19" fill="url(#mintGlow)" />
 
-  <!-- Left Logo Emblem -->
-  <g transform="translate(64, 72)">
-    <rect x="0" y="0" width="64" height="64" rx="16" fill="#0f1218" stroke="#27272a" stroke-width="1.5" />
-    <circle cx="32" cy="32" r="22" stroke="#10b981" stroke-opacity="0.35" stroke-width="1.2" stroke-dasharray="32 14" />
-    <path d="M20 39 L29 28 L35 33 L45 20" stroke="#10b981" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" />
-    <circle cx="45" cy="20" r="3" fill="#38bdf8" />
-    <path d="M36 42 L45 42" stroke="#e4e4e7" stroke-width="2.6" stroke-linecap="round" />
+  <!-- Subtle Frameless App Header Hairline -->
+  <line x1="1" y1="40" x2="1199" y2="40" stroke="#ffffff" stroke-opacity="0.07" />
+  <circle cx="24" cy="20" r="4.5" fill="#ffffff" fill-opacity="0.18" />
+  <circle cx="40" cy="20" r="4.5" fill="#ffffff" fill-opacity="0.18" />
+  <circle cx="56" cy="20" r="4.5" fill="#7fe3c4" fill-opacity="0.7" />
+  <text x="74" y="24" fill="#a3a3a3" font-family="Geist, Inter, Segoe UI, sans-serif" font-size="11.5" font-weight="600" letter-spacing="0.04em">MEXC QUANT · OBSIDIAN TERMINAL</text>
+
+  <!-- Topbar Status Pill -->
+  <g transform="translate(996, 9)">
+    <rect x="0" y="0" width="182" height="22" rx="999" fill="#0a0a0a" stroke="#ffffff" stroke-opacity="0.14" />
+    <circle cx="14" cy="11" r="3.5" fill="#7fe3c4" />
+    <text x="24" y="14.5" fill="#7fe3c4" font-family="Geist Mono, Consolas, monospace" font-size="10.5" font-weight="600">24/7 PAPER · CLOUD</text>
   </g>
 
-  <!-- Title & Tagline -->
-  <text x="148" y="99" fill="#fafafa" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif" font-size="38" font-weight="700" letter-spacing="-0.8">
+  <!-- Left Side: App Brand Orb (Logo Q + Orbiting Arc + Mint Arrow) -->
+  <g transform="translate(56, 72)">
+    <circle cx="38" cy="38" r="38" stroke="#7fe3c4" stroke-opacity="0.16" stroke-width="1" />
+    <circle cx="38" cy="38" r="33" stroke="#7fe3c4" stroke-opacity="0.65" stroke-width="1.5" stroke-dasharray="58 150" stroke-linecap="round" />
+    <circle cx="38" cy="38" r="27" fill="#060606" stroke="#ffffff" stroke-opacity="0.22" stroke-width="1.2" />
+    <!-- Crisp Q + Mint Breakthrough Arrow -->
+    <circle cx="36" cy="38" r="11.5" stroke="#f4f4f4" stroke-width="3.6" />
+    <line x1="41" y1="43" x2="48" y2="50" stroke="#f4f4f4" stroke-width="3.6" stroke-linecap="round" />
+    <line x1="36" y1="38" x2="51" y2="23" stroke="#7fe3c4" stroke-width="2.6" stroke-linecap="round" />
+    <circle cx="51" cy="23" r="2.8" fill="#7fe3c4" />
+  </g>
+
+  <!-- Brand Typography -->
+  <text x="150" y="106" fill="#f4f4f4" font-family="Space Grotesk, Geist, Inter, Segoe UI, sans-serif" font-size="38" font-weight="700" letter-spacing="-0.8">
     MEXC Quant
   </text>
-  <text x="148" y="131" fill="#a1a1aa" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif" font-size="16" font-weight="400">
-    Native Rust + Tauri v2 Quantitative Futures Terminal &amp; 24/7 Cloud Engine
+  <text x="150" y="136" fill="#a3a3a3" font-family="Geist, Inter, Segoe UI, sans-serif" font-size="15.5">
+    Native Rust + Tauri v2 Futures Terminal &amp; 24/7 Cloud Engine
   </text>
 
-  <!-- Status badge -->
-  <g transform="translate(64, 162)">
-    <rect x="0" y="0" width="218" height="28" rx="999" fill="#10b981" fill-opacity="0.12" stroke="#10b981" stroke-opacity="0.4" />
-    <circle cx="16" cy="14" r="4" fill="#10b981" />
-    <text x="28" y="18.5" fill="#6ee7b7" font-family="JetBrains Mono, Consolas, monospace" font-size="12" font-weight="600">
-      ZERO-COST · 24/7 PAPER CLOUD
-    </text>
+  <!-- Monochrome / Mint Feature Pills matching App Chrome -->
+  <g transform="translate(56, 178)" font-family="Geist Mono, Consolas, monospace" font-size="11.5" font-weight="500">
+    <rect x="0" y="0" width="128" height="30" rx="9" fill="#0a0a0a" stroke="#ffffff" stroke-opacity="0.14" />
+    <circle cx="14" cy="15" r="3" fill="#7fe3c4" />
+    <text x="24" y="19" fill="#f4f4f4">Rust + Tauri v2</text>
+
+    <rect x="138" y="0" width="112" height="30" rx="9" fill="#0a0a0a" stroke="#ffffff" stroke-opacity="0.14" />
+    <circle cx="152" cy="15" r="3" fill="#f2c477" />
+    <text x="162" y="19" fill="#f4f4f4">TradingView</text>
+
+    <rect x="260" y="0" width="132" height="30" rx="9" fill="#0a0a0a" stroke="#ffffff" stroke-opacity="0.14" />
+    <circle cx="274" cy="15" r="3" fill="#7fe3c4" />
+    <text x="284" y="19" fill="#f4f4f4">Telegram Mirror</text>
+
+    <rect x="0" y="40" width="144" height="30" rx="9" fill="#0a0a0a" stroke="#ffffff" stroke-opacity="0.14" />
+    <text x="14" y="59" fill="#a3a3a3">6 Markets · 15m/4h</text>
+
+    <rect x="154" y="40" width="122" height="30" rx="9" fill="#0a0a0a" stroke="#ffffff" stroke-opacity="0.14" />
+    <text x="168" y="59" fill="#a3a3a3">What-If Risk Sim</text>
+
+    <rect x="286" y="40" width="106" height="30" rx="9" fill="#0a0a0a" stroke="#7fe3c4" stroke-opacity="0.38" />
+    <text x="300" y="59" fill="#7fe3c4">Auto-Update</text>
   </g>
 
-  <!-- Pill Tags -->
-  <g transform="translate(64, 214)" font-family="JetBrains Mono, Consolas, monospace" font-size="12" font-weight="500">
-    <rect x="0" y="0" width="124" height="30" rx="8" fill="#14161b" stroke="#27272a" />
-    <text x="14" y="19.5" fill="#e4e4e7">Rust + Tauri v2</text>
+  <!-- Subtle Bottom Caption -->
+  <text x="56" y="294" fill="#737373" font-family="Geist Mono, Consolas, monospace" font-size="11">
+    OBSIDIAN · GRAPHITE · FROST   |   -15% THROTTLE · -20% KILL-SWITCH
+  </text>
 
-    <rect x="134" y="0" width="152" height="30" rx="8" fill="#14161b" stroke="#27272a" />
-    <text x="148" y="19.5" fill="#e4e4e7">Multi-Profile Cloud</text>
+  <!-- Right Side: Miniature Replica of the Live Obsidian Dashboard -->
+  <g transform="translate(650, 58)">
+    <!-- Mini Hero Equity Card -->
+    <rect x="0" y="0" width="332" height="162" rx="14" fill="url(#tileGrad)" stroke="#ffffff" stroke-opacity="0.13" />
+    <text x="16" y="24" fill="#a3a3a3" font-family="Geist, Segoe UI, sans-serif" font-size="11" font-weight="600">CAPITAL DA CONTA</text>
+    <text x="16" y="52" fill="#f4f4f4" font-family="Space Grotesk, Geist, sans-serif" font-size="26" font-weight="700" letter-spacing="-0.6">1,048.20 <tspan fill="#737373" font-size="13" font-weight="500">USDT</tspan></text>
+    <rect x="252" y="13" width="64" height="20" rx="999" fill="#7fe3c4" fill-opacity="0.14" stroke="#7fe3c4" stroke-opacity="0.4" />
+    <text x="261" y="26.5" fill="#7fe3c4" font-family="Geist Mono, monospace" font-size="10.5" font-weight="600">+4.82%</text>
 
-    <rect x="296" y="0" width="106" height="30" rx="8" fill="#14161b" stroke="#27272a" />
-    <text x="310" y="19.5" fill="#e4e4e7">TradingView</text>
+    <!-- Equity Chart inside Hero Card -->
+    <path d="M16 144 C56 140, 88 122, 128 126 C168 130, 198 102, 238 96 C272 91, 294 78, 316 70 L316 148 L16 148 Z" fill="url(#eqFill)" />
+    <path d="M16 144 C56 140, 88 122, 128 126 C168 130, 198 102, 238 96 C272 91, 294 78, 316 70" stroke="#7fe3c4" stroke-width="2.2" stroke-linecap="round" />
+    <circle cx="316" cy="70" r="3.5" fill="#7fe3c4" stroke="#000000" stroke-width="1.5" />
 
-    <rect x="412" y="0" width="126" height="30" rx="8" fill="#14161b" stroke="#27272a" />
-    <text x="426" y="19.5" fill="#e4e4e7">Telegram Mirror</text>
+    <!-- Right Column: 2 Radial Gauges matching Dashboard -->
+    <g transform="translate(344, 0)">
+      <rect x="0" y="0" width="160" height="76" rx="14" fill="#0a0a0a" stroke="#ffffff" stroke-opacity="0.13" />
+      <circle cx="36" cy="38" r="21" stroke="#ffffff" stroke-opacity="0.1" stroke-width="4" />
+      <circle cx="36" cy="38" r="21" stroke="#7fe3c4" stroke-width="4" stroke-dasharray="18 132" stroke-linecap="round" transform="rotate(-90 36 38)" />
+      <text x="36" y="42" text-anchor="middle" fill="#f4f4f4" font-family="Geist Mono, monospace" font-size="10.5" font-weight="600">0.4%</text>
+      <text x="68" y="34" fill="#f4f4f4" font-family="Geist, Segoe UI, sans-serif" font-size="11.5" font-weight="600">Drawdown</text>
+      <text x="68" y="49" fill="#737373" font-family="Geist Mono, monospace" font-size="10">Kill -20%</text>
 
-    <rect x="548" y="0" width="144" height="30" rx="8" fill="#14161b" stroke="#27272a" />
-    <text x="562" y="19.5" fill="#6ee7b7">SHA-256 Updater</text>
-  </g>
-
-  <!-- Right Live Chart Preview Card -->
-  <g transform="translate(744, 44)">
-    <rect x="0" y="0" width="396" height="232" rx="16" fill="#0d1016" fill-opacity="0.92" stroke="#27272a" stroke-width="1.2" />
-    <text x="18" y="28" fill="#71717a" font-family="JetBrains Mono, Consolas, monospace" font-size="11" font-weight="600">QUANT PORTFOLIO · LIVE ENGINE</text>
-    <circle cx="372" cy="24" r="4" fill="#10b981" />
-
-    <!-- Subtle Candlesticks -->
-    <g opacity="0.72">
-      <line x1="36" y1="158" x2="36" y2="196" stroke="#10b981" stroke-width="1.5" /><rect x="31" y="168" width="10" height="20" rx="2" fill="#10b981" />
-      <line x1="62" y1="152" x2="62" y2="188" stroke="#f43f5e" stroke-width="1.5" /><rect x="57" y="160" width="10" height="18" rx="2" fill="#f43f5e" />
-      <line x1="88" y1="138" x2="88" y2="178" stroke="#10b981" stroke-width="1.5" /><rect x="83" y="146" width="10" height="22" rx="2" fill="#10b981" />
-      <line x1="114" y1="126" x2="114" y2="168" stroke="#10b981" stroke-width="1.5" /><rect x="109" y="135" width="10" height="21" rx="2" fill="#10b981" />
-      <line x1="140" y1="132" x2="140" y2="166" stroke="#f43f5e" stroke-width="1.5" /><rect x="135" y="139" width="10" height="15" rx="2" fill="#f43f5e" />
-      <line x1="166" y1="108" x2="166" y2="152" stroke="#10b981" stroke-width="1.5" /><rect x="161" y="116" width="10" height="25" rx="2" fill="#10b981" />
-      <line x1="192" y1="96" x2="192" y2="138" stroke="#10b981" stroke-width="1.5" /><rect x="187" y="106" width="10" height="22" rx="2" fill="#10b981" />
-      <line x1="218" y1="100" x2="218" y2="134" stroke="#f43f5e" stroke-width="1.5" /><rect x="213" y="107" width="10" height="14" rx="2" fill="#f43f5e" />
-      <line x1="244" y1="84" x2="244" y2="124" stroke="#10b981" stroke-width="1.5" /><rect x="239" y="92" width="10" height="22" rx="2" fill="#10b981" />
-      <line x1="270" y1="74" x2="270" y2="112" stroke="#10b981" stroke-width="1.5" /><rect x="265" y="81" width="10" height="20" rx="2" fill="#10b981" />
-      <line x1="296" y1="68" x2="296" y2="104" stroke="#10b981" stroke-width="1.5" /><rect x="291" y="75" width="10" height="17" rx="2" fill="#10b981" />
-      <line x1="322" y1="58" x2="322" y2="96" stroke="#38bdf8" stroke-width="1.5" /><rect x="317" y="65" width="10" height="18" rx="2" fill="#38bdf8" />
+      <rect x="0" y="86" width="160" height="76" rx="14" fill="#0a0a0a" stroke="#ffffff" stroke-opacity="0.13" />
+      <circle cx="36" cy="124" r="21" stroke="#ffffff" stroke-opacity="0.1" stroke-width="4" />
+      <circle cx="36" cy="124" r="21" stroke="#f2c477" stroke-width="4" stroke-dasharray="84 132" stroke-linecap="round" transform="rotate(-90 36 124)" />
+      <text x="36" y="128" text-anchor="middle" fill="#f4f4f4" font-family="Geist Mono, monospace" font-size="10.5" font-weight="600">1.84</text>
+      <text x="68" y="120" fill="#f4f4f4" font-family="Geist, Segoe UI, sans-serif" font-size="11.5" font-weight="600">Performance</text>
+      <text x="68" y="135" fill="#737373" font-family="Geist Mono, monospace" font-size="10">PF · Win 62%</text>
     </g>
 
-    <!-- Equity overlay -->
-    <path d="M 22 198 C 80 184, 118 164, 165 148 C 215 130, 260 105, 315 84 C 344 73, 362 66, 376 58 L 376 206 L 22 206 Z" fill="url(#curveFill)" />
-    <path d="M 22 198 C 80 184, 118 164, 165 148 C 215 130, 260 105, 315 84 C 344 73, 362 66, 376 58" stroke="url(#curve)" stroke-width="2.5" stroke-linecap="round" />
-    <circle cx="376" cy="58" r="4.5" fill="#38bdf8" stroke="#09090b" stroke-width="2" />
+    <!-- Bottom Market Cards Row -->
+    <g transform="translate(0, 174)">
+      <rect x="0" y="0" width="160" height="78" rx="12" fill="#0a0a0a" stroke="#ffffff" stroke-opacity="0.13" />
+      <text x="12" y="21" fill="#f4f4f4" font-family="Space Grotesk, sans-serif" font-size="12.5" font-weight="700">BTC</text>
+      <text x="116" y="20" fill="#7fe3c4" font-family="Geist Mono, monospace" font-size="9.5" font-weight="600">24/7</text>
+      <text x="12" y="42" fill="#f4f4f4" font-family="Geist Mono, monospace" font-size="14" font-weight="600">98,420.5</text>
+      <path d="M12 66 L36 60 L60 63 L86 52 L114 55 L144 46" stroke="#7fe3c4" stroke-width="1.6" stroke-linecap="round" />
 
-    <!-- Bottom metrics row -->
-    <line x1="18" y1="205" x2="378" y2="205" stroke="#27272a" stroke-width="1" />
-    <text x="18" y="221" fill="#a1a1aa" font-family="JetBrains Mono, Consolas, monospace" font-size="10.5">6 Markets · 6 Causal Strategies · -20% Kill-Switch</text>
+      <rect x="172" y="0" width="160" height="78" rx="12" fill="#0a0a0a" stroke="#ffffff" stroke-opacity="0.13" />
+      <text x="184" y="21" fill="#f4f4f4" font-family="Space Grotesk, sans-serif" font-size="12.5" font-weight="700">SOL</text>
+      <text x="288" y="20" fill="#7fe3c4" font-family="Geist Mono, monospace" font-size="9.5" font-weight="600">24/7</text>
+      <text x="184" y="42" fill="#f4f4f4" font-family="Geist Mono, monospace" font-size="14" font-weight="600">214.80</text>
+      <path d="M184 62 L210 66 L236 58 L262 61 L288 50 L316 47" stroke="#7fe3c4" stroke-width="1.6" stroke-linecap="round" />
+
+      <rect x="344" y="0" width="160" height="78" rx="12" fill="#0a0a0a" stroke="#7fe3c4" stroke-opacity="0.28" />
+      <text x="356" y="21" fill="#f4f4f4" font-family="Space Grotesk, sans-serif" font-size="12.5" font-weight="700">XAU</text>
+      <text x="454" y="20" fill="#f2c477" font-family="Geist Mono, monospace" font-size="9.5" font-weight="600">ABERTO</text>
+      <text x="356" y="42" fill="#f4f4f4" font-family="Geist Mono, monospace" font-size="14" font-weight="600">2,684.10</text>
+      <path d="M356 54 L384 58 L410 50 L438 56 L464 60 L490 52" stroke="#f2c477" stroke-width="1.6" stroke-linecap="round" />
+    </g>
   </g>
 </svg>
