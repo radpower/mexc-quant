@@ -59,10 +59,12 @@ if (fs.existsSync(path.join(root, "desktop/renderer/logo.png"))) {
     path.join(rendererOut, "logo.png")
   );
 }
-fs.cpSync(
-  path.join(root, "desktop/renderer/fonts"),
-  path.join(rendererOut, "fonts"),
-  { recursive: true }
-);
+if (fs.existsSync(path.join(root, "desktop/renderer/fonts"))) {
+  fs.cpSync(
+    path.join(root, "desktop/renderer/fonts"),
+    path.join(rendererOut, "fonts"),
+    { recursive: true }
+  );
+}
 
 console.log("Desktop bundle built cleanly into dist-desktop/");

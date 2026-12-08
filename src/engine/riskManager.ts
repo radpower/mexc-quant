@@ -23,8 +23,12 @@ export function evaluateDrawdown(
   peakEquity: number,
   risk: RiskConfig
 ): DrawdownCheck {
-  const safePeak = Math.max(peakEquity, risk.initialCapital);
-  const drawdownPct = safePeak > 0 ? Math.max(0, ((safePeak - currentEquity) / safePeak) * 100) : 0;
+  const safePeak =
+    Number.isFinite(peakEquity) && peakEquity > 0
+      ? peakEquity
+      : Math.max(1, Number.isFinite(risk.initialCapital) ? risk.initialCapital : 1000);
+  const safeEquity = Number.isFinite(currentEquity) ? currentEquity : 0;
+  const drawdownPct = safePeak > 0 ? Math.max(0, ((safePeak - safeEquity) / safePeak) * 100) : 0;
   return {
     drawdownPct,
     throttled: drawdownPct >= risk.drawdownThrottlePct,
@@ -99,7 +103,7 @@ export function computePositionSize(params: {
     if (openInCluster >= clusterLimit) {
       return {
         allowed: false,
-        rejectReason: `Proteção de correlação: já existe ${openInCluster}/${clusterLimit} posição aberta no grupo "${targetCluster}".`,
+        rejectReason: `Max ${clusterLimit} position(s) per cluster (${targetCluster}) reached`,
         quantity: 0,
         notional: 0,
         marginUsed: 0,
@@ -110,8 +114,34 @@ export function computePositionSize(params: {
     }
   }
 
+  if (
+    !Number.isFinite(equity) ||
+    equity <= 0 ||
+    !Number.isFinite(freeMargin) ||
+    freeMargin <= 0 ||
+    !Number.isFinite(risk.riskPerTradePct) ||
+    risk.riskPerTradePct <= 0 ||
+    !Number.isFinite(risk.maxLeverage) ||
+    risk.maxLeverage <= 0 ||
+    !Number.isFinite(risk.takerFeeRate) ||
+    risk.takerFeeRate < 0 ||
+    !Number.isFinite(risk.slippageRate) ||
+    risk.slippageRate < 0
+  ) {
+    return {
+      allowed: false,
+      rejectReason: "Invalid equity, margin, or risk parameters",
+      quantity: 0,
+      notional: 0,
+      marginUsed: 0,
+      leverage: 1,
+      riskUsdt: 0,
+      effectiveRiskPct: 0,
+    };
+  }
+
   const stopDist = side === "LONG" ? entryPrice - stopLoss : stopLoss - entryPrice;
-  if (!Number.isFinite(stopDist) || stopDist <= 0 || entryPrice <= 0) {
+  if (!Number.isFinite(stopDist) || stopDist <= 0 || !Number.isFinite(entryPrice) || entryPrice <= 0) {
     return {
       allowed: false,
       rejectReason: "Invalid stop loss distance",
@@ -146,10 +176,14 @@ export function computePositionSize(params: {
     quantity = notional / entryPrice;
   }
 
-  if (notional < 10) {
+  if (
+    !Number.isFinite(notional) ||
+    !Number.isFinite(quantity) ||
+    notional < 10
+  ) {
     return {
       allowed: false,
-      rejectReason: `Computed notional (${notional.toFixed(2)} USDT) below minimum 10 USDT`,
+      rejectReason: `Computed notional (${Number.isFinite(notional) ? notional.toFixed(2) : "NaN"} USDT) below minimum 10 USDT`,
       quantity: 0,
       notional: 0,
       marginUsed: 0,
@@ -166,7 +200,12 @@ export function computePositionSize(params: {
   const marginUsed = Math.min(freeMargin * 0.95, Math.max(minMarginForLeverage, minMarginForSafety));
   const effectiveLeverage = marginUsed > 0 ? notional / marginUsed : risk.maxLeverage;
 
-  if (marginUsed <= 0 || effectiveLeverage > risk.maxLeverage + 0.05) {
+  if (
+    !Number.isFinite(marginUsed) ||
+    marginUsed <= 0 ||
+    !Number.isFinite(effectiveLeverage) ||
+    effectiveLeverage > risk.maxLeverage + 0.05
+  ) {
     return {
       allowed: false,
       rejectReason: "Insufficient free margin under max leverage cap",

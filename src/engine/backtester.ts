@@ -53,8 +53,9 @@ function getFundingRateAt(
 function computeBuyAndHold(candles: Candle[]): { returnPct: number; maxDdPct: number } {
   if (candles.length < 2) return { returnPct: 0, maxDdPct: 0 };
   const first = candles[0]!.close;
+  if (!Number.isFinite(first) || first <= 0) return { returnPct: 0, maxDdPct: 0 };
   const last = candles[candles.length - 1]!.close;
-  let peak = first;
+  let peak = Math.max(first, candles[0]!.high);
   let maxDd = 0;
   for (const c of candles) {
     if (c.high > peak) peak = c.high;
@@ -179,11 +180,12 @@ export function runPortfolioBacktest(
       for (const sym of symbolOrder) {
         const pending = pendingSignals.get(sym);
         if (!pending) continue;
-        pendingSignals.delete(sym);
 
-        if (openPositions.has(sym)) continue;
         const bar = candleMaps.get(sym)?.get(ts);
-        if (!bar) continue;
+        if (!bar) continue; // Market closed (e.g. TradFi weekend) — hold pending signal until next open bar
+
+        pendingSignals.delete(sym);
+        if (openPositions.has(sym)) continue;
 
         lastPriceBySymbol.set(sym, bar.open);
         const entryPrice = applySlippage(bar.open, pending.side, true, risk.slippageRate);
@@ -256,7 +258,7 @@ export function runPortfolioBacktest(
     const utcHour = new Date(ts).getUTCHours();
     if (utcHour % 8 === 0) {
       for (const pos of openPositions.values()) {
-        if (ts - pos.lastFundingTime >= EIGHT_HOURS_MS - 1000) {
+        if (ts > pos.lastFundingTime) {
           const bar = candleMaps.get(pos.symbol)?.get(ts);
           const mark = bar?.open ?? lastPriceBySymbol.get(pos.symbol) ?? pos.entryPrice;
           const lookup = fundingLookups.get(pos.symbol)!;
@@ -350,15 +352,16 @@ export function runPortfolioBacktest(
     closePosition(pos, mark, finalTs, "END_OF_DATA");
   }
 
+  const safeInitial = Math.max(1, risk.initialCapital);
   const finalEquity = cash;
   const netProfitUsdt = finalEquity - risk.initialCapital;
-  const netReturnPct = (netProfitUsdt / risk.initialCapital) * 100;
+  const netReturnPct = (netProfitUsdt / safeInitial) * 100;
 
   const startMs = timeline[0] ?? 0;
   const endMs = timeline[timeline.length - 1] ?? 0;
   const years = Math.max(1 / 365, (endMs - startMs) / YEAR_MS);
   const cagrPct =
-    finalEquity > 0 ? (Math.pow(finalEquity / risk.initialCapital, 1 / years) - 1) * 100 : -100;
+    finalEquity > 0 ? (Math.pow(finalEquity / safeInitial, 1 / years) - 1) * 100 : -100;
 
   const wins = trades.filter((t) => t.netPnlUsdt > 0);
   const losses = trades.filter((t) => t.netPnlUsdt <= 0);

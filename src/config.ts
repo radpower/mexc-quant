@@ -2,6 +2,23 @@ import fs from "node:fs";
 import path from "node:path";
 import type { AssetClass, BotConfig, RiskCluster } from "./types.ts";
 
+export const ALLOWED_SYMBOLS = ["BTC_USDT", "ETH_USDT", "XAU_USDT", "NAS100_USDT"] as const;
+
+export const DEFAULT_RISK_CONFIG = {
+  initialCapital: 1000,
+  riskPerTradePct: 1.0,
+  maxLeverage: 3,
+  maxConcurrentPositions: 3,
+  maxPositionsPerCluster: 1,
+  drawdownThrottlePct: 15.0,
+  maxDrawdownKillPct: 20.0,
+  takerFeeRate: 0.0006,
+  slippageRate: 0.0003,
+  defaultFundingRate8h: 0.0001,
+  tradfiWeekendFilter: true,
+  maxAllowedSpreadPct: 0.15,
+};
+
 const TRADFI_PREFIXES = ["XAU", "XAG", "NAS100", "SPX500", "US30", "UK100", "OIL", "EUR", "GBP", "JPY"];
 const METALS_PREFIXES = ["XAU", "XAG", "GOLD("];
 const INDICES_PREFIXES = ["NAS100", "SPX500", "US30", "UK100", "DE40", "JP225"];
@@ -82,20 +99,26 @@ export function loadConfig(envFilePath = ".env"): BotConfig {
     instanceName: get("BOT_INSTANCE_NAME") || "friend-paper",
     mode,
     symbols,
-    strategyName: get("STRATEGY_NAME") || "regime_hybrid",
+    strategyName: get("STRATEGY_NAME") || "turtle_4h_trend",
     risk: {
-      initialCapital: num(get("INITIAL_CAPITAL"), 1000),
-      riskPerTradePct: num(get("RISK_PER_TRADE_PCT"), 1.0),
+      initialCapital: num(get("INITIAL_CAPITAL"), DEFAULT_RISK_CONFIG.initialCapital),
+      riskPerTradePct: num(get("RISK_PER_TRADE_PCT"), DEFAULT_RISK_CONFIG.riskPerTradePct),
       maxLeverage,
-      maxConcurrentPositions: Math.max(1, Math.floor(num(get("MAX_CONCURRENT_POSITIONS"), 3))),
-      maxPositionsPerCluster: Math.max(1, Math.floor(num(get("MAX_POSITIONS_PER_CLUSTER"), 1))),
-      drawdownThrottlePct: num(get("DRAWDOWN_THROTTLE_PCT"), 15.0),
-      maxDrawdownKillPct: num(get("MAX_DRAWDOWN_KILL_PCT"), 20.0),
-      takerFeeRate: num(get("TAKER_FEE_RATE"), 0.0006),
-      slippageRate: num(get("SLIPPAGE_RATE"), 0.0003),
-      defaultFundingRate8h: num(get("DEFAULT_FUNDING_RATE_8H"), 0.0001),
-      tradfiWeekendFilter: bool(get("TRADFI_WEEKEND_FILTER"), true),
-      maxAllowedSpreadPct: num(get("MAX_ALLOWED_SPREAD_PCT"), 0.15),
+      maxConcurrentPositions: Math.max(
+        1,
+        Math.floor(num(get("MAX_CONCURRENT_POSITIONS"), DEFAULT_RISK_CONFIG.maxConcurrentPositions))
+      ),
+      maxPositionsPerCluster: Math.max(
+        1,
+        Math.floor(num(get("MAX_POSITIONS_PER_CLUSTER"), DEFAULT_RISK_CONFIG.maxPositionsPerCluster))
+      ),
+      drawdownThrottlePct: num(get("DRAWDOWN_THROTTLE_PCT"), DEFAULT_RISK_CONFIG.drawdownThrottlePct),
+      maxDrawdownKillPct: num(get("MAX_DRAWDOWN_KILL_PCT"), DEFAULT_RISK_CONFIG.maxDrawdownKillPct),
+      takerFeeRate: num(get("TAKER_FEE_RATE"), DEFAULT_RISK_CONFIG.takerFeeRate),
+      slippageRate: num(get("SLIPPAGE_RATE"), DEFAULT_RISK_CONFIG.slippageRate),
+      defaultFundingRate8h: num(get("DEFAULT_FUNDING_RATE_8H"), DEFAULT_RISK_CONFIG.defaultFundingRate8h),
+      tradfiWeekendFilter: bool(get("TRADFI_WEEKEND_FILTER"), DEFAULT_RISK_CONFIG.tradfiWeekendFilter),
+      maxAllowedSpreadPct: num(get("MAX_ALLOWED_SPREAD_PCT"), DEFAULT_RISK_CONFIG.maxAllowedSpreadPct),
     },
     telegramBotToken: get("TELEGRAM_BOT_TOKEN") || "",
     telegramChatId: get("TELEGRAM_CHAT_ID") || "",

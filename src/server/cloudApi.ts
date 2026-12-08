@@ -1,5 +1,8 @@
 import crypto from "node:crypto";
 import http from "node:http";
+import { promisify } from "node:util";
+
+const scryptAsync = promisify(crypto.scrypt);
 
 export interface AuthResponse {
   ok: boolean;
@@ -19,15 +22,15 @@ export interface CloudApiProfileAdapter {
     password: string;
     name?: string;
     initialCapital?: number;
-  }) => AuthResponse;
-  loginAccount?: (params: { username: string; password: string }) => AuthResponse;
+  }) => AuthResponse | Promise<AuthResponse>;
+  loginAccount?: (params: { username: string; password: string }) => AuthResponse | Promise<AuthResponse>;
   getSnapshotForProfile: (profileId: string) => unknown;
   pauseProfile: (profileId: string) => unknown;
   resumeProfile: (profileId: string) => unknown;
   killProfile: (profileId: string) => unknown;
   closePositionForProfile: (profileId: string, symbol: string) => unknown;
-  resetProfile: (profileId: string) => unknown;
-  updateProfileSettings: (profileId: string, patch: Record<string, unknown>) => unknown;
+  resetProfile: (profileId: string) => unknown | Promise<unknown>;
+  updateProfileSettings: (profileId: string, patch: Record<string, unknown>) => unknown | Promise<unknown>;
   runCycleNowForProfile: (profileId: string) => Promise<unknown>;
   exportCsvStringForProfile: (profileId: string) => string;
 }
@@ -46,18 +49,18 @@ export function generateLinkCode(): string {
   return out;
 }
 
-export function hashPassword(password: string): string {
+export async function hashPassword(password: string): Promise<string> {
   const salt = crypto.randomBytes(16).toString("hex");
-  const key = crypto.scryptSync(password, salt, 64).toString("hex");
-  return `scrypt$${salt}$${key}`;
+  const key = (await scryptAsync(password, salt, 64)) as Buffer;
+  return `scrypt$${salt}$${key.toString("hex")}`;
 }
 
-export function verifyPassword(password: string, storedHash: string): boolean {
+export async function verifyPassword(password: string, storedHash: string): Promise<boolean> {
   const parts = storedHash.split("$");
   if (parts.length !== 3 || parts[0] !== "scrypt") return false;
   const [, salt, keyHex] = parts;
-  if (!salt || !keyHex) return false;
-  const derived = crypto.scryptSync(password, salt, 64);
+  if (!salt || !keyHex || password.length > 256) return false;
+  const derived = (await scryptAsync(password, salt, 64)) as Buffer;
   const expected = Buffer.from(keyHex, "hex");
   if (derived.length !== expected.length) return false;
   return crypto.timingSafeEqual(derived, expected);
@@ -81,7 +84,11 @@ async function readJsonBody(req: http.IncomingMessage): Promise<Record<string, u
   }
   const raw = Buffer.concat(chunks).toString("utf8").trim();
   if (!raw) return {};
-  return JSON.parse(raw) as Record<string, unknown>;
+  const parsed: unknown = JSON.parse(raw);
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new Error("Request body must be a JSON object");
+  }
+  return parsed as Record<string, unknown>;
 }
 
 function sendJson(res: http.ServerResponse, status: number, payload: unknown): void {
@@ -104,6 +111,7 @@ export class CloudApiServer {
   private readonly port: number;
   private readonly host: string;
   private server: http.Server | null = null;
+  private readonly rateHits = new Map<string, number[]>();
 
   constructor(adapter: CloudApiProfileAdapter, port = 8787, host = "0.0.0.0") {
     this.adapter = adapter;
@@ -111,11 +119,32 @@ export class CloudApiServer {
     this.host = host;
   }
 
+  private checkRateLimit(key: string, maxReq: number, windowMs: number): boolean {
+    const now = Date.now();
+    const cutoff = now - windowMs;
+    const prev = this.rateHits.get(key) ?? [];
+    const recent = prev.filter((ts) => ts > cutoff);
+    if (recent.length >= maxReq) {
+      this.rateHits.set(key, recent);
+      return false;
+    }
+    recent.push(now);
+    this.rateHits.set(key, recent);
+    if (this.rateHits.size > 2000) {
+      for (const [k, arr] of this.rateHits.entries()) {
+        if (arr.every((ts) => ts <= cutoff)) this.rateHits.delete(k);
+      }
+    }
+    return true;
+  }
+
   async start(): Promise<{ port: number }> {
     return new Promise((resolve, reject) => {
       const srv = http.createServer((req, res) => {
         void this.handleRequest(req, res);
       });
+      srv.requestTimeout = 15_000;
+      srv.headersTimeout = 10_000;
       srv.on("error", reject);
       srv.listen(this.port, this.host, () => {
         this.server = srv;
@@ -128,17 +157,32 @@ export class CloudApiServer {
   }
 
   stop(): void {
+    this.server?.closeAllConnections?.();
     this.server?.close();
     this.server = null;
+    this.rateHits.clear();
   }
 
   private async handleRequest(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
     try {
-      const url = new URL(req.url || "/", `http://${req.headers.host || "localhost"}`);
+      const url = new URL(req.url || "/", "http://localhost");
       const method = (req.method || "GET").toUpperCase();
+      const clientIp = req.socket.remoteAddress || "unknown";
 
       if (method === "GET" && url.pathname === "/api/v1/health") {
         return sendJson(res, 200, { ok: true, service: "mexc-quant-cloud", timestamp: Date.now() });
+      }
+
+      const isAuthRoute = url.pathname.startsWith("/api/v1/auth/");
+      if (isAuthRoute) {
+        if (!this.checkRateLimit(`auth:${clientIp}`, 25, 15 * 60_000)) {
+          return sendJson(res, 429, {
+            ok: false,
+            error: "Demasiadas tentativas de login. Aguarda alguns minutos.",
+          });
+        }
+      } else if (!this.checkRateLimit(`api:${clientIp}`, 180, 60_000)) {
+        return sendJson(res, 429, { ok: false, error: "Rate limit exceeded" });
       }
 
       // Public auth routes: Register & Login
@@ -146,8 +190,13 @@ export class CloudApiServer {
         if (!this.adapter.registerAccount) {
           return sendJson(res, 501, { ok: false, error: "Registration disabled" });
         }
-        const body = await readJsonBody(req);
-        const result = this.adapter.registerAccount({
+        let body: Record<string, unknown>;
+        try {
+          body = await readJsonBody(req);
+        } catch (err) {
+          return sendJson(res, 400, { ok: false, error: err instanceof Error ? err.message : "Invalid JSON" });
+        }
+        const result = await this.adapter.registerAccount({
           username: String(body.username ?? ""),
           password: String(body.password ?? ""),
           name: body.name ? String(body.name) : undefined,
@@ -160,8 +209,13 @@ export class CloudApiServer {
         if (!this.adapter.loginAccount) {
           return sendJson(res, 501, { ok: false, error: "Login disabled" });
         }
-        const body = await readJsonBody(req);
-        const result = this.adapter.loginAccount({
+        let body: Record<string, unknown>;
+        try {
+          body = await readJsonBody(req);
+        } catch (err) {
+          return sendJson(res, 400, { ok: false, error: err instanceof Error ? err.message : "Invalid JSON" });
+        }
+        const result = await this.adapter.loginAccount({
           username: String(body.username ?? ""),
           password: String(body.password ?? ""),
         });
@@ -207,7 +261,7 @@ export class CloudApiServer {
       }
 
       if (method === "POST" && url.pathname === "/api/v1/reset") {
-        return sendJson(res, 200, this.adapter.resetProfile(profileId));
+        return sendJson(res, 200, await this.adapter.resetProfile(profileId));
       }
 
       if (method === "POST" && url.pathname === "/api/v1/cycle") {
@@ -216,15 +270,25 @@ export class CloudApiServer {
       }
 
       if (method === "POST" && url.pathname === "/api/v1/close-position") {
-        const body = await readJsonBody(req);
+        let body: Record<string, unknown>;
+        try {
+          body = await readJsonBody(req);
+        } catch (err) {
+          return sendJson(res, 400, { ok: false, error: err instanceof Error ? err.message : "Invalid JSON" });
+        }
         const sym = String(body.symbol || "").toUpperCase();
         if (!sym) return sendJson(res, 400, { ok: false, error: "Missing symbol" });
         return sendJson(res, 200, this.adapter.closePositionForProfile(profileId, sym));
       }
 
       if (method === "POST" && url.pathname === "/api/v1/settings") {
-        const body = await readJsonBody(req);
-        return sendJson(res, 200, this.adapter.updateProfileSettings(profileId, body));
+        let body: Record<string, unknown>;
+        try {
+          body = await readJsonBody(req);
+        } catch (err) {
+          return sendJson(res, 400, { ok: false, error: err instanceof Error ? err.message : "Invalid JSON" });
+        }
+        return sendJson(res, 200, await this.adapter.updateProfileSettings(profileId, body));
       }
 
       return sendJson(res, 404, { ok: false, error: "Not found" });

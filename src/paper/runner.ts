@@ -1,57 +1,28 @@
-import { classifyAsset } from "../config.ts";
-import { calculateUnrealizedPnl } from "../engine/riskManager.ts";
 import {
   fetchLiveTicker,
   fetchRecentKlines,
   getClosedCandles,
   type LiveTicker,
 } from "../exchange/mexcPublic.ts";
-import { isEntrySessionAllowed } from "../strategies/base.ts";
 import { getStrategy } from "../strategies/index.ts";
 import {
-  escapeHtml,
   TelegramController,
-  type InlineKeyboard,
   type TelegramView,
 } from "../telegram/bot.ts";
-import type { BotConfig, ClosedTrade, Position } from "../types.ts";
+import type { BotConfig } from "../types.ts";
 import { PaperBroker } from "./paperBroker.ts";
-
-function fmtMoney(v: number, signed = false): string {
-  const s = signed && v > 0 ? "+" : "";
-  return `${s}${v.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} USDT`;
-}
-
-function fmtPrice(v: number): string {
-  if (!Number.isFinite(v) || v === 0) return "—";
-  if (v >= 1000) return v.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-  if (v >= 10) return v.toFixed(2);
-  return v.toFixed(4);
-}
-
-function fmtPct(v: number, signed = true): string {
-  const s = signed && v > 0 ? "+" : "";
-  return `${s}${v.toFixed(2)}%`;
-}
-
-function shortSym(sym: string): string {
-  return sym.replace("_USDT", "").replace("_USDC", "");
-}
-
-function exitLabel(reason: ClosedTrade["exitReason"]): string {
-  switch (reason) {
-    case "STOP_LOSS":
-      return "Stop / Trailing";
-    case "TAKE_PROFIT":
-      return "Take Profit";
-    case "KILL_SWITCH":
-      return "Kill-Switch";
-    case "MANUAL_CLOSE":
-      return "Fecho Manual";
-    default:
-      return reason;
-  }
-}
+import {
+  buildHistoryView,
+  buildMainKeyboard,
+  buildMarketsView,
+  buildPnlView,
+  buildPositionsView,
+  buildStatusView,
+  formatBreakevenAlert,
+  formatCloseAlert,
+  formatOpenAlert,
+  type TelegramProfileViewContext,
+} from "./telegramViews.ts";
 
 export class PaperRunner {
   private readonly config: BotConfig;
@@ -70,214 +41,48 @@ export class PaperRunner {
     this.strategy = getStrategy(config.strategyName);
   }
 
-  private mainKeyboard(): InlineKeyboard {
-    const s = this.broker.getStats();
-    const toggleBtn =
-      s.paused || s.killSwitch
-        ? { text: "▶️ Retomar", callback_data: "resume" }
-        : { text: "⏸️ Pausar", callback_data: "pause" };
-
-    return [
-      [
-        { text: "📊 Estado", callback_data: "status" },
-        { text: "📡 Mercados", callback_data: "markets" },
-      ],
-      [
-        { text: `📂 Posições (${s.openPositions.length})`, callback_data: "positions" },
-        { text: "💰 Lucro", callback_data: "pnl" },
-      ],
-      [
-        { text: "📜 Histórico", callback_data: "history" },
-        { text: "📎 CSV", callback_data: "export" },
-      ],
-      [toggleBtn, { text: "🚨 Emergência", callback_data: "kill_ask" }],
-    ];
+  private viewContext(): TelegramProfileViewContext {
+    return {
+      stats: this.broker.getStats(),
+      risk: this.config.risk,
+      symbols: this.config.symbols,
+      latestTickers: this.latestTickers,
+      getLatestPrice: (sym) => this.broker.getLatestPrice(sym),
+      recentTrades: this.broker.storage.getClosedTrades(8),
+    };
   }
 
   private buildStatusView(): TelegramView {
-    const s = this.broker.getStats();
-    const statusTag = s.killSwitch
-      ? "🔴 Bloqueado (Kill-Switch)"
-      : s.paused
-      ? "🟡 Pausado"
-      : s.throttled
-      ? "🟡 Ativo (Risco -50%)"
-      : "🟢 Ativo";
-
-    const text = [
-      `<b>MEXC Quant</b> · ${statusTag}`,
-      ``,
-      `Saldo: <b>${fmtMoney(s.equity)}</b> (${fmtPct(s.netReturnPct)})`,
-      `Drawdown: <b>${s.drawdownPct.toFixed(2)}%</b> de ${this.config.risk.maxDrawdownKillPct}%`,
-      `Posições: <b>${s.openPositions.length}</b> de ${this.config.risk.maxConcurrentPositions} abertas`,
-      `Validação: <b>Dia ${Math.floor(s.daysRunning)}</b> de 90`,
-    ].join("\n");
-
-    return { text, keyboard: this.mainKeyboard() };
+    return buildStatusView(this.viewContext());
   }
 
   private buildMarketsView(): TelegramView {
-    const now = Date.now();
-    const openSyms = new Set(this.broker.storage.getOpenPositions().map((p) => p.symbol));
-
-    const rows = this.config.symbols.map((sym) => {
-      const t = this.latestTickers.get(sym);
-      const sessionOk = isEntrySessionAllowed(sym, now, this.config.risk.tradfiWeekendFilter);
-      const name = shortSym(sym).padEnd(7, " ");
-      const price = t ? fmtPrice(t.lastPrice).padStart(10, " ") : "       ...";
-      const mark = !sessionOk ? " (FDS)" : openSyms.has(sym) ? " ●" : "";
-      return `${name} ${price}${mark}`;
-    });
-
-    const hhmm = new Date(now).toISOString().slice(11, 16);
-    const text = [
-      `<b>Mercados MEXC</b>`,
-      ``,
-      `<pre>${escapeHtml(rows.join("\n"))}</pre>`,
-      `Atualizado às ${hhmm} UTC`,
-    ].join("\n");
-
-    return { text, keyboard: this.mainKeyboard() };
+    return buildMarketsView(this.viewContext());
   }
 
   private buildPositionsView(): TelegramView {
-    const positions = this.broker.storage.getOpenPositions();
-    if (positions.length === 0) {
-      return {
-        text: [
-          `<b>Posições Abertas (0 / ${this.config.risk.maxConcurrentPositions})</b>`,
-          ``,
-          `Sem posições abertas de momento.`,
-          `Vais receber um alerta automático assim que o bot entrar num trade.`,
-        ].join("\n"),
-        keyboard: this.mainKeyboard(),
-      };
-    }
-
-    const blocks = positions.map((p) => {
-      const mark = this.broker.getLatestPrice(p.symbol) ?? p.entryPrice;
-      const upnl = calculateUnrealizedPnl(p.side, p.entryPrice, mark, p.quantity);
-      const movePct =
-        p.side === "LONG"
-          ? ((mark - p.entryPrice) / p.entryPrice) * 100
-          : ((p.entryPrice - mark) / p.entryPrice) * 100;
-      const dot = p.side === "LONG" ? "🟢" : "🔴";
-      const secured =
-        (p.side === "LONG" && p.stopLoss >= p.entryPrice) ||
-        (p.side === "SHORT" && p.stopLoss <= p.entryPrice);
-
-      return [
-        `${dot} <b>${escapeHtml(shortSym(p.symbol))}</b> · ${p.side} (${p.leverage}x)`,
-        `${fmtPrice(p.entryPrice)} → ${fmtPrice(mark)} (${fmtPct(movePct)})`,
-        `PnL: <b>${fmtMoney(upnl, true)}</b>`,
-        `Stop: ${fmtPrice(p.stopLoss)}${secured ? " · 🛡️ Protegido" : " · Trailing"}`,
-      ].join("\n");
-    });
-
-    return {
-      text: [
-        `<b>Posições Abertas (${positions.length} / ${this.config.risk.maxConcurrentPositions})</b>`,
-        ``,
-        blocks.join("\n\n"),
-      ].join("\n"),
-      keyboard: this.mainKeyboard(),
-    };
+    return buildPositionsView(this.viewContext());
   }
 
   private buildPnlView(): TelegramView {
-    const s = this.broker.getStats();
-    const totalFriction = s.totalFeesUsdt + s.totalFundingUsdt;
-    const text = [
-      `<b>Resumo de Performance</b>`,
-      ``,
-      `Capital inicial: ${fmtMoney(this.config.risk.initialCapital)}`,
-      `Saldo atual: <b>${fmtMoney(s.equity)}</b>`,
-      `Lucro líquido: <b>${fmtMoney(s.netProfitUsdt, true)}</b> (${fmtPct(s.netReturnPct)})`,
-      ``,
-      `Trades fechados: ${s.closedCount} (Win Rate ${s.winRatePct.toFixed(0)}%)`,
-      `Profit Factor: ${s.profitFactor.toFixed(2)}`,
-      `Custos (Taxas + Funding): ${fmtMoney(-totalFriction)}`,
-    ].join("\n");
-
-    return { text, keyboard: this.mainKeyboard() };
+    return buildPnlView(this.viewContext());
   }
 
   private buildHistoryView(): TelegramView {
-    const recent = this.broker.storage.getClosedTrades(8);
-    if (recent.length === 0) {
-      return {
-        text: [`<b>Histórico de Trades</b>`, ``, `Ainda sem trades fechados.`].join("\n"),
-        keyboard: this.mainKeyboard(),
-      };
-    }
-
-    const lines = recent.map((t) => {
-      const icon = t.netPnlUsdt >= 0 ? "✅" : "❌";
-      const dateStr = new Date(t.exitTime).toISOString().slice(5, 10);
-      return `${icon} <b>${escapeHtml(shortSym(t.symbol))}</b> ${t.side} · <b>${fmtMoney(t.netPnlUsdt, true)}</b> (${dateStr})`;
-    });
-
-    return {
-      text: [`<b>Últimos Trades</b>`, ``, ...lines].join("\n"),
-      keyboard: this.mainKeyboard(),
-    };
-  }
-
-  private formatOpenAlert(p: Position): TelegramView {
-    const isLong = p.side === "LONG";
-    const title = isLong
-      ? `🟢 <b>Compra aberta · ${escapeHtml(shortSym(p.symbol))}</b>`
-      : `🔴 <b>Venda aberta · ${escapeHtml(shortSym(p.symbol))}</b>`;
-    const slPct = Math.abs((p.stopLoss - p.entryPrice) / p.entryPrice) * 100;
-
-    return {
-      text: [
-        title,
-        ``,
-        `Direção: ${p.side} (${p.leverage}x)`,
-        `Entrada: <b>${fmtPrice(p.entryPrice)}</b>`,
-        `Stop Loss: ${fmtPrice(p.stopLoss)} (-${slPct.toFixed(2)}%)`,
-        `Tamanho: ${fmtMoney(p.notional)} · Risco ~${p.initialRiskUsdt.toFixed(0)} USDT`,
-      ].join("\n"),
-      keyboard: [
-        [
-          { text: "📂 Ver Posições", callback_data: "positions" },
-          { text: "📊 Estado", callback_data: "status" },
-        ],
-      ],
-    };
-  }
-
-  private formatCloseAlert(t: ClosedTrade, newEquity: number): TelegramView {
-    const isWin = t.netPnlUsdt >= 0;
-    const icon = isWin ? "✅" : "❌";
-    return {
-      text: [
-        `${icon} <b>Trade fechado · ${escapeHtml(shortSym(t.symbol))}</b>`,
-        ``,
-        `${t.side} (${t.leverage}x) · ${fmtPrice(t.entryPrice)} → ${fmtPrice(t.exitPrice)}`,
-        `Resultado: <b>${fmtMoney(t.netPnlUsdt, true)}</b> (${t.rMultiple >= 0 ? "+" : ""}${t.rMultiple.toFixed(2)}R)`,
-        `Motivo: ${escapeHtml(exitLabel(t.exitReason))}`,
-        `Novo saldo: <b>${fmtMoney(newEquity)}</b>`,
-      ].join("\n"),
-      keyboard: [
-        [
-          { text: "📊 Estado", callback_data: "status" },
-          { text: "📜 Histórico", callback_data: "history" },
-        ],
-      ],
-    };
+    return buildHistoryView(this.viewContext());
   }
 
   async runSingleCycle(): Promise<void> {
-    // 1. Refresh live tickers
-    for (const sym of this.config.symbols) {
-      try {
-        const ticker = await fetchLiveTicker(sym);
-        this.latestTickers.set(sym, ticker);
-        this.broker.updateTicker(ticker);
-      } catch (err) {
-        console.error(`[TICKER] Failed for ${sym}:`, err);
+    // 1. Refresh live tickers (bounded concurrency)
+    const tickerResults = await Promise.allSettled(
+      this.config.symbols.map(async (sym) => ({ sym, ticker: await fetchLiveTicker(sym) }))
+    );
+    for (const res of tickerResults) {
+      if (res.status === "fulfilled") {
+        this.latestTickers.set(res.value.sym, res.value.ticker);
+        this.broker.updateTicker(res.value.ticker);
+      } else {
+        console.error("[TICKER] Failed:", res.reason);
       }
     }
 
@@ -285,7 +90,7 @@ export class PaperRunner {
     const riskResult = this.broker.evaluateOpenPositionsAndRisk();
     for (const closed of riskResult.closedTrades) {
       this.breakevenNotified.delete(closed.id);
-      const alert = this.formatCloseAlert(closed, this.broker.getEquity());
+      const alert = formatCloseAlert(closed, this.broker.getEquity());
       console.log(alert.text.replace(/<[^>]+>/g, ""));
       await this.telegram.sendMessage(alert.text, alert.keyboard);
     }
@@ -298,15 +103,8 @@ export class PaperRunner {
         (pos.side === "SHORT" && pos.stopLoss < pos.entryPrice * 0.999);
       if (locked) {
         this.breakevenNotified.add(pos.id);
-        await this.telegram.sendMessage(
-          [
-            `🛡️ <b>Lucro protegido · ${escapeHtml(shortSym(pos.symbol))}</b>`,
-            ``,
-            `Stop Loss movido para <b>${fmtPrice(pos.stopLoss)}</b>`,
-            `(acima da entrada em ${fmtPrice(pos.entryPrice)})`,
-          ].join("\n"),
-          [[{ text: "📂 Ver Posições", callback_data: "positions" }]]
-        );
+        const beAlert = formatBreakevenAlert(pos);
+        await this.telegram.sendMessage(beAlert.text, beAlert.keyboard);
       }
     }
 
@@ -317,7 +115,7 @@ export class PaperRunner {
         `Todas as posições foram fechadas e o bot foi pausado por segurança.`,
       ].join("\n");
       console.error(text.replace(/<[^>]+>/g, ""));
-      await this.telegram.sendMessage(text, this.mainKeyboard());
+      await this.telegram.sendMessage(text, buildMainKeyboard(this.viewContext()));
     }
 
     // 3. Evaluate newly closed 1h/4h bars
@@ -360,7 +158,7 @@ export class PaperRunner {
         const res = this.broker.openFromSignal(latestSignal, ticker);
 
         if (res.opened && res.position) {
-          const alert = this.formatOpenAlert(res.position);
+          const alert = formatOpenAlert(res.position);
           console.log(alert.text.replace(/<[^>]+>/g, ""));
           await this.telegram.sendMessage(alert.text, alert.keyboard);
         } else {
@@ -398,7 +196,7 @@ export class PaperRunner {
       const pnlView = this.buildPnlView();
       await this.telegram.sendMessage(
         `📅 <b>Resumo Diário · ${todayUtc}</b>\n\n${pnlView.text}`,
-        this.mainKeyboard()
+        buildMainKeyboard(this.viewContext())
       );
     }
   }
@@ -481,7 +279,11 @@ export class PaperRunner {
     process.on("SIGTERM", shutdown);
 
     while (this.running) {
-      await this.runSingleCycle();
+      try {
+        await this.runSingleCycle();
+      } catch (err) {
+        console.error("[RUNNER] Unhandled error in runSingleCycle:", err);
+      }
       await new Promise((r) => setTimeout(r, this.config.heartbeatSeconds * 1000));
     }
   }

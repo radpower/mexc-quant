@@ -11,6 +11,30 @@ import {
 import type { Candle, RiskConfig, Signal } from "../types.ts";
 import { isEntrySessionAllowed, type Strategy } from "./base.ts";
 
+const ONE_HOUR_MS = 3_600_000;
+
+/**
+ * Causal rolling mean over valid (non-null) values only, avoiding zero-padding distortion.
+ */
+function validSma(values: Array<number | null>, period: number): Array<number | null> {
+  const out: Array<number | null> = new Array(values.length).fill(null);
+  const ring: number[] = [];
+  let sum = 0;
+  for (let i = 0; i < values.length; i++) {
+    const v = values[i];
+    if (v === null || v === undefined || !Number.isFinite(v)) continue;
+    ring.push(v);
+    sum += v;
+    if (ring.length > period) {
+      sum -= ring.shift()!;
+    }
+    if (ring.length === period) {
+      out[i] = sum / period;
+    }
+  }
+  return out;
+}
+
 /**
  * Strategy 1: Hardened Tweet Architecture ("trend_atr_breakout")
  * - 1 Trend Indicator: EMA 50 / EMA 200 alignment
@@ -32,8 +56,7 @@ export const trendAtrBreakoutStrategy: Strategy = {
     const ema50 = ema(closes, 50);
     const ema200 = ema(closes, 200);
     const atr14 = atr(candles, 14);
-    const atrValues = atr14.map((v) => v ?? 0);
-    const atrSma50 = sma(atrValues, 50);
+    const atrSma50 = validSma(atr14, 50);
     const adx14 = adx(candles, 14);
     const dHigh24 = prevDonchianHigh(candles, 24);
     const dLow24 = prevDonchianLow(candles, 24);
@@ -44,7 +67,7 @@ export const trendAtrBreakoutStrategy: Strategy = {
 
     for (let i = this.minBarsRequired; i < n; i++) {
       const c = candles[i]!;
-      if (!isEntrySessionAllowed(symbol, c.timestamp, risk.tradfiWeekendFilter)) continue;
+      if (!isEntrySessionAllowed(symbol, c.timestamp + ONE_HOUR_MS, risk.tradfiWeekendFilter)) continue;
 
       const e50 = ema50[i];
       const e200 = ema200[i];
@@ -137,7 +160,7 @@ export const trendPullbackStrategy: Strategy = {
     const ema50 = ema(closes, 50);
     const ema200 = ema(closes, 200);
     const atr14 = atr(candles, 14);
-    const atrSma50 = sma(atr14.map((v) => v ?? 0), 50);
+    const atrSma50 = validSma(atr14, 50);
     const adx14 = adx(candles, 14);
     const rsi14 = rsi(closes, 14);
 
@@ -146,7 +169,7 @@ export const trendPullbackStrategy: Strategy = {
 
     for (let i = this.minBarsRequired; i < n; i++) {
       const c = candles[i]!;
-      if (!isEntrySessionAllowed(symbol, c.timestamp, risk.tradfiWeekendFilter)) continue;
+      if (!isEntrySessionAllowed(symbol, c.timestamp + ONE_HOUR_MS, risk.tradfiWeekendFilter)) continue;
 
       const e20 = ema20[i];
       const e20Prev = ema20[i - 1];
@@ -266,7 +289,7 @@ export const donchianTrendWideStrategy: Strategy = {
     const ema50 = ema(closes, 50);
     const ema200 = ema(closes, 200);
     const atr14 = atr(candles, 14);
-    const atrSma50 = sma(atr14.map((v) => v ?? 0), 50);
+    const atrSma50 = validSma(atr14, 50);
     const adx14 = adx(candles, 14);
     const rsi14 = rsi(closes, 14);
     const dHigh48 = prevDonchianHigh(candles, 48);
@@ -277,7 +300,7 @@ export const donchianTrendWideStrategy: Strategy = {
 
     for (let i = this.minBarsRequired; i < n; i++) {
       const c = candles[i]!;
-      if (!isEntrySessionAllowed(symbol, c.timestamp, risk.tradfiWeekendFilter)) continue;
+      if (!isEntrySessionAllowed(symbol, c.timestamp + ONE_HOUR_MS, risk.tradfiWeekendFilter)) continue;
 
       const e50 = ema50[i];
       const e200 = ema200[i];
@@ -363,7 +386,7 @@ export const ctaTrailingTrendStrategy: Strategy = {
     const ema100 = ema(closes, 100);
     const ema400 = ema(closes, 400);
     const atr14 = atr(candles, 14);
-    const atrSma50 = sma(atr14.map((v) => v ?? 0), 50);
+    const atrSma50 = validSma(atr14, 50);
     const adx14 = adx(candles, 14);
     const dHigh96 = prevDonchianHigh(candles, 96);
     const dLow96 = prevDonchianLow(candles, 96);
@@ -373,7 +396,7 @@ export const ctaTrailingTrendStrategy: Strategy = {
 
     for (let i = this.minBarsRequired; i < n; i++) {
       const c = candles[i]!;
-      if (!isEntrySessionAllowed(symbol, c.timestamp, risk.tradfiWeekendFilter)) continue;
+      if (!isEntrySessionAllowed(symbol, c.timestamp + ONE_HOUR_MS, risk.tradfiWeekendFilter)) continue;
 
       const e100 = ema100[i];
       const e400 = ema400[i];
@@ -449,7 +472,7 @@ export const ctaTrailingTrendStrategy: Strategy = {
 export const turtle4hTrendStrategy: Strategy = {
   name: "turtle_4h_trend",
   description: "Textbook 4h-resampled CTA Turtle breakout (55-bar 4h channel, EMA100 4h, 2.5x/3.0x 4h-ATR trailing stop)",
-  minBarsRequired: 420,
+  minBarsRequired: 440,
   generateSignals(symbol: string, candles: Candle[], risk: RiskConfig): Array<Signal | null> {
     const n = candles.length;
     const out: Array<Signal | null> = new Array(n).fill(null);
@@ -511,7 +534,7 @@ export const turtle4hTrendStrategy: Strategy = {
       const idx1h = bar4hEndIdx[j]!;
       const c1h = candles[idx1h]!;
 
-      if (!isEntrySessionAllowed(symbol, c1h.timestamp, risk.tradfiWeekendFilter)) continue;
+      if (!isEntrySessionAllowed(symbol, c1h.timestamp + ONE_HOUR_MS, risk.tradfiWeekendFilter)) continue;
 
       const e100 = ema100[j];
       const a = atr14[j];

@@ -1,11 +1,13 @@
 import fs from "node:fs";
 import path from "node:path";
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, shell, Tray } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, safeStorage, shell, Tray } from "electron";
 import { DesktopEngineService } from "./engineService.ts";
+import { IPC_CHANNELS } from "./ipcTypes.ts";
 import { DesktopUpdater, GITHUB_REPO_URL } from "./updater.ts";
 
 let mainWindow: BrowserWindow | null = null;
 let tray: Tray | null = null;
+let rebuildTrayMenu: (() => void) | null = null;
 let engine: DesktopEngineService | null = null;
 let updater: DesktopUpdater | null = null;
 let isQuitting = false;
@@ -17,10 +19,6 @@ const smokeOutputPath =
   smokeArgIdx >= 0 && process.argv[smokeArgIdx + 1] ? process.argv[smokeArgIdx + 1]! : "";
 
 function resolveAssetPath(...segments: string[]): string {
-  // Works both in development (`dist-desktop/`) and packaged ASAR (`resources/app.asar/dist-desktop/`)
-  const base = app.isPackaged ? path.join(process.resourcesPath, "app.asar") : process.cwd();
-  const candidate = path.join(base, ...segments);
-  if (fs.existsSync(candidate)) return candidate;
   return path.join(app.getAppPath(), ...segments);
 }
 
@@ -32,7 +30,7 @@ function readAppVersion(): string {
       if (pkg.version) return pkg.version;
     }
   } catch {
-    // Fallback to Electron's app.getVersion()
+    // Fallback to Electron app version
   }
   return app.getVersion();
 }
@@ -47,7 +45,8 @@ function createTray(): void {
   tray = new Tray(icon);
   tray.setToolTip("MEXC Quant — Paper Trading Bot");
 
-  const rebuildMenu = () => {
+  rebuildTrayMenu = () => {
+    if (!tray || tray.isDestroyed()) return;
     const snap = engine?.getSnapshot();
     const stateText = snap?.stats.killSwitch
       ? "Estado: KILL-SWITCH (-20%)"
@@ -63,8 +62,12 @@ function createTray(): void {
       {
         label: "Abrir Dashboard",
         click: () => {
-          mainWindow?.show();
-          mainWindow?.focus();
+          if (mainWindow && !mainWindow.isDestroyed()) {
+            mainWindow.show();
+            mainWindow.focus();
+          } else {
+            createWindow();
+          }
         },
       },
       {
@@ -72,9 +75,10 @@ function createTray(): void {
         click: () => {
           if (!engine) return;
           const cur = engine.getSnapshot();
-          if (cur.running && !cur.stats.paused) engine.pause();
-          else engine.resume();
-          rebuildMenu();
+          const op = cur.running && !cur.stats.paused ? engine.pause() : engine.resume();
+          void op
+            .then(() => rebuildTrayMenu?.())
+            .catch((err) => console.error("[TRAY] Action error:", err));
         },
       },
       { type: "separator" },
@@ -86,13 +90,17 @@ function createTray(): void {
         },
       },
     ]);
-    tray?.setContextMenu(menu);
+    tray.setContextMenu(menu);
   };
 
-  rebuildMenu();
+  rebuildTrayMenu();
   tray.on("double-click", () => {
-    mainWindow?.show();
-    mainWindow?.focus();
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.show();
+      mainWindow.focus();
+    } else {
+      createWindow();
+    }
   });
 }
 
@@ -114,24 +122,35 @@ function createWindow(): void {
       preload: preloadPath,
       contextIsolation: true,
       nodeIntegration: false,
-      sandbox: false,
+      sandbox: true,
     },
   });
 
+  mainWindow.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+  mainWindow.webContents.on("will-navigate", (event, url) => {
+    if (!url.startsWith("file://")) {
+      event.preventDefault();
+    }
+  });
+
   mainWindow.once("ready-to-show", () => {
-    mainWindow?.show();
-    if (isSmokeMode && smokeOutputPath && mainWindow) {
-      setTimeout(async () => {
-        try {
-          if (!mainWindow) return;
-          const img = await mainWindow.webContents.capturePage();
-          fs.mkdirSync(path.dirname(smokeOutputPath), { recursive: true });
-          fs.writeFileSync(smokeOutputPath, img.toPNG());
-          console.log("SMOKE_SCREENSHOT_SAVED:", smokeOutputPath);
-        } finally {
-          isQuitting = true;
-          app.quit();
-        }
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    mainWindow.show();
+    if (isSmokeMode && smokeOutputPath) {
+      setTimeout(() => {
+        if (!mainWindow || mainWindow.isDestroyed()) return;
+        void mainWindow.webContents
+          .capturePage()
+          .then((img) => {
+            fs.mkdirSync(path.dirname(smokeOutputPath), { recursive: true });
+            fs.writeFileSync(smokeOutputPath, img.toPNG());
+            console.log("SMOKE_SCREENSHOT_SAVED:", smokeOutputPath);
+          })
+          .catch((err) => console.error("Smoke capture failed:", err))
+          .finally(() => {
+            isQuitting = true;
+            app.quit();
+          });
       }, 3200);
     }
   });
@@ -141,53 +160,72 @@ function createWindow(): void {
     if (!isQuitting && snap?.source !== "cloud" && snap?.running) {
       event.preventDefault();
       mainWindow?.hide();
+    } else {
+      isQuitting = true;
     }
+  });
+
+  mainWindow.on("closed", () => {
+    mainWindow = null;
   });
 
   void mainWindow.loadFile(indexPath);
 }
 
 function registerIpcHandlers(): void {
-  ipcMain.handle("win:minimize", () => mainWindow?.minimize());
-  ipcMain.handle("win:maximize", () => {
-    if (!mainWindow) return;
-    if (mainWindow.isMaximized()) mainWindow.unmaximize();
-    else mainWindow.maximize();
+  const win = () => (mainWindow && !mainWindow.isDestroyed() ? mainWindow : null);
+
+  ipcMain.handle(IPC_CHANNELS.WIN_MINIMIZE, () => win()?.minimize());
+  ipcMain.handle(IPC_CHANNELS.WIN_MAXIMIZE, () => {
+    const w = win();
+    if (!w) return;
+    if (w.isMaximized()) w.unmaximize();
+    else w.maximize();
   });
-  ipcMain.handle("win:isMaximized", () => mainWindow?.isMaximized() ?? false);
-  ipcMain.handle("win:close", () => {
+  ipcMain.handle(IPC_CHANNELS.WIN_IS_MAXIMIZED, () => win()?.isMaximized() ?? false);
+  ipcMain.handle(IPC_CHANNELS.WIN_CLOSE, () => {
+    const w = win();
     const snap = engine?.getSnapshot();
     if (snap?.source !== "cloud" && snap?.running && !isSmokeMode) {
-      mainWindow?.hide();
+      w?.hide();
     } else {
       isQuitting = true;
       app.quit();
     }
   });
 
-  ipcMain.handle("bot:snapshot", () => engine!.getSnapshot());
-  ipcMain.handle("bot:start", () => engine!.start());
-  ipcMain.handle("bot:pause", () => engine!.pause());
-  ipcMain.handle("bot:resume", () => engine!.resume());
-  ipcMain.handle("bot:kill", () => engine!.killAll());
-  ipcMain.handle("bot:cycleNow", () => engine!.runCycleNow());
-  ipcMain.handle("bot:closePosition", (_e, symbol: string) => engine!.closeSinglePosition(symbol));
-  ipcMain.handle("bot:resetPaper", () => engine!.resetPaperAccount());
-  ipcMain.handle("bot:saveSettings", (_e, patch: Record<string, unknown>) =>
-    engine!.saveSettings(patch as Parameters<DesktopEngineService["saveSettings"]>[0])
+  ipcMain.handle(IPC_CHANNELS.BOT_SNAPSHOT, () => engine!.getSnapshot());
+  ipcMain.handle(IPC_CHANNELS.BOT_START, () => engine!.start());
+  ipcMain.handle(IPC_CHANNELS.BOT_PAUSE, () => engine!.pause());
+  ipcMain.handle(IPC_CHANNELS.BOT_RESUME, () => engine!.resume());
+  ipcMain.handle(IPC_CHANNELS.BOT_KILL, () => engine!.killAll());
+  ipcMain.handle(IPC_CHANNELS.BOT_CYCLE_NOW, () => engine!.runCycleNow());
+  ipcMain.handle(IPC_CHANNELS.BOT_CLOSE_POSITION, (_e, symbol: string) => {
+    if (typeof symbol !== "string" || !symbol.trim()) {
+      throw new Error("Invalid symbol");
+    }
+    return engine!.closeSinglePosition(symbol.trim().toUpperCase());
+  });
+  ipcMain.handle(IPC_CHANNELS.BOT_RESET_PAPER, () => engine!.resetPaperAccount());
+  ipcMain.handle(IPC_CHANNELS.BOT_SAVE_SETTINGS, (_e, patch: Record<string, unknown>) =>
+    engine!.saveSettings((patch ?? {}) as Parameters<DesktopEngineService["saveSettings"]>[0])
   );
   ipcMain.handle(
-    "cloud:configure",
+    IPC_CHANNELS.CLOUD_CONFIGURE,
     (_e, arg: { enabled: boolean; url: string; apiToken: string }) =>
-      engine!.testAndSaveCloud(arg.enabled, arg.url, arg.apiToken)
+      engine!.testAndSaveCloud(Boolean(arg?.enabled), String(arg?.url ?? ""), String(arg?.apiToken ?? ""))
   );
   ipcMain.handle(
-    "auth:login",
+    IPC_CHANNELS.AUTH_LOGIN,
     (_e, arg: { username: string; password: string; serverUrl?: string }) =>
-      engine!.loginAccount(arg)
+      engine!.loginAccount({
+        username: String(arg?.username ?? ""),
+        password: String(arg?.password ?? ""),
+        serverUrl: arg?.serverUrl ? String(arg.serverUrl) : undefined,
+      })
   );
   ipcMain.handle(
-    "auth:register",
+    IPC_CHANNELS.AUTH_REGISTER,
     (
       _e,
       arg: {
@@ -197,43 +235,58 @@ function registerIpcHandlers(): void {
         initialCapital?: number;
         serverUrl?: string;
       }
-    ) => engine!.registerAccount(arg)
+    ) =>
+      engine!.registerAccount({
+        username: String(arg?.username ?? ""),
+        password: String(arg?.password ?? ""),
+        name: arg?.name ? String(arg.name) : undefined,
+        initialCapital: arg?.initialCapital !== undefined ? Number(arg.initialCapital) : undefined,
+        serverUrl: arg?.serverUrl ? String(arg.serverUrl) : undefined,
+      })
   );
-  ipcMain.handle("auth:logout", () => engine!.logoutAccount());
-  ipcMain.handle("auth:useLocal", () => engine!.enterLocalOfflineMode());
-  ipcMain.handle("bot:testTelegram", (_e, arg: { token: string; chatId: string }) =>
-    engine!.testTelegram(arg.token, arg.chatId)
+  ipcMain.handle(IPC_CHANNELS.AUTH_LOGOUT, () => engine!.logoutAccount());
+  ipcMain.handle(IPC_CHANNELS.AUTH_USE_LOCAL, () => engine!.enterLocalOfflineMode());
+  ipcMain.handle(IPC_CHANNELS.BOT_TEST_TELEGRAM, (_e, arg: { token: string; chatId: string }) =>
+    engine!.testTelegram(String(arg?.token ?? ""), String(arg?.chatId ?? ""))
   );
-  ipcMain.handle("bot:checkMexcApi", (_e, arg: { apiKey: string; apiSecret: string }) =>
-    engine!.checkMexcApi(arg.apiKey, arg.apiSecret)
+  ipcMain.handle(
+    IPC_CHANNELS.BOT_CHECK_MEXC_API,
+    (_e, arg: { apiKey: string; apiSecret: string }) =>
+      engine!.checkMexcApi(String(arg?.apiKey ?? ""), String(arg?.apiSecret ?? ""))
   );
-  ipcMain.handle("research:fetchData", () => engine!.fetchHistoricalData());
-  ipcMain.handle("research:runBacktest", (_e, strategyName: string) =>
-    engine!.runBacktest(strategyName)
+  ipcMain.handle(IPC_CHANNELS.RESEARCH_FETCH_DATA, () => engine!.fetchHistoricalData());
+  ipcMain.handle(IPC_CHANNELS.RESEARCH_RUN_BACKTEST, (_e, strategyName: string) =>
+    engine!.runBacktest(String(strategyName || "turtle_4h_trend"))
   );
 
-  ipcMain.handle("bot:exportCsv", async () => {
-    if (!mainWindow || !engine) return { ok: false, message: "Aplicação não inicializada." };
-    const snap = engine.getSnapshot();
-    const res = await dialog.showSaveDialog(mainWindow, {
-      title: "Exportar Histórico de Trades (CSV)",
-      defaultPath: `${snap.config.instanceName}_trades_${new Date().toISOString().slice(0, 10)}.csv`,
-      filters: [{ name: "CSV", extensions: ["csv"] }],
-    });
-    if (res.canceled || !res.filePath) {
-      return { ok: false, message: "Exportação cancelada." };
+  ipcMain.handle(IPC_CHANNELS.BOT_EXPORT_CSV, async () => {
+    const w = win();
+    if (!w || !engine) return { ok: false, message: "Aplicação não inicializada." };
+    try {
+      const snap = engine.getSnapshot();
+      const safeName = (snap.config.instanceName || "mexc-quant").replace(/[^a-zA-Z0-9_-]/g, "_");
+      const res = await dialog.showSaveDialog(w, {
+        title: "Exportar Histórico de Trades (CSV)",
+        defaultPath: `${safeName}_trades_${new Date().toISOString().slice(0, 10)}.csv`,
+        filters: [{ name: "CSV", extensions: ["csv"] }],
+      });
+      if (res.canceled || !res.filePath) {
+        return { ok: false, message: "Exportação cancelada." };
+      }
+      const saved = await engine.exportCsvToPath(res.filePath);
+      return { ok: true, filePath: saved, message: `CSV exportado para ${saved}` };
+    } catch (err) {
+      return { ok: false, message: `Erro ao exportar CSV: ${err instanceof Error ? err.message : String(err)}` };
     }
-    const saved = await engine.exportCsvToPath(res.filePath);
-    return { ok: true, filePath: saved, message: `CSV exportado para ${saved}` };
   });
 
-  ipcMain.handle("app:openDataFolder", async () => {
+  ipcMain.handle(IPC_CHANNELS.APP_OPEN_DATA_FOLDER, async () => {
     if (engine) await shell.openPath(engine.userDataDir);
   });
 
-  ipcMain.handle("updater:getState", () => updater!.getState());
-  ipcMain.handle("updater:check", () => updater!.checkForUpdates({ silent: false }));
-  ipcMain.handle("updater:install", () =>
+  ipcMain.handle(IPC_CHANNELS.UPDATER_GET_STATE, () => updater!.getState());
+  ipcMain.handle(IPC_CHANNELS.UPDATER_CHECK, () => updater!.checkForUpdates({ silent: false }));
+  ipcMain.handle(IPC_CHANNELS.UPDATER_INSTALL, () =>
     updater!.downloadAndInstall({
       isPackaged: app.isPackaged,
       execPath: process.execPath,
@@ -243,9 +296,11 @@ function registerIpcHandlers(): void {
       },
     })
   );
-  ipcMain.handle("updater:openReleasePage", async () => {
+  ipcMain.handle(IPC_CHANNELS.UPDATER_OPEN_RELEASE, async () => {
     const targetUrl = updater?.getState().releaseUrl || `${GITHUB_REPO_URL}/releases`;
-    await shell.openExternal(targetUrl);
+    if (targetUrl.startsWith("https://")) {
+      await shell.openExternal(targetUrl);
+    }
   });
 }
 
@@ -254,42 +309,71 @@ if (!singleLock && !isSmokeMode) {
   app.quit();
 } else {
   app.on("second-instance", () => {
-    if (mainWindow) {
+    if (mainWindow && !mainWindow.isDestroyed()) {
       if (mainWindow.isMinimized()) mainWindow.restore();
       mainWindow.show();
       mainWindow.focus();
+    } else {
+      createWindow();
     }
   });
 
-  app.whenReady().then(() => {
-    const userDataDir = path.join(app.getPath("userData"), "mexc-quant-data");
-    const devFallbackCache = app.isPackaged ? undefined : path.join(process.cwd(), "data");
+  app
+    .whenReady()
+    .then(() => {
+      const userDataDir = path.join(app.getPath("userData"), "mexc-quant-data");
+      const devFallbackCache = app.isPackaged ? undefined : path.join(process.cwd(), "data");
 
-    engine = new DesktopEngineService(userDataDir, devFallbackCache);
-    engine.setCallbacks(
-      (snap) => mainWindow?.webContents.send("bot:update", snap),
-      (entry) => mainWindow?.webContents.send("bot:log", entry)
-    );
+      const secretCodec = safeStorage.isEncryptionAvailable()
+        ? {
+            encrypt: (plain: string) => safeStorage.encryptString(plain).toString("base64"),
+            decrypt: (cipherB64: string) =>
+              safeStorage.decryptString(Buffer.from(cipherB64, "base64")),
+          }
+        : undefined;
 
-    updater = new DesktopUpdater(readAppVersion(), (updateState) => {
-      if (mainWindow && !mainWindow.isDestroyed()) {
-        mainWindow.webContents.send("updater:changed", updateState);
+      engine = new DesktopEngineService(userDataDir, devFallbackCache, secretCodec);
+      engine.setCallbacks(
+        (snap) => {
+          if (mainWindow && !mainWindow.isDestroyed()) {
+            mainWindow.webContents.send(IPC_CHANNELS.EVENT_BOT_UPDATE, snap);
+          }
+          rebuildTrayMenu?.();
+        },
+        (entry) => {
+          if (mainWindow && !mainWindow.isDestroyed()) {
+            mainWindow.webContents.send(IPC_CHANNELS.EVENT_BOT_LOG, entry);
+          }
+        }
+      );
+
+      updater = new DesktopUpdater(readAppVersion(), (updateState) => {
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.webContents.send(IPC_CHANNELS.EVENT_UPDATER_CHANGED, updateState);
+        }
+      });
+
+      registerIpcHandlers();
+      createTray();
+      createWindow();
+
+      if (isPreviewUpdateMode) {
+        updater.setPreviewAvailableState("1.9.0");
+      } else if (!isSmokeMode) {
+        updater.startAutoCheck();
       }
+
+      // Only pull initial MEXC tickers locally when not in Cloud mode (Cloud mode polls remotely)
+      const initial = engine.getSnapshot();
+      if (initial.source !== "cloud") {
+        void engine.runCycleNow().catch((err) => console.error("[INIT] runCycleNow error:", err));
+      }
+    })
+    .catch((err) => {
+      console.error("[MAIN] Startup error:", err);
+      isQuitting = true;
+      app.quit();
     });
-
-    registerIpcHandlers();
-    createTray();
-    createWindow();
-
-    if (isPreviewUpdateMode) {
-      updater.setPreviewAvailableState("1.3.0");
-    } else if (!isSmokeMode) {
-      updater.startAutoCheck();
-    }
-
-    // Immediately pull live MEXC prices on launch so market cards populate right away
-    void engine.runCycleNow();
-  });
 
   app.on("before-quit", () => {
     isQuitting = true;

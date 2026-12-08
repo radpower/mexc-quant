@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { loadConfig } from "../config.ts";
+import { classifyAsset, loadConfig } from "../config.ts";
 import { runPortfolioBacktest, type SymbolDataset } from "../engine/backtester.ts";
 import { runChronologicalRegimeSplit } from "../engine/walkForward.ts";
 import { loadCachedFunding, loadCachedKlines } from "../exchange/mexcPublic.ts";
@@ -48,7 +48,7 @@ async function main(): Promise<void> {
   }
 
   const strategies = listPrimaryStrategies();
-  const reportLines: string[] = [];
+  const walkForwardSummaries: unknown[] = [];
 
   console.log(`\n=== MEXC Quant Backtest & Regime Walk-Forward ===`);
   console.log(
@@ -93,17 +93,16 @@ async function main(): Promise<void> {
     console.log(sep);
   }
 
-  console.log("\n2) MULTI-ASSET PORTFOLIO BACKTEST (SHARED 1000 USDT ACCOUNT, MAX 3 POSITIONS)");
+  console.log(
+    `\n2) MULTI-ASSET PORTFOLIO BACKTEST (SHARED ${cfg.risk.initialCapital} USDT ACCOUNT, MAX ${cfg.risk.maxConcurrentPositions} POSITIONS)`
+  );
   console.log(header);
   console.log(sep);
 
-  // Full crypto+tradfi portfolio AND crypto-only (longer history)
-  const cryptoDatasets = datasets.filter(
-    (d) => d.symbol === "BTC_USDT" || d.symbol === "ETH_USDT"
-  );
+  const cryptoDatasets = datasets.filter((d) => classifyAsset(d.symbol) === "crypto");
 
   for (const strat of strategies) {
-    const fullPort = runPortfolioBacktest(datasets, strat, cfg.risk, "ALL_4_ASSETS");
+    const fullPort = runPortfolioBacktest(datasets, strat, cfg.risk, `ALL_${datasets.length}_ASSETS`);
     printMetricsRow(fullPort.metrics);
     summaryResults.push({ scope: "portfolio_all", metrics: fullPort.metrics });
 
@@ -135,7 +134,7 @@ async function main(): Promise<void> {
         )} | Funding=${f.metrics.totalFundingUsdt.toFixed(1)} | Kill=${f.metrics.killSwitchTriggered}`
       );
     }
-    reportLines.push(JSON.stringify(wf));
+    walkForwardSummaries.push(wf);
   }
 
   // Save machine-readable summary JSON for analysis/auditing
@@ -143,7 +142,17 @@ async function main(): Promise<void> {
   if (!fs.existsSync(reportsDir)) fs.mkdirSync(reportsDir, { recursive: true });
   fs.writeFileSync(
     path.join(reportsDir, "latest_backtest_summary.json"),
-    JSON.stringify({ generatedAt: new Date().toISOString(), config: cfg.risk, summaryResults }, null, 2)
+    JSON.stringify(
+      {
+        generatedAt: new Date().toISOString(),
+        config: cfg.risk,
+        symbols: cfg.symbols,
+        summaryResults,
+        walkForward: walkForwardSummaries,
+      },
+      null,
+      2
+    )
   );
   console.log(`\nSaved detailed JSON summary to reports/latest_backtest_summary.json`);
 }

@@ -1,106 +1,61 @@
 import { contextBridge, ipcRenderer } from "electron";
+import {
+  IPC_CHANNELS,
+  type DesktopSnapshot,
+  type LogEntry,
+  type QuantWindowApi,
+  type UpdateState,
+} from "./ipcTypes.ts";
 
-export interface WindowControlsApi {
-  minimize: () => Promise<void>;
-  maximize: () => Promise<void>;
-  close: () => Promise<void>;
-  isMaximized: () => Promise<boolean>;
-}
-
-export interface DesktopApi {
-  window: WindowControlsApi;
-  getSnapshot: () => Promise<unknown>;
-  startBot: () => Promise<unknown>;
-  pauseBot: () => Promise<unknown>;
-  resumeBot: () => Promise<unknown>;
-  killBot: () => Promise<unknown>;
-  runCycleNow: () => Promise<unknown>;
-  closeSinglePosition: (symbol: string) => Promise<unknown>;
-  resetPaperAccount: () => Promise<unknown>;
-  saveSettings: (patch: Record<string, unknown>) => Promise<unknown>;
-  configureCloud: (
-    enabled: boolean,
-    url: string,
-    apiToken: string
-  ) => Promise<{ ok: boolean; message: string; snapshot: unknown }>;
-  authLogin: (params: {
-    username: string;
-    password: string;
-    serverUrl?: string;
-  }) => Promise<{ ok: boolean; message: string; snapshot: unknown }>;
-  authRegister: (params: {
-    username: string;
-    password: string;
-    name?: string;
-    initialCapital?: number;
-    serverUrl?: string;
-  }) => Promise<{ ok: boolean; message: string; snapshot: unknown }>;
-  authLogout: () => Promise<unknown>;
-  authUseLocal: () => Promise<unknown>;
-  testTelegram: (token: string, chatId: string) => Promise<{ ok: boolean; message: string }>;
-  checkMexcApi: (apiKey: string, apiSecret: string) => Promise<unknown>;
-  fetchHistoricalData: () => Promise<{ ok: boolean; message: string; summary?: unknown }>;
-  runBacktest: (strategyName: string) => Promise<unknown>;
-  exportCsv: () => Promise<{ ok: boolean; filePath?: string; message: string }>;
-  openDataFolder: () => Promise<void>;
-  getUpdateState: () => Promise<unknown>;
-  checkForUpdates: () => Promise<unknown>;
-  installUpdate: () => Promise<{ ok: boolean; message: string }>;
-  openReleasePage: () => Promise<void>;
-  onUpdate: (cb: (payload: unknown) => void) => () => void;
-  onLog: (cb: (entry: { time: string; level: string; text: string }) => void) => () => void;
-  onUpdateState: (cb: (state: unknown) => void) => () => void;
-}
-
-const api: DesktopApi = {
+const api: QuantWindowApi = {
   window: {
-    minimize: () => ipcRenderer.invoke("win:minimize"),
-    maximize: () => ipcRenderer.invoke("win:maximize"),
-    close: () => ipcRenderer.invoke("win:close"),
-    isMaximized: () => ipcRenderer.invoke("win:isMaximized"),
+    minimize: () => ipcRenderer.invoke(IPC_CHANNELS.WIN_MINIMIZE),
+    maximize: () => ipcRenderer.invoke(IPC_CHANNELS.WIN_MAXIMIZE),
+    close: () => ipcRenderer.invoke(IPC_CHANNELS.WIN_CLOSE),
+    isMaximized: () => ipcRenderer.invoke(IPC_CHANNELS.WIN_IS_MAXIMIZED),
   },
-  getSnapshot: () => ipcRenderer.invoke("bot:snapshot"),
-  startBot: () => ipcRenderer.invoke("bot:start"),
-  pauseBot: () => ipcRenderer.invoke("bot:pause"),
-  resumeBot: () => ipcRenderer.invoke("bot:resume"),
-  killBot: () => ipcRenderer.invoke("bot:kill"),
-  runCycleNow: () => ipcRenderer.invoke("bot:cycleNow"),
-  closeSinglePosition: (symbol) => ipcRenderer.invoke("bot:closePosition", symbol),
-  resetPaperAccount: () => ipcRenderer.invoke("bot:resetPaper"),
-  saveSettings: (patch) => ipcRenderer.invoke("bot:saveSettings", patch),
+  getSnapshot: () => ipcRenderer.invoke(IPC_CHANNELS.BOT_SNAPSHOT),
+  startBot: () => ipcRenderer.invoke(IPC_CHANNELS.BOT_START),
+  pauseBot: () => ipcRenderer.invoke(IPC_CHANNELS.BOT_PAUSE),
+  resumeBot: () => ipcRenderer.invoke(IPC_CHANNELS.BOT_RESUME),
+  killBot: () => ipcRenderer.invoke(IPC_CHANNELS.BOT_KILL),
+  runCycleNow: () => ipcRenderer.invoke(IPC_CHANNELS.BOT_CYCLE_NOW),
+  closeSinglePosition: (symbol) => ipcRenderer.invoke(IPC_CHANNELS.BOT_CLOSE_POSITION, symbol),
+  resetPaperAccount: () => ipcRenderer.invoke(IPC_CHANNELS.BOT_RESET_PAPER),
+  saveSettings: (patch) => ipcRenderer.invoke(IPC_CHANNELS.BOT_SAVE_SETTINGS, patch),
   configureCloud: (enabled, url, apiToken) =>
-    ipcRenderer.invoke("cloud:configure", { enabled, url, apiToken }),
-  authLogin: (params) => ipcRenderer.invoke("auth:login", params),
-  authRegister: (params) => ipcRenderer.invoke("auth:register", params),
-  authLogout: () => ipcRenderer.invoke("auth:logout"),
-  authUseLocal: () => ipcRenderer.invoke("auth:useLocal"),
-  testTelegram: (token, chatId) => ipcRenderer.invoke("bot:testTelegram", { token, chatId }),
-  checkMexcApi: (apiKey, apiSecret) => ipcRenderer.invoke("bot:checkMexcApi", { apiKey, apiSecret }),
-  fetchHistoricalData: () => ipcRenderer.invoke("research:fetchData"),
-  runBacktest: (strategyName) => ipcRenderer.invoke("research:runBacktest", strategyName),
-  exportCsv: () => ipcRenderer.invoke("bot:exportCsv"),
-  openDataFolder: () => ipcRenderer.invoke("app:openDataFolder"),
-  getUpdateState: () => ipcRenderer.invoke("updater:getState"),
-  checkForUpdates: () => ipcRenderer.invoke("updater:check"),
-  installUpdate: () => ipcRenderer.invoke("updater:install"),
-  openReleasePage: () => ipcRenderer.invoke("updater:openReleasePage"),
+    ipcRenderer.invoke(IPC_CHANNELS.CLOUD_CONFIGURE, { enabled, url, apiToken }),
+  authLogin: (params) => ipcRenderer.invoke(IPC_CHANNELS.AUTH_LOGIN, params),
+  authRegister: (params) => ipcRenderer.invoke(IPC_CHANNELS.AUTH_REGISTER, params),
+  authLogout: () => ipcRenderer.invoke(IPC_CHANNELS.AUTH_LOGOUT),
+  authUseLocal: () => ipcRenderer.invoke(IPC_CHANNELS.AUTH_USE_LOCAL),
+  testTelegram: (token, chatId) =>
+    ipcRenderer.invoke(IPC_CHANNELS.BOT_TEST_TELEGRAM, { token, chatId }),
+  checkMexcApi: (apiKey, apiSecret) =>
+    ipcRenderer.invoke(IPC_CHANNELS.BOT_CHECK_MEXC_API, { apiKey, apiSecret }),
+  fetchHistoricalData: () => ipcRenderer.invoke(IPC_CHANNELS.RESEARCH_FETCH_DATA),
+  runBacktest: (strategyName) => ipcRenderer.invoke(IPC_CHANNELS.RESEARCH_RUN_BACKTEST, strategyName),
+  exportCsv: () => ipcRenderer.invoke(IPC_CHANNELS.BOT_EXPORT_CSV),
+  openDataFolder: () => ipcRenderer.invoke(IPC_CHANNELS.APP_OPEN_DATA_FOLDER),
+  getUpdateState: () => ipcRenderer.invoke(IPC_CHANNELS.UPDATER_GET_STATE),
+  checkForUpdates: () => ipcRenderer.invoke(IPC_CHANNELS.UPDATER_CHECK),
+  installUpdate: () => ipcRenderer.invoke(IPC_CHANNELS.UPDATER_INSTALL),
+  openReleasePage: () => ipcRenderer.invoke(IPC_CHANNELS.UPDATER_OPEN_RELEASE),
   onUpdate: (callback) => {
-    const handler = (_event: Electron.IpcRendererEvent, payload: unknown) => callback(payload);
-    ipcRenderer.on("bot:update", handler);
-    return () => ipcRenderer.removeListener("bot:update", handler);
+    const handler = (_event: Electron.IpcRendererEvent, payload: DesktopSnapshot) =>
+      callback(payload);
+    ipcRenderer.on(IPC_CHANNELS.EVENT_BOT_UPDATE, handler);
+    return () => ipcRenderer.removeListener(IPC_CHANNELS.EVENT_BOT_UPDATE, handler);
   },
   onLog: (callback) => {
-    const handler = (
-      _event: Electron.IpcRendererEvent,
-      entry: { time: string; level: string; text: string }
-    ) => callback(entry);
-    ipcRenderer.on("bot:log", handler);
-    return () => ipcRenderer.removeListener("bot:log", handler);
+    const handler = (_event: Electron.IpcRendererEvent, entry: LogEntry) => callback(entry);
+    ipcRenderer.on(IPC_CHANNELS.EVENT_BOT_LOG, handler);
+    return () => ipcRenderer.removeListener(IPC_CHANNELS.EVENT_BOT_LOG, handler);
   },
   onUpdateState: (callback) => {
-    const handler = (_event: Electron.IpcRendererEvent, state: unknown) => callback(state);
-    ipcRenderer.on("updater:changed", handler);
-    return () => ipcRenderer.removeListener("updater:changed", handler);
+    const handler = (_event: Electron.IpcRendererEvent, state: UpdateState) => callback(state);
+    ipcRenderer.on(IPC_CHANNELS.EVENT_UPDATER_CHANGED, handler);
+    return () => ipcRenderer.removeListener(IPC_CHANNELS.EVENT_UPDATER_CHANGED, handler);
   },
 };
 

@@ -61,7 +61,6 @@
   --ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
 
   --color-steel: #6a6a6a;
-  --color-ice: #c4c4c4;
   --color-pale: #ffffff;
   --color-canvas: #000000;
   --color-panel: #050505;
@@ -84,6 +83,8 @@
   --warn-rgb: 242 196 119;
   --bad-rgb: 240 138 143;
   --canvas-rgb: 0 0 0;
+  --shadow-rgb: 0 0 0;
+  --specular: 255 255 255;
   --tray-bg: rgba(255, 255, 255, 0.035);
   --tile-from: rgba(36, 36, 36, 0.78);
   --tile-to: rgba(18, 18, 18, 0.78);
@@ -92,7 +93,6 @@
 :root[data-theme="graphite"] {
   color-scheme: dark;
   --color-steel: #8a8a8a;
-  --color-ice: #d0d0d0;
   --color-pale: #ffffff;
   --color-canvas: #161616;
   --color-panel: #222222;
@@ -107,6 +107,8 @@
   --color-bad-surface: #382628;
   --glow: 170 170 170;
   --canvas-rgb: 34 34 34;
+  --shadow-rgb: 0 0 0;
+  --specular: 255 255 255;
   --tray-bg: rgba(255, 255, 255, 0.05);
   --tile-from: rgba(62, 62, 62, 0.78);
   --tile-to: rgba(44, 44, 44, 0.78);
@@ -115,7 +117,6 @@
 :root[data-theme="frost"] {
   color-scheme: light;
   --color-steel: #8e8e8e;
-  --color-ice: #3d3d3d;
   --color-pale: #1c1c1c;
   --color-canvas: #d9d9d9;
   --color-panel: #f3f3f3;
@@ -137,9 +138,11 @@
   --warn-rgb: 162 100 10;
   --bad-rgb: 197 52 63;
   --canvas-rgb: 243 243 243;
+  --shadow-rgb: 24 24 27;
+  --specular: 255 255 255;
   --tray-bg: rgba(0, 0, 0, 0.05);
-  --tile-from: rgba(255, 255, 255, 0.9);
-  --tile-to: rgba(244, 244, 244, 0.9);
+  --tile-from: rgba(255, 255, 255, 0.92);
+  --tile-to: rgba(244, 244, 244, 0.92);
 }
 
 /* ============================================================================
@@ -186,6 +189,21 @@ button {
 input,
 select {
   user-select: text;
+}
+
+.selectable,
+.log-box,
+.log-box *,
+table.data-table td {
+  user-select: text;
+}
+
+button:focus-visible,
+a:focus-visible,
+input:focus-visible,
+select:focus-visible {
+  outline: 2px solid rgb(var(--ok-rgb) / 0.7);
+  outline-offset: 2px;
 }
 
 .drag {
@@ -453,7 +471,7 @@ select {
   border-radius: 16px;
   background: var(--color-raised);
   padding: 14px;
-  box-shadow: 0 0 0 1px rgb(var(--tint) / 0.2), 0 0 0 5px rgb(0 0 0 / 0.35), 0 30px 70px -10px rgb(0 0 0 / 0.95);
+  box-shadow: 0 0 0 1px rgb(var(--tint) / 0.2), 0 0 0 5px rgb(var(--shadow-rgb) / 0.16), 0 28px 65px -12px rgb(var(--shadow-rgb) / 0.42);
   transform-origin: bottom left;
   opacity: 0;
   transform: translate3d(-10px, 6px, 0) scale(0.94);
@@ -509,6 +527,7 @@ select {
   display: flex;
   align-items: center;
   gap: 10px;
+  min-width: 0;
 }
 
 .topbar-title {
@@ -517,6 +536,7 @@ select {
   font-weight: 600;
   letter-spacing: -0.02em;
   color: var(--color-fg);
+  white-space: nowrap;
 }
 
 .topbar-sub {
@@ -527,6 +547,9 @@ select {
   border-radius: 999px;
   background: rgb(var(--tint) / 0.04);
   box-shadow: inset 0 0 0 1px var(--color-line);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .topbar-right {
@@ -645,13 +668,13 @@ select {
 .card {
   border-radius: 16px;
   background: var(--color-surface);
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.06), inset 0 0 0 1px var(--color-line);
+  box-shadow: inset 0 1px 0 rgb(var(--specular) / 0.06), inset 0 0 0 1px var(--color-line);
   padding: 16px 18px;
   position: relative;
   overflow: hidden;
   transition: transform 0.24s var(--ease-spring), box-shadow 0.24s ease, background-color 0.35s ease;
 }
-.card::before,
+.market-card::before,
 .card-tile::before {
   content: "";
   position: absolute;
@@ -661,19 +684,19 @@ select {
   transition: opacity 0.25s ease;
   pointer-events: none;
 }
-.card:hover::before,
+.market-card:hover::before,
 .card-tile:hover::before {
   opacity: 1;
 }
-.card:hover {
+.market-card:hover {
   transform: translateY(-2px);
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.12), inset 0 0 0 1px var(--color-line-strong), 0 18px 40px -20px rgba(0, 0, 0, 0.8);
+  box-shadow: inset 0 1px 0 rgb(var(--specular) / 0.12), inset 0 0 0 1px var(--color-line-strong), 0 18px 40px -20px rgb(var(--shadow-rgb) / 0.45);
 }
 
 .card-tile {
   border-radius: 16px;
   background: linear-gradient(180deg, var(--tile-from), var(--tile-to));
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.1), inset 0 0 0 1px var(--color-line-strong);
+  box-shadow: inset 0 1px 0 rgb(var(--specular) / 0.1), inset 0 0 0 1px var(--color-line-strong);
   padding: 16px 18px;
   position: relative;
   overflow: hidden;
@@ -681,7 +704,7 @@ select {
 }
 .card-tile:hover {
   transform: translateY(-2.5px);
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.18), inset 0 0 0 1px rgb(var(--tint) / 0.3), 0 22px 46px -18px rgba(0, 0, 0, 0.9);
+  box-shadow: inset 0 1px 0 rgb(var(--specular) / 0.18), inset 0 0 0 1px rgb(var(--tint) / 0.3), 0 22px 46px -18px rgb(var(--shadow-rgb) / 0.5);
 }
 
 .card-danger {
@@ -970,13 +993,13 @@ table.data-table tbody tr:hover td { background: rgb(var(--tint) / 0.035); }
   position: fixed;
   right: 20px;
   bottom: 20px;
-  z-index: 100;
+  z-index: 120;
   padding: 10px 14px;
   border-radius: 12px;
   background: var(--color-raised);
   color: var(--color-fg);
   font-size: 12px;
-  box-shadow: 0 0 0 1px rgb(var(--tint) / 0.22), 0 20px 50px -10px rgba(0, 0, 0, 0.85);
+  box-shadow: 0 0 0 1px rgb(var(--tint) / 0.22), 0 20px 50px -10px rgb(var(--shadow-rgb) / 0.45);
   max-width: 360px;
   opacity: 0;
   transform: translate3d(0, 12px, 0) scale(0.96);
@@ -992,7 +1015,7 @@ table.data-table tbody tr:hover td { background: rgb(var(--tint) / 0.035); }
 .modal-backdrop {
   position: fixed;
   inset: 0;
-  z-index: 90;
+  z-index: 110;
   background: rgb(var(--canvas-rgb) / 0.82);
   backdrop-filter: blur(14px);
   display: grid;
@@ -1011,7 +1034,7 @@ table.data-table tbody tr:hover td { background: rgb(var(--tint) / 0.035); }
   border-radius: 18px;
   background: var(--color-raised);
   padding: 20px;
-  box-shadow: 0 0 0 1px rgb(var(--tint) / 0.2), 0 0 0 5px rgb(0 0 0 / 0.35), 0 30px 70px -10px rgba(0, 0, 0, 0.95);
+  box-shadow: 0 0 0 1px rgb(var(--tint) / 0.2), 0 0 0 5px rgb(var(--shadow-rgb) / 0.16), 0 30px 70px -10px rgb(var(--shadow-rgb) / 0.5);
   transform: scale(0.94) translateY(8px);
   transition: transform 0.26s var(--ease-spring);
 }
@@ -1038,10 +1061,12 @@ table.data-table tbody tr:hover td { background: rgb(var(--tint) / 0.035); }
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
+  justify-content: safe center;
+  padding: 58px 16px 24px;
   background: var(--color-canvas);
   border: 1px solid var(--color-line);
-  overflow: hidden;
+  overflow-y: auto;
+  overflow-x: hidden;
   transition: background-color 0.35s var(--ease-spring);
 }
 .auth-topbar {
@@ -1076,7 +1101,7 @@ table.data-table tbody tr:hover td { background: rgb(var(--tint) / 0.035); }
   padding: 28px 26px 24px;
   border-radius: 22px;
   background: var(--color-surface);
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.08), 0 0 0 1px rgb(var(--tint) / 0.16), 0 0 0 6px rgb(0 0 0 / 0.4), 0 36px 80px -12px rgb(0 0 0 / 0.95);
+  box-shadow: inset 0 1px 0 rgb(var(--specular) / 0.08), 0 0 0 1px rgb(var(--tint) / 0.16), 0 0 0 6px rgb(var(--shadow-rgb) / 0.16), 0 36px 80px -12px rgb(var(--shadow-rgb) / 0.45);
   animation: viewEnter 0.38s var(--ease-spring) both;
   transition: background-color 0.35s ease, box-shadow 0.35s ease;
 }
@@ -1243,10 +1268,10 @@ table.data-table tbody tr:hover td { background: rgb(var(--tint) / 0.035); }
   padding: 16px 17px;
   background: var(--color-raised);
   box-shadow:
-    inset 0 1px 0 rgb(255 255 255 / 0.12),
+    inset 0 1px 0 rgb(var(--specular) / 0.12),
     0 0 0 1px rgb(var(--ok-rgb) / 0.38),
-    0 0 0 5px rgb(0 0 0 / 0.38),
-    0 28px 70px -12px rgb(0 0 0 / 0.92),
+    0 0 0 5px rgb(var(--shadow-rgb) / 0.16),
+    0 28px 70px -12px rgb(var(--shadow-rgb) / 0.45),
     0 0 42px -14px rgb(var(--ok-rgb) / 0.45);
   opacity: 0;
   transform: translate3d(0, 18px, 0) scale(0.96);
@@ -1260,10 +1285,10 @@ table.data-table tbody tr:hover td { background: rgb(var(--tint) / 0.035); }
 }
 .update-banner.is-error {
   box-shadow:
-    inset 0 1px 0 rgb(255 255 255 / 0.08),
+    inset 0 1px 0 rgb(var(--specular) / 0.08),
     0 0 0 1px rgb(var(--bad-rgb) / 0.45),
-    0 0 0 5px rgb(0 0 0 / 0.38),
-    0 28px 70px -12px rgb(0 0 0 / 0.92);
+    0 0 0 5px rgb(var(--shadow-rgb) / 0.16),
+    0 28px 70px -12px rgb(var(--shadow-rgb) / 0.45);
 }
 .update-banner-head {
   display: flex;

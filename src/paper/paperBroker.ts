@@ -6,10 +6,24 @@ import {
   evaluateDrawdown,
 } from "../engine/riskManager.ts";
 import type { LiveTicker } from "../exchange/mexcPublic.ts";
+import { isEntrySessionAllowed } from "../strategies/base.ts";
 import type { BotConfig, ClosedTrade, Position, Signal } from "../types.ts";
 import { PaperStorage } from "./storage.ts";
 
 const EIGHT_HOURS_MS = 8 * 3_600_000;
+
+function countMissedFundingBoundaries(lastFundingTime: number, now: number): {
+  count: number;
+  latestBoundary: number;
+} {
+  if (now <= lastFundingTime) return { count: 0, latestBoundary: lastFundingTime };
+  const nextBoundary = Math.floor(lastFundingTime / EIGHT_HOURS_MS) * EIGHT_HOURS_MS + EIGHT_HOURS_MS;
+  if (now < nextBoundary) return { count: 0, latestBoundary: lastFundingTime };
+  const rawCount = Math.floor((now - nextBoundary) / EIGHT_HOURS_MS) + 1;
+  const count = Math.min(12, Math.max(0, rawCount));
+  const latestBoundary = Math.floor(now / EIGHT_HOURS_MS) * EIGHT_HOURS_MS;
+  return { count, latestBoundary };
+}
 
 export interface PaperStats {
   equity: number;
@@ -65,93 +79,100 @@ export class PaperBroker {
     signal: Signal,
     ticker: LiveTicker
   ): { opened: boolean; position?: Position; reason: string } {
-    const state = this.storage.getState();
-    if (state.killSwitch) {
-      return { opened: false, reason: "Kill-switch ativo (-20% Max DD)." };
-    }
-    if (state.paused) {
-      return { opened: false, reason: "Bot em pausa manual (/pause)." };
+    if (!isEntrySessionAllowed(signal.symbol, Date.now(), this.config.risk.tradfiWeekendFilter)) {
+      return { opened: false, reason: `Sessão TradFi fechada para ${signal.symbol}.` };
     }
 
-    const openPositions = this.storage.getOpenPositions();
-    if (openPositions.some((p) => p.symbol === signal.symbol)) {
-      return { opened: false, reason: `Já existe posição aberta em ${signal.symbol}.` };
-    }
+    return this.storage.runTransaction(() => {
+      const state = this.storage.getState();
+      if (state.killSwitch) {
+        return { opened: false, reason: "Kill-switch ativo (-20% Max DD)." };
+      }
+      if (state.paused) {
+        return { opened: false, reason: "Bot em pausa manual (/pause)." };
+      }
 
-    if (ticker.spreadPct > this.config.risk.maxAllowedSpreadPct) {
-      return {
-        opened: false,
-        reason: `Spread excessivo (${ticker.spreadPct.toFixed(3)}% > ${this.config.risk.maxAllowedSpreadPct}%). Entrada bloqueada.`,
+      const openPositions = this.storage.getOpenPositions();
+      if (openPositions.some((p) => p.symbol === signal.symbol)) {
+        return { opened: false, reason: `Já existe posição aberta em ${signal.symbol}.` };
+      }
+
+      if (ticker.spreadPct > this.config.risk.maxAllowedSpreadPct) {
+        return {
+          opened: false,
+          reason: `Spread excessivo (${ticker.spreadPct.toFixed(3)}% > ${this.config.risk.maxAllowedSpreadPct}%). Entrada bloqueada.`,
+        };
+      }
+
+      // Realistic market order entry: buy at ask1, sell at bid1, plus extra slippage buffer
+      const baseFill =
+        signal.side === "LONG" ? ticker.ask1 || ticker.lastPrice : ticker.bid1 || ticker.lastPrice;
+      const entryPrice = applySlippage(baseFill, signal.side, true, this.config.risk.slippageRate);
+
+      const stopLoss =
+        signal.side === "LONG" ? entryPrice - signal.slDistance : entryPrice + signal.slDistance;
+      const takeProfit =
+        signal.tpDistance > 0
+          ? signal.side === "LONG"
+            ? entryPrice + signal.tpDistance
+            : entryPrice - signal.tpDistance
+          : 0;
+      const trailingDist =
+        signal.trailingAtrMult && signal.trailingAtrMult > 0
+          ? signal.trailingAtrMult * signal.atr
+          : 0;
+
+      const equity = this.getEquity();
+      const sizing = computePositionSize({
+        equity,
+        freeMargin: state.cash,
+        peakEquity: state.peakEquity,
+        entryPrice,
+        stopLoss,
+        side: signal.side,
+        openPositionsCount: openPositions.length,
+        symbol: signal.symbol,
+        openSymbols: openPositions.map((p) => p.symbol),
+        risk: this.config.risk,
+      });
+
+      if (!sizing.allowed) {
+        return { opened: false, reason: sizing.rejectReason ?? "Rejeitado pelo Risk Manager." };
+      }
+
+      const entryFee = sizing.notional * this.config.risk.takerFeeRate;
+      if (state.cash < sizing.marginUsed + entryFee) {
+        return { opened: false, reason: "Margem livre insuficiente após taxa de entrada." };
+      }
+
+      const pos: Position = {
+        id: `PP-${crypto.randomBytes(3).toString("hex").toUpperCase()}`,
+        symbol: signal.symbol,
+        side: signal.side,
+        strategy: signal.strategy,
+        entryTime: Date.now(),
+        entryPrice,
+        quantity: sizing.quantity,
+        notional: sizing.notional,
+        marginUsed: sizing.marginUsed,
+        leverage: sizing.leverage,
+        stopLoss,
+        takeProfit,
+        trailingDist,
+        bestPrice: entryPrice,
+        initialRiskUsdt: sizing.riskUsdt,
+        entryFeeUsdt: entryFee,
+        fundingPaidUsdt: 0,
+        lastFundingTime: Date.now(),
+        reason: signal.reason,
       };
-    }
 
-    // Realistic market order entry: buy at ask1, sell at bid1, plus extra slippage buffer
-    const baseFill = signal.side === "LONG" ? ticker.ask1 || ticker.lastPrice : ticker.bid1 || ticker.lastPrice;
-    const entryPrice = applySlippage(baseFill, signal.side, true, this.config.risk.slippageRate);
+      state.cash -= pos.marginUsed + entryFee;
+      this.storage.saveState(state);
+      this.storage.upsertOpenPosition(pos);
 
-    const stopLoss =
-      signal.side === "LONG" ? entryPrice - signal.slDistance : entryPrice + signal.slDistance;
-    const takeProfit =
-      signal.tpDistance > 0
-        ? signal.side === "LONG"
-          ? entryPrice + signal.tpDistance
-          : entryPrice - signal.tpDistance
-        : 0;
-    const trailingDist =
-      signal.trailingAtrMult && signal.trailingAtrMult > 0
-        ? signal.trailingAtrMult * signal.atr
-        : 0;
-
-    const equity = this.getEquity();
-    const sizing = computePositionSize({
-      equity,
-      freeMargin: state.cash,
-      peakEquity: state.peakEquity,
-      entryPrice,
-      stopLoss,
-      side: signal.side,
-      openPositionsCount: openPositions.length,
-      symbol: signal.symbol,
-      openSymbols: openPositions.map((p) => p.symbol),
-      risk: this.config.risk,
+      return { opened: true, position: pos, reason: "Posição aberta em Paper Trading." };
     });
-
-    if (!sizing.allowed) {
-      return { opened: false, reason: sizing.rejectReason ?? "Rejeitado pelo Risk Manager." };
-    }
-
-    const entryFee = sizing.notional * this.config.risk.takerFeeRate;
-    if (state.cash < sizing.marginUsed + entryFee) {
-      return { opened: false, reason: "Margem livre insuficiente após taxa de entrada." };
-    }
-
-    const pos: Position = {
-      id: `PP-${crypto.randomBytes(3).toString("hex").toUpperCase()}`,
-      symbol: signal.symbol,
-      side: signal.side,
-      strategy: signal.strategy,
-      entryTime: Date.now(),
-      entryPrice,
-      quantity: sizing.quantity,
-      notional: sizing.notional,
-      marginUsed: sizing.marginUsed,
-      leverage: sizing.leverage,
-      stopLoss,
-      takeProfit,
-      trailingDist,
-      bestPrice: entryPrice,
-      initialRiskUsdt: sizing.riskUsdt,
-      entryFeeUsdt: entryFee,
-      fundingPaidUsdt: 0,
-      lastFundingTime: Date.now(),
-      reason: signal.reason,
-    };
-
-    state.cash -= pos.marginUsed + entryFee;
-    this.storage.saveState(state);
-    this.storage.upsertOpenPosition(pos);
-
-    return { opened: true, position: pos, reason: "Posição aberta em Paper Trading." };
   }
 
   closePosition(
@@ -159,50 +180,55 @@ export class PaperBroker {
     rawExitPrice: number,
     exitReason: ClosedTrade["exitReason"]
   ): ClosedTrade {
-    const state = this.storage.getState();
-    const exitPrice = applySlippage(rawExitPrice, pos.side, false, this.config.risk.slippageRate);
-    const exitNotional = exitPrice * pos.quantity;
-    const exitFee = exitNotional * this.config.risk.takerFeeRate;
-    const grossPnl = calculateUnrealizedPnl(pos.side, pos.entryPrice, exitPrice, pos.quantity);
-    const totalFees = pos.entryFeeUsdt + exitFee;
-    const netPnl = grossPnl - totalFees - pos.fundingPaidUsdt;
-    const rMultiple = pos.initialRiskUsdt > 0 ? netPnl / pos.initialRiskUsdt : 0;
+    return this.storage.runTransaction(() => {
+      const state = this.storage.getState();
+      const exitPrice = applySlippage(rawExitPrice, pos.side, false, this.config.risk.slippageRate);
+      const exitNotional = exitPrice * pos.quantity;
+      const exitFee = exitNotional * this.config.risk.takerFeeRate;
+      const grossPnl = calculateUnrealizedPnl(pos.side, pos.entryPrice, exitPrice, pos.quantity);
+      const totalFees = pos.entryFeeUsdt + exitFee;
+      const netPnl = grossPnl - totalFees - pos.fundingPaidUsdt;
+      const rMultiple = pos.initialRiskUsdt > 0 ? netPnl / pos.initialRiskUsdt : 0;
 
-    state.cash += pos.marginUsed + grossPnl - exitFee;
-    this.storage.deleteOpenPosition(pos.symbol);
+      state.cash += pos.marginUsed + grossPnl - exitFee;
+      this.storage.deleteOpenPosition(pos.symbol);
+      // Persist updated cash BEFORE calling getEquity() so peakEquity includes realized PnL & returned margin!
+      this.storage.saveState(state);
 
-    const trade: ClosedTrade = {
-      id: pos.id,
-      symbol: pos.symbol,
-      side: pos.side,
-      strategy: pos.strategy,
-      entryTime: pos.entryTime,
-      exitTime: Date.now(),
-      entryPrice: pos.entryPrice,
-      exitPrice,
-      quantity: pos.quantity,
-      notional: pos.notional,
-      marginUsed: pos.marginUsed,
-      leverage: pos.leverage,
-      stopLoss: pos.stopLoss,
-      takeProfit: pos.takeProfit,
-      exitReason,
-      grossPnlUsdt: grossPnl,
-      feesUsdt: totalFees,
-      fundingUsdt: pos.fundingPaidUsdt,
-      netPnlUsdt: netPnl,
-      rMultiple,
-      returnOnEquityPct: (netPnl / Math.max(1, this.config.risk.initialCapital)) * 100,
-    };
+      const trade: ClosedTrade = {
+        id: pos.id,
+        symbol: pos.symbol,
+        side: pos.side,
+        strategy: pos.strategy,
+        entryTime: pos.entryTime,
+        exitTime: Date.now(),
+        entryPrice: pos.entryPrice,
+        exitPrice,
+        quantity: pos.quantity,
+        notional: pos.notional,
+        marginUsed: pos.marginUsed,
+        leverage: pos.leverage,
+        stopLoss: pos.stopLoss,
+        takeProfit: pos.takeProfit,
+        exitReason,
+        grossPnlUsdt: grossPnl,
+        feesUsdt: totalFees,
+        fundingUsdt: pos.fundingPaidUsdt,
+        netPnlUsdt: netPnl,
+        rMultiple,
+        returnOnEquityPct: (netPnl / Math.max(1, this.config.risk.initialCapital)) * 100,
+      };
 
-    this.storage.recordClosedTrade(trade);
+      this.storage.recordClosedTrade(trade);
 
-    // Refresh peak equity after realizing PnL
-    const equityNow = this.getEquity();
-    if (equityNow > state.peakEquity) state.peakEquity = equityNow;
-    this.storage.saveState(state);
+      const equityNow = this.getEquity();
+      if (equityNow > state.peakEquity) {
+        state.peakEquity = equityNow;
+        this.storage.saveState(state);
+      }
 
-    return trade;
+      return trade;
+    });
   }
 
   /**
@@ -217,27 +243,33 @@ export class PaperBroker {
   } {
     const closedTrades: ClosedTrade[] = [];
     const now = Date.now();
-    const state = this.storage.getState();
 
-    // 1. Apply 8-hour funding if elapsed
-    for (const pos of this.storage.getOpenPositions()) {
-      const ticker = this.latestTickers.get(pos.symbol);
-      if (!ticker) continue;
+    // 1. Apply UTC 8-hour funding settlements (00:00, 08:00, 16:00 UTC) atomically
+    this.storage.runTransaction(() => {
+      const state = this.storage.getState();
+      let stateChanged = false;
+      for (const pos of this.storage.getOpenPositions()) {
+        const ticker = this.latestTickers.get(pos.symbol);
+        if (!ticker) continue;
 
-      if (now - pos.lastFundingTime >= EIGHT_HOURS_MS) {
-        const rate = Number.isFinite(ticker.fundingRate)
-          ? ticker.fundingRate
-          : this.config.risk.defaultFundingRate8h;
-        const mark = ticker.fairPrice || ticker.lastPrice;
-        const payment =
-          pos.side === "LONG" ? pos.quantity * mark * rate : -pos.quantity * mark * rate;
-        pos.fundingPaidUsdt += payment;
-        pos.lastFundingTime = now;
-        state.cash -= payment;
-        this.storage.saveState(state);
-        this.storage.upsertOpenPosition(pos);
+        const { count, latestBoundary } = countMissedFundingBoundaries(pos.lastFundingTime, now);
+        if (count > 0) {
+          const rate = Number.isFinite(ticker.fundingRate)
+            ? ticker.fundingRate
+            : this.config.risk.defaultFundingRate8h;
+          const mark = ticker.fairPrice || ticker.lastPrice;
+          const unitPayment =
+            pos.side === "LONG" ? pos.quantity * mark * rate : -pos.quantity * mark * rate;
+          const payment = unitPayment * count;
+          pos.fundingPaidUsdt += payment;
+          pos.lastFundingTime = latestBoundary;
+          state.cash -= payment;
+          stateChanged = true;
+          this.storage.upsertOpenPosition(pos);
+        }
       }
-    }
+      if (stateChanged) this.storage.saveState(state);
+    });
 
     // 2. Check SL/TP hits
     for (const pos of this.storage.getOpenPositions()) {
@@ -342,8 +374,9 @@ export class PaperBroker {
     );
     const profitFactor = grossLoss > 0 ? grossWin / grossLoss : grossWin > 0 ? 99 : 0;
     const winRatePct = closed.length > 0 ? (wins.length / closed.length) * 100 : 0;
+    const safeInitial = Math.max(1, this.config.risk.initialCapital);
     const netProfitUsdt = equity - this.config.risk.initialCapital;
-    const netReturnPct = (netProfitUsdt / this.config.risk.initialCapital) * 100;
+    const netReturnPct = (netProfitUsdt / safeInitial) * 100;
     const totalFeesUsdt = closed.reduce((s, t) => s + t.feesUsdt, 0);
     const totalFundingUsdt = closed.reduce((s, t) => s + t.fundingUsdt, 0);
     const daysRunning = Math.max(0, (Date.now() - state.startedAt) / 86_400_000);

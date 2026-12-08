@@ -61,7 +61,13 @@ export function escapeHtml(str: string): string {
   return String(str)
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;");
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function redactToken(msg: unknown, token: string): string {
+  const s = msg instanceof Error ? msg.message : String(msg);
+  return token ? s.replaceAll(token, "[REDACTED]") : s;
 }
 
 /**
@@ -74,6 +80,7 @@ export class TelegramController {
   private readonly enabled: boolean;
   private offset = 0;
   private running = false;
+  private pollAbort: AbortController | null = null;
 
   constructor(token: string, defaultChatId: string) {
     this.token = token.trim();
@@ -127,7 +134,7 @@ export class TelegramController {
         body: JSON.stringify(body),
         signal: AbortSignal.timeout(15_000),
       });
-      if (!res.ok) {
+      if (res.status === 400) {
         await fetch(`https://api.telegram.org/bot${this.token}/sendMessage`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -141,7 +148,7 @@ export class TelegramController {
         });
       }
     } catch (err) {
-      console.error("[TELEGRAM] sendMessageTo error:", err);
+      console.error("[TELEGRAM] sendMessageTo error:", redactToken(err, this.token));
     }
   }
 
@@ -210,7 +217,7 @@ export class TelegramController {
       const form = new FormData();
       form.append("chat_id", chatId);
       form.append("caption", caption);
-      const data = fs.readFileSync(filePath);
+      const data = await fs.promises.readFile(filePath);
       const blob = new Blob([data], { type: "text/csv" });
       form.append("document", blob, path.basename(filePath));
 
@@ -223,7 +230,7 @@ export class TelegramController {
         console.error(`[TELEGRAM] sendDocumentTo HTTP ${res.status}`);
       }
     } catch (err) {
-      console.error("[TELEGRAM] sendDocumentTo error:", err);
+      console.error("[TELEGRAM] sendDocumentTo error:", redactToken(err, this.token));
     }
   }
 
@@ -236,6 +243,8 @@ export class TelegramController {
 
   stop(): void {
     this.running = false;
+    this.pollAbort?.abort();
+    this.pollAbort = null;
   }
 
   private isAllowed(chatId: string, h: TelegramCommandHandlers): boolean {
@@ -248,7 +257,10 @@ export class TelegramController {
       try {
         const allowed = encodeURIComponent(JSON.stringify(["message", "callback_query"]));
         const url = `https://api.telegram.org/bot${this.token}/getUpdates?timeout=25&offset=${this.offset}&allowed_updates=${allowed}`;
-        const res = await fetch(url, { signal: AbortSignal.timeout(35_000) });
+        this.pollAbort = new AbortController();
+        const timeoutSignal = AbortSignal.timeout(35_000);
+        const signal = AbortSignal.any([this.pollAbort.signal, timeoutSignal]);
+        const res = await fetch(url, { signal });
         if (!res.ok) {
           await new Promise((r) => setTimeout(r, 3000));
           continue;

@@ -1,9 +1,9 @@
 import fs from "node:fs";
 import path from "node:path";
-import { classifyAsset } from "../src/config.ts";
+import { ALLOWED_SYMBOLS, classifyAsset, DEFAULT_RISK_CONFIG } from "../src/config.ts";
 import { runPortfolioBacktest, type SymbolDataset } from "../src/engine/backtester.ts";
 import { calculateUnrealizedPnl } from "../src/engine/riskManager.ts";
-import { runChronologicalRegimeSplit, type WalkForwardReport } from "../src/engine/walkForward.ts";
+import { runChronologicalRegimeSplit } from "../src/engine/walkForward.ts";
 import { checkMexcFuturesReadiness } from "../src/exchange/mexcLive.ts";
 import {
   fetchContractSpecs,
@@ -17,110 +17,52 @@ import {
   saveCachedData,
   type LiveTicker,
 } from "../src/exchange/mexcPublic.ts";
-import { PaperBroker, type PaperStats } from "../src/paper/paperBroker.ts";
+import { PaperBroker } from "../src/paper/paperBroker.ts";
+import {
+  buildHistoryView,
+  buildMarketsView,
+  buildPnlView,
+  buildPositionsView,
+  buildStatusView,
+  type TelegramProfileViewContext,
+} from "../src/paper/telegramViews.ts";
 import { isEntrySessionAllowed } from "../src/strategies/base.ts";
 import { getStrategy, listPrimaryStrategies } from "../src/strategies/index.ts";
 import { TelegramController } from "../src/telegram/bot.ts";
-import type { BacktestMetrics, BotConfig, ClosedTrade } from "../src/types.ts";
+import type { BotConfig } from "../src/types.ts";
+import type {
+  CloudLinkConfig,
+  DesktopBacktestPayload,
+  DesktopSnapshot,
+  LogEntry,
+  MarketCardSnapshot,
+  MexcApiCheckResult,
+} from "./ipcTypes.ts";
 
-export interface LogEntry {
-  time: string;
-  level: "info" | "ok" | "warn" | "error";
-  text: string;
-}
-
-export interface MarketCardSnapshot {
-  symbol: string;
-  assetClass: "crypto" | "tradfi";
-  sessionOpen: boolean;
-  lastPrice: number;
-  bid1: number;
-  ask1: number;
-  spreadPct: number;
-  fundingRate: number;
-  volume24h: number;
-  updatedAt: number;
-}
+export type {
+  CloudLinkConfig,
+  DesktopBacktestPayload,
+  DesktopSnapshot,
+  LogEntry,
+  MarketCardSnapshot,
+  MexcApiCheckResult,
+};
 
 export const DEFAULT_CLOUD_URL = "http://35.211.75.202:8787";
 
-export interface CloudLinkConfig {
-  enabled: boolean;
-  url: string;
-  apiToken: string;
-  username?: string;
-}
+const ENC_PREFIX = "enc:v1:";
 
-export interface DesktopSnapshot {
-  authenticated: boolean;
-  source?: "local" | "cloud";
-  cloud: CloudLinkConfig;
-  cloudConnected: boolean;
-  cloudError?: string;
-  profileName?: string;
-  username?: string;
-  telegramLinkCode?: string;
-  telegramLinked?: boolean;
-  config: BotConfig;
-  running: boolean;
-  stats: PaperStats;
-  markets: MarketCardSnapshot[];
-  openPositionsWithMark: Array<{
-    id: string;
-    symbol: string;
-    side: "LONG" | "SHORT";
-    strategy: string;
-    entryTime: number;
-    entryPrice: number;
-    markPrice: number;
-    quantity: number;
-    notional: number;
-    marginUsed: number;
-    leverage: number;
-    stopLoss: number;
-    takeProfit: number;
-    trailingDist: number;
-    unrealizedPnl: number;
-    fundingPaidUsdt: number;
-    reason: string;
-  }>;
-  closedTrades: ClosedTrade[];
-  equitySeries: Array<{ timestamp: number; equity: number; drawdownPct: number }>;
-  strategies: Array<{ name: string; description: string }>;
-  cacheInfo: Record<string, { bars: number; from: string; to: string }>;
-  logs: LogEntry[];
-  telegramConnected: boolean;
-  dataDir: string;
-}
-
-export interface DesktopBacktestPayload {
-  strategyName: string;
-  portfolioAll: BacktestMetrics;
-  portfolioCrypto?: BacktestMetrics;
-  singleAssets: BacktestMetrics[];
-  walkForward: WalkForwardReport;
-  equityCurve: Array<{ timestamp: number; equity: number; drawdownPct: number }>;
+export interface SecretCodec {
+  encrypt: (plain: string) => string;
+  decrypt: (cipherB64: string) => string;
 }
 
 const DEFAULT_CONFIG: BotConfig = {
   instanceName: "friend-paper",
   mode: "paper",
-  symbols: ["BTC_USDT", "ETH_USDT", "XAU_USDT", "NAS100_USDT"],
+  symbols: [...ALLOWED_SYMBOLS],
   strategyName: "turtle_4h_trend",
-  risk: {
-    initialCapital: 1000,
-    riskPerTradePct: 1.0,
-    maxLeverage: 3,
-    maxConcurrentPositions: 3,
-    maxPositionsPerCluster: 1,
-    drawdownThrottlePct: 15.0,
-    maxDrawdownKillPct: 20.0,
-    takerFeeRate: 0.0006,
-    slippageRate: 0.0003,
-    defaultFundingRate8h: 0.0001,
-    tradfiWeekendFilter: true,
-    maxAllowedSpreadPct: 0.15,
-  },
+  risk: { ...DEFAULT_RISK_CONFIG },
   telegramBotToken: "",
   telegramChatId: "",
   heartbeatSeconds: 30,
@@ -129,10 +71,14 @@ const DEFAULT_CONFIG: BotConfig = {
   mexcApiSecret: "",
 };
 
+const clamp = (val: number, min: number, max: number): number =>
+  Math.min(max, Math.max(min, val));
+
 export class DesktopEngineService {
   readonly userDataDir: string;
   readonly cacheDir: string;
   readonly settingsPath: string;
+  private readonly secretCodec?: SecretCodec;
   private config: BotConfig;
   private cloud: CloudLinkConfig = { enabled: false, url: DEFAULT_CLOUD_URL, apiToken: "", username: "" };
   private localSessionApproved = false;
@@ -144,17 +90,19 @@ export class DesktopEngineService {
   private telegram: TelegramController;
   private tickers = new Map<string, LiveTicker>();
   private logs: LogEntry[] = [];
+  private cachedCacheInfo: Record<string, { bars: number; from: string; to: string }> = {};
   private loopTimer: NodeJS.Timeout | null = null;
   private isCycling = false;
   private running = false;
-  private lastSnapshotTime = 0;
+  private lastSnapshotTime = Date.now();
   private onUpdateCb?: (snap: DesktopSnapshot) => void;
   private onLogCb?: (entry: LogEntry) => void;
 
-  constructor(userDataDir: string, fallbackCacheDir?: string) {
+  constructor(userDataDir: string, fallbackCacheDir?: string, secretCodec?: SecretCodec) {
     this.userDataDir = userDataDir;
     this.cacheDir = path.join(userDataDir, "market_cache");
     this.settingsPath = path.join(userDataDir, "settings.json");
+    this.secretCodec = secretCodec;
 
     fs.mkdirSync(this.userDataDir, { recursive: true });
     fs.mkdirSync(this.cacheDir, { recursive: true });
@@ -171,6 +119,7 @@ export class DesktopEngineService {
     }
 
     this.config = this.loadSettings();
+    this.refreshCacheInfo();
     this.broker = new PaperBroker(this.config);
     this.telegram = new TelegramController(
       this.config.telegramBotToken,
@@ -180,7 +129,10 @@ export class DesktopEngineService {
       this.addLog("ok", `Modo Cloud ativo (${this.cloud.url}). A sincronizar perfil remoto...`);
       this.startCloudPolling();
     } else {
-      this.addLog("info", `Engine local inicializado (${this.config.strategyName}, capital ${this.config.risk.initialCapital} USDT).`);
+      this.addLog(
+        "info",
+        `Engine local inicializado (${this.config.strategyName}, capital ${this.config.risk.initialCapital} USDT).`
+      );
     }
   }
 
@@ -192,47 +144,104 @@ export class DesktopEngineService {
     this.onLogCb = onLog;
   }
 
+  private encodeSecret(raw: string): string {
+    const trimmed = raw.trim();
+    if (!trimmed) return "";
+    if (!this.secretCodec) return trimmed;
+    try {
+      return `${ENC_PREFIX}${this.secretCodec.encrypt(trimmed)}`;
+    } catch {
+      return trimmed;
+    }
+  }
+
+  private decodeSecret(stored: unknown): string {
+    const str = String(stored ?? "").trim();
+    if (!str) return "";
+    if (str.startsWith(ENC_PREFIX) && this.secretCodec) {
+      try {
+        return this.secretCodec.decrypt(str.slice(ENC_PREFIX.length)).trim();
+      } catch {
+        return "";
+      }
+    }
+    // Backwards-compatible migration: plaintext stored before safeStorage upgrade
+    return str;
+  }
+
   private loadSettings(): BotConfig {
     const dbPath = path.join(this.userDataDir, "paper_trading.db");
     if (!fs.existsSync(this.settingsPath)) {
-      const initial: BotConfig = { ...DEFAULT_CONFIG, risk: { ...DEFAULT_CONFIG.risk }, dbPath };
-      fs.writeFileSync(this.settingsPath, JSON.stringify(initial, null, 2), "utf8");
+      const initial: BotConfig = {
+        ...DEFAULT_CONFIG,
+        symbols: [...DEFAULT_CONFIG.symbols],
+        risk: { ...DEFAULT_CONFIG.risk },
+        dbPath,
+      };
+      this.config = initial;
+      this.persistSettings();
       return initial;
     }
     try {
       const rawText = fs.readFileSync(this.settingsPath, "utf8").replace(/^\uFEFF/, "");
       const parsed = JSON.parse(rawText) as Partial<BotConfig> & {
         cloud?: Partial<CloudLinkConfig>;
+        localSessionApproved?: boolean;
       };
       if (parsed.cloud) {
         this.cloud = {
           enabled: Boolean(parsed.cloud.enabled),
           url: String(parsed.cloud.url || DEFAULT_CLOUD_URL).trim().replace(/\/+$/, ""),
-          apiToken: String(parsed.cloud.apiToken || "").trim(),
+          apiToken: this.decodeSecret(parsed.cloud.apiToken),
           username: String(parsed.cloud.username || "").trim(),
         };
       }
+      this.localSessionApproved = Boolean(parsed.localSessionApproved);
+
+      const allowedSet = new Set<string>(ALLOWED_SYMBOLS);
+      const parsedSymbols = Array.isArray(parsed.symbols)
+        ? parsed.symbols.map((s) => String(s).trim().toUpperCase()).filter((s) => allowedSet.has(s))
+        : [];
+
       return {
         ...DEFAULT_CONFIG,
         ...parsed,
-        mode: "paper", // Safety lock during 3-month paper phase
+        symbols: parsedSymbols.length > 0 ? parsedSymbols : [...DEFAULT_CONFIG.symbols],
+        telegramBotToken: this.decodeSecret(parsed.telegramBotToken),
+        telegramChatId: String(parsed.telegramChatId || "").trim(),
+        mexcApiKey: this.decodeSecret(parsed.mexcApiKey),
+        mexcApiSecret: this.decodeSecret(parsed.mexcApiSecret),
+        mode: "paper",
         dbPath,
         risk: {
           ...DEFAULT_CONFIG.risk,
           ...(parsed.risk ?? {}),
         },
       };
-    } catch {
-      return { ...DEFAULT_CONFIG, risk: { ...DEFAULT_CONFIG.risk }, dbPath };
+    } catch (err) {
+      this.addLog("warn", `settings.json inválido; a usar defaults (${String(err)}).`);
+      return {
+        ...DEFAULT_CONFIG,
+        symbols: [...DEFAULT_CONFIG.symbols],
+        risk: { ...DEFAULT_CONFIG.risk },
+        dbPath,
+      };
     }
   }
 
   private persistSettings(): void {
-    fs.writeFileSync(
-      this.settingsPath,
-      JSON.stringify({ ...this.config, cloud: this.cloud }, null, 2),
-      "utf8"
-    );
+    const payload = {
+      ...this.config,
+      telegramBotToken: this.encodeSecret(this.config.telegramBotToken),
+      mexcApiKey: this.encodeSecret(this.config.mexcApiKey),
+      mexcApiSecret: this.encodeSecret(this.config.mexcApiSecret),
+      localSessionApproved: this.localSessionApproved,
+      cloud: {
+        ...this.cloud,
+        apiToken: this.encodeSecret(this.cloud.apiToken),
+      },
+    };
+    fs.writeFileSync(this.settingsPath, JSON.stringify(payload, null, 2), "utf8");
   }
 
   private isCloudActive(): boolean {
@@ -258,15 +267,45 @@ export class DesktopEngineService {
     });
     if (!res.ok) {
       const text = await res.text().catch(() => "");
-      throw new Error(`Cloud HTTP ${res.status}: ${text.slice(0, 140)}`);
+      const err = new Error(`Cloud HTTP ${res.status}: ${text.slice(0, 140)}`) as Error & {
+        status?: number;
+      };
+      err.status = res.status;
+      throw err;
     }
     return (await res.json()) as T;
+  }
+
+  /**
+   * Shared proxy helper for all Cloud mode mutations — catches errors cleanly,
+   * updates connection health, handles 401/403 token revocation, and never leaks rejections.
+   */
+  private async callCloudAction(
+    endpoint: string,
+    body?: Record<string, unknown>
+  ): Promise<DesktopSnapshot> {
+    try {
+      const remote = await this.callCloudApi<DesktopSnapshot>(endpoint, "POST", body);
+      this.cloudConnected = true;
+      this.cloudError = "";
+      this.cloudLastSnapshot = this.mergeCloudSnapshot(remote);
+    } catch (err) {
+      const status = (err as { status?: number })?.status;
+      if (status === 401 || status === 403) {
+        this.addLog("error", "Sessão Cloud expirada ou inválida. Faz login novamente.");
+        return this.logoutAccount();
+      }
+      this.cloudConnected = false;
+      this.cloudError = err instanceof Error ? err.message : String(err);
+      this.addLog("warn", `Falha na ação Cloud (${endpoint}): ${this.cloudError}`);
+    }
+    this.emitUpdate();
+    return this.getSnapshot();
   }
 
   private startCloudPolling(): void {
     this.stopCloudPolling();
     if (!this.isCloudActive()) return;
-    // Stop any local paper loop when switched to Cloud mode so Telegram never conflicts
     this.stopTimers();
     void this.syncFromCloud();
     this.cloudPollTimer = setInterval(() => {
@@ -289,23 +328,24 @@ export class DesktopEngineService {
       cloud: { ...this.cloud },
       cloudConnected: true,
       cloudError: "",
-      cacheInfo: this.getCacheInfo(),
+      cacheInfo: this.cachedCacheInfo,
     };
   }
 
-  async loginAccount(params: {
-    username: string;
-    password: string;
-    serverUrl?: string;
-  }): Promise<{ ok: boolean; message: string; snapshot: DesktopSnapshot }> {
-    const baseUrl = (params.serverUrl || this.cloud.url || DEFAULT_CLOUD_URL)
+  private async authenticateCloud(
+    endpoint: "/api/v1/auth/login" | "/api/v1/auth/register",
+    payload: Record<string, unknown>,
+    serverUrl: string | undefined,
+    successMsg: (name: string) => string
+  ): Promise<{ ok: boolean; message: string; snapshot: DesktopSnapshot }> {
+    const baseUrl = (serverUrl || this.cloud.url || DEFAULT_CLOUD_URL)
       .trim()
       .replace(/\/+$/, "");
     try {
-      const res = await fetch(`${baseUrl}/api/v1/auth/login`, {
+      const res = await fetch(`${baseUrl}${endpoint}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ username: params.username, password: params.password }),
+        body: JSON.stringify(payload),
         signal: AbortSignal.timeout(12_000),
       });
       const data = (await res.json()) as {
@@ -319,15 +359,16 @@ export class DesktopEngineService {
       if (!res.ok || !data.ok || !data.token) {
         return {
           ok: false,
-          message: data.error || `Erro de login (HTTP ${res.status})`,
+          message: data.error || `Erro de autenticação (HTTP ${res.status})`,
           snapshot: this.getSnapshot(),
         };
       }
+      const user = data.username || String(payload.username || "").trim().toLowerCase();
       this.cloud = {
         enabled: true,
         url: baseUrl,
         apiToken: data.token,
-        username: data.username || params.username.trim().toLowerCase(),
+        username: user,
       };
       this.localSessionApproved = false;
       this.cloudConnected = true;
@@ -340,7 +381,7 @@ export class DesktopEngineService {
       this.emitUpdate();
       return {
         ok: true,
-        message: `Bem-vindo de volta, ${data.name || this.cloud.username}!`,
+        message: successMsg(data.name || user),
         snapshot: this.getSnapshot(),
       };
     } catch (err) {
@@ -350,6 +391,19 @@ export class DesktopEngineService {
         snapshot: this.getSnapshot(),
       };
     }
+  }
+
+  async loginAccount(params: {
+    username: string;
+    password: string;
+    serverUrl?: string;
+  }): Promise<{ ok: boolean; message: string; snapshot: DesktopSnapshot }> {
+    return this.authenticateCloud(
+      "/api/v1/auth/login",
+      { username: params.username, password: params.password },
+      params.serverUrl,
+      (name) => `Bem-vindo de volta, ${name}!`
+    );
   }
 
   async registerAccount(params: {
@@ -359,63 +413,17 @@ export class DesktopEngineService {
     initialCapital?: number;
     serverUrl?: string;
   }): Promise<{ ok: boolean; message: string; snapshot: DesktopSnapshot }> {
-    const baseUrl = (params.serverUrl || this.cloud.url || DEFAULT_CLOUD_URL)
-      .trim()
-      .replace(/\/+$/, "");
-    try {
-      const res = await fetch(`${baseUrl}/api/v1/auth/register`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          username: params.username,
-          password: params.password,
-          name: params.name,
-          initialCapital: params.initialCapital ?? 1000,
-        }),
-        signal: AbortSignal.timeout(12_000),
-      });
-      const data = (await res.json()) as {
-        ok?: boolean;
-        error?: string;
-        token?: string;
-        username?: string;
-        name?: string;
-        snapshot?: DesktopSnapshot;
-      };
-      if (!res.ok || !data.ok || !data.token) {
-        return {
-          ok: false,
-          message: data.error || `Erro ao criar conta (HTTP ${res.status})`,
-          snapshot: this.getSnapshot(),
-        };
-      }
-      this.cloud = {
-        enabled: true,
-        url: baseUrl,
-        apiToken: data.token,
-        username: data.username || params.username.trim().toLowerCase(),
-      };
-      this.localSessionApproved = false;
-      this.cloudConnected = true;
-      this.cloudError = "";
-      if (data.snapshot) {
-        this.cloudLastSnapshot = this.mergeCloudSnapshot(data.snapshot);
-      }
-      this.persistSettings();
-      this.startCloudPolling();
-      this.emitUpdate();
-      return {
-        ok: true,
-        message: `Conta "${data.name || this.cloud.username}" criada e ligada à Cloud 24/7!`,
-        snapshot: this.getSnapshot(),
-      };
-    } catch (err) {
-      return {
-        ok: false,
-        message: `Não foi possível ligar ao servidor Cloud (${baseUrl}): ${String(err)}`,
-        snapshot: this.getSnapshot(),
-      };
-    }
+    return this.authenticateCloud(
+      "/api/v1/auth/register",
+      {
+        username: params.username,
+        password: params.password,
+        name: params.name,
+        initialCapital: params.initialCapital ?? 1000,
+      },
+      params.serverUrl,
+      (name) => `Conta "${name}" criada e ligada à Cloud 24/7!`
+    );
   }
 
   logoutAccount(): DesktopSnapshot {
@@ -453,8 +461,12 @@ export class DesktopEngineService {
       this.cloudError = "";
       this.cloudLastSnapshot = this.mergeCloudSnapshot(remote);
     } catch (err) {
+      const status = (err as { status?: number })?.status;
+      if (status === 401 || status === 403) {
+        return this.logoutAccount();
+      }
       this.cloudConnected = false;
-      this.cloudError = String(err);
+      this.cloudError = err instanceof Error ? err.message : String(err);
     }
     const snap = this.getSnapshot();
     this.emitUpdate();
@@ -470,7 +482,8 @@ export class DesktopEngineService {
     const cleanToken = apiToken.trim();
 
     if (!enabled) {
-      this.cloud = { enabled: false, url: cleanUrl, apiToken: cleanToken };
+      this.cloud = { enabled: false, url: cleanUrl, apiToken: cleanToken, username: "" };
+      this.localSessionApproved = true;
       this.cloudConnected = false;
       this.cloudError = "";
       this.cloudLastSnapshot = null;
@@ -494,7 +507,13 @@ export class DesktopEngineService {
         url: cleanUrl,
         apiToken: cleanToken,
       });
-      this.cloud = { enabled: true, url: cleanUrl, apiToken: cleanToken };
+      this.cloud = {
+        enabled: true,
+        url: cleanUrl,
+        apiToken: cleanToken,
+        username: remote.username || remote.profileName || "",
+      };
+      this.localSessionApproved = false;
       this.cloudConnected = true;
       this.cloudError = "";
       this.cloudLastSnapshot = this.mergeCloudSnapshot(remote);
@@ -530,7 +549,7 @@ export class DesktopEngineService {
     this.onUpdateCb?.(this.getSnapshot());
   }
 
-  private getCacheInfo(): Record<string, { bars: number; from: string; to: string }> {
+  private refreshCacheInfo(): void {
     const out: Record<string, { bars: number; from: string; to: string }> = {};
     for (const sym of this.config.symbols) {
       try {
@@ -546,11 +565,10 @@ export class DesktopEngineService {
         // Not cached yet
       }
     }
-    return out;
+    this.cachedCacheInfo = out;
   }
 
   private getEquitySeries(): Array<{ timestamp: number; equity: number; drawdownPct: number }> {
-    // Build lightweight equity timeline from closed trades + current live point
     const trades = this.broker.storage.getClosedTrades();
     const state = this.broker.storage.getState();
     const pts: Array<{ timestamp: number; equity: number; drawdownPct: number }> = [
@@ -578,7 +596,7 @@ export class DesktopEngineService {
         cloud: { ...this.cloud },
         cloudConnected: this.cloudConnected,
         cloudError: this.cloudError,
-        cacheInfo: this.getCacheInfo(),
+        cacheInfo: this.cachedCacheInfo,
       };
     }
 
@@ -643,10 +661,21 @@ export class DesktopEngineService {
         name: s.name,
         description: s.description,
       })),
-      cacheInfo: this.getCacheInfo(),
+      cacheInfo: this.cachedCacheInfo,
       logs: this.logs,
       telegramConnected: this.telegram.isEnabled(),
       dataDir: this.userDataDir,
+    };
+  }
+
+  private telegramViewContext(): TelegramProfileViewContext {
+    return {
+      stats: this.broker.getStats(),
+      risk: this.config.risk,
+      symbols: this.config.symbols,
+      latestTickers: this.tickers,
+      getLatestPrice: (sym) => this.broker.getLatestPrice(sym),
+      recentTrades: this.broker.storage.getClosedTrades(8),
     };
   }
 
@@ -658,89 +687,12 @@ export class DesktopEngineService {
     );
     if (!this.telegram.isEnabled()) return;
 
-    const makeKb = () => {
-      const s = this.broker.getStats();
-      const toggle =
-        s.paused || s.killSwitch
-          ? { text: "▶️ Retomar", callback_data: "resume" }
-          : { text: "⏸️ Pausar", callback_data: "pause" };
-      return [
-        [
-          { text: "📊 Estado", callback_data: "status" },
-          { text: `📂 Posições (${s.openPositions.length})`, callback_data: "positions" },
-        ],
-        [
-          { text: "💰 Lucro", callback_data: "pnl" },
-          { text: "📜 Histórico", callback_data: "history" },
-        ],
-        [toggle, { text: "🚨 Emergência", callback_data: "kill_ask" }],
-      ];
-    };
-
-    const statusView = () => {
-      const s = this.broker.getStats();
-      const tag = s.killSwitch ? "🔴 Bloqueado" : s.paused ? "🟡 Pausado" : "🟢 Ativo";
-      return {
-        text: [
-          `<b>MEXC Quant</b> · ${tag}`,
-          ``,
-          `Saldo: <b>${s.equity.toFixed(2)} USDT</b> (${s.netReturnPct >= 0 ? "+" : ""}${s.netReturnPct.toFixed(2)}%)`,
-          `Drawdown: <b>${s.drawdownPct.toFixed(2)}%</b> de ${this.config.risk.maxDrawdownKillPct}%`,
-          `Posições: <b>${s.openPositions.length}</b> de ${this.config.risk.maxConcurrentPositions} abertas`,
-        ].join("\n"),
-        keyboard: makeKb(),
-      };
-    };
-
     this.telegram.startPolling({
-      onStatus: statusView,
-      onPnl: () => {
-        const s = this.broker.getStats();
-        return {
-          text: [
-            `<b>Resumo de Performance</b>`,
-            ``,
-            `Saldo atual: <b>${s.equity.toFixed(2)} USDT</b>`,
-            `Lucro líquido: <b>${s.netProfitUsdt >= 0 ? "+" : ""}${s.netProfitUsdt.toFixed(2)} USDT</b> (${s.netReturnPct.toFixed(2)}%)`,
-            `Trades: ${s.closedCount} (Win Rate ${s.winRatePct.toFixed(0)}%) · PF ${s.profitFactor.toFixed(2)}`,
-          ].join("\n"),
-          keyboard: makeKb(),
-        };
-      },
-      onPositions: () => {
-        const list = this.getSnapshot().openPositionsWithMark;
-        if (list.length === 0) {
-          return { text: `<b>Posições Abertas (0)</b>\n\nSem posições abertas.`, keyboard: makeKb() };
-        }
-        return {
-          text:
-            `<b>Posições Abertas (${list.length})</b>\n\n` +
-            list
-              .map(
-                (p) =>
-                  `${p.side === "LONG" ? "🟢" : "🔴"} <b>${p.symbol.replace("_USDT", "")}</b> ${p.side} (${p.leverage}x)\n${p.entryPrice.toFixed(2)} → ${p.markPrice.toFixed(2)} · PnL <b>${p.unrealizedPnl >= 0 ? "+" : ""}${p.unrealizedPnl.toFixed(2)} USDT</b>`
-              )
-              .join("\n\n"),
-          keyboard: makeKb(),
-        };
-      },
-      onHistory: () => {
-        const list = this.broker.storage.getClosedTrades(8);
-        if (list.length === 0) {
-          return { text: `<b>Histórico</b>\n\nAinda sem trades fechados.`, keyboard: makeKb() };
-        }
-        return {
-          text:
-            `<b>Últimos Trades</b>\n\n` +
-            list
-              .map(
-                (t) =>
-                  `${t.netPnlUsdt >= 0 ? "✅" : "❌"} <b>${t.symbol.replace("_USDT", "")}</b> ${t.side} · <b>${t.netPnlUsdt >= 0 ? "+" : ""}${t.netPnlUsdt.toFixed(2)} USDT</b>`
-              )
-              .join("\n"),
-          keyboard: makeKb(),
-        };
-      },
+      onStatus: () => buildStatusView(this.telegramViewContext()),
+      onMarkets: () => buildMarketsView(this.telegramViewContext()),
+      onPnl: () => buildPnlView(this.telegramViewContext()),
+      onPositions: () => buildPositionsView(this.telegramViewContext()),
+      onHistory: () => buildHistoryView(this.telegramViewContext()),
       onExport: () => {
         const out = this.broker.storage.exportTradesCsv(
           path.join(this.userDataDir, `${this.config.instanceName}_trades.csv`)
@@ -748,12 +700,16 @@ export class DesktopEngineService {
         return { caption: `Histórico CSV (${this.config.instanceName})`, filePath: out };
       },
       onPause: () => {
-        this.pause();
-        return statusView();
+        this.broker.setPaused(true);
+        this.addLog("warn", "Bot pausado via Telegram.");
+        this.emitUpdate();
+        return buildStatusView(this.telegramViewContext());
       },
       onResume: () => {
-        this.resume();
-        return statusView();
+        this.broker.setPaused(false, true);
+        if (!this.running) void this.start();
+        this.emitUpdate();
+        return buildStatusView(this.telegramViewContext());
       },
       onKillConfirm: () => ({
         text: `🚨 <b>Confirmar Emergência?</b>\n\nIsto vai fechar todas as posições abertas e bloquear o bot.`,
@@ -765,8 +721,10 @@ export class DesktopEngineService {
         ],
       }),
       onKillExecute: () => {
-        this.killAll();
-        return statusView();
+        const closed = this.broker.emergencyKillAll();
+        this.addLog("error", `KILL-SWITCH Telegram: ${closed.length} posição(ões) fechada(s).`);
+        this.emitUpdate();
+        return buildStatusView(this.telegramViewContext());
       },
     });
     this.addLog("ok", "Controlador Telegram ativo (long-polling).");
@@ -779,21 +737,16 @@ export class DesktopEngineService {
     this.broker.setPaused(false, false);
     this.setupTelegramPolling();
     this.addLog("ok", `Bot Paper 24/7 iniciado (${this.config.strategyName}).`);
-    void this.runCycleNow();
+    void this.runCycleNow().catch((err) => this.addLog("warn", `Erro ciclo: ${String(err)}`));
     this.loopTimer = setInterval(() => {
-      void this.runCycleNow();
+      void this.runCycleNow().catch((err) => this.addLog("warn", `Erro ciclo: ${String(err)}`));
     }, this.config.heartbeatSeconds * 1000);
     this.emitUpdate();
     return this.getSnapshot();
   }
 
   async pause(): Promise<DesktopSnapshot> {
-    if (this.isCloudActive()) {
-      const remote = await this.callCloudApi<DesktopSnapshot>("/api/v1/pause", "POST");
-      this.cloudLastSnapshot = this.mergeCloudSnapshot(remote);
-      this.emitUpdate();
-      return this.getSnapshot();
-    }
+    if (this.isCloudActive()) return this.callCloudAction("/api/v1/pause");
     this.broker.setPaused(true);
     this.addLog("warn", "Bot pausado: novas entradas bloqueadas (SL/TP ativos).");
     this.emitUpdate();
@@ -801,12 +754,7 @@ export class DesktopEngineService {
   }
 
   async resume(): Promise<DesktopSnapshot> {
-    if (this.isCloudActive()) {
-      const remote = await this.callCloudApi<DesktopSnapshot>("/api/v1/resume", "POST");
-      this.cloudLastSnapshot = this.mergeCloudSnapshot(remote);
-      this.emitUpdate();
-      return this.getSnapshot();
-    }
+    if (this.isCloudActive()) return this.callCloudAction("/api/v1/resume");
     this.broker.setPaused(false, true);
     if (!this.running) return this.start();
     this.addLog("ok", "Bot retomado e pico de equity sincronizado.");
@@ -815,12 +763,7 @@ export class DesktopEngineService {
   }
 
   async killAll(): Promise<DesktopSnapshot> {
-    if (this.isCloudActive()) {
-      const remote = await this.callCloudApi<DesktopSnapshot>("/api/v1/kill", "POST");
-      this.cloudLastSnapshot = this.mergeCloudSnapshot(remote);
-      this.emitUpdate();
-      return this.getSnapshot();
-    }
+    if (this.isCloudActive()) return this.callCloudAction("/api/v1/kill");
     const closed = this.broker.emergencyKillAll();
     this.addLog("error", `KILL-SWITCH manual: ${closed.length} posição(ões) fechada(s) e bot bloqueado.`);
     void this.telegram.sendMessage(
@@ -831,14 +774,7 @@ export class DesktopEngineService {
   }
 
   async closeSinglePosition(symbol: string): Promise<DesktopSnapshot> {
-    if (this.isCloudActive()) {
-      const remote = await this.callCloudApi<DesktopSnapshot>("/api/v1/close-position", "POST", {
-        symbol,
-      });
-      this.cloudLastSnapshot = this.mergeCloudSnapshot(remote);
-      this.emitUpdate();
-      return this.getSnapshot();
-    }
+    if (this.isCloudActive()) return this.callCloudAction("/api/v1/close-position", { symbol });
     const pos = this.broker.storage.getOpenPositions().find((p) => p.symbol === symbol);
     if (pos) {
       const mark = this.broker.getLatestPrice(symbol) ?? pos.entryPrice;
@@ -853,12 +789,7 @@ export class DesktopEngineService {
   }
 
   async resetPaperAccount(): Promise<DesktopSnapshot> {
-    if (this.isCloudActive()) {
-      const remote = await this.callCloudApi<DesktopSnapshot>("/api/v1/reset", "POST");
-      this.cloudLastSnapshot = this.mergeCloudSnapshot(remote);
-      this.emitUpdate();
-      return this.getSnapshot();
-    }
+    if (this.isCloudActive()) return this.callCloudAction("/api/v1/reset");
     this.stopTimers();
     this.broker.storage.close();
     for (const suffix of ["", "-wal", "-shm"]) {
@@ -883,38 +814,77 @@ export class DesktopEngineService {
     heartbeatSeconds?: number;
     risk?: Partial<BotConfig["risk"]>;
   }): Promise<DesktopSnapshot> {
-    if (this.isCloudActive()) {
-      const remote = await this.callCloudApi<DesktopSnapshot>("/api/v1/settings", "POST", patch);
-      this.cloudLastSnapshot = this.mergeCloudSnapshot(remote);
-      this.emitUpdate();
-      return this.getSnapshot();
-    }
+    if (this.isCloudActive()) return this.callCloudAction("/api/v1/settings", patch);
+
     const prevCapital = this.config.risk.initialCapital;
+    const allowedSet = new Set<string>(ALLOWED_SYMBOLS);
+    const validSymbols = Array.isArray(patch.symbols)
+      ? Array.from(new Set(patch.symbols.map((s) => s.trim().toUpperCase()).filter((s) => allowedSet.has(s))))
+      : [];
+
+    if (patch.strategyName) {
+      getStrategy(patch.strategyName);
+    }
+
+    const r = patch.risk ?? {};
+    const nextKillDd = Number.isFinite(Number(r.maxDrawdownKillPct))
+      ? clamp(Number(r.maxDrawdownKillPct), 5, 50)
+      : this.config.risk.maxDrawdownKillPct;
+    const nextThrottle = Number.isFinite(Number(r.drawdownThrottlePct))
+      ? clamp(Number(r.drawdownThrottlePct), 2, Math.max(2, nextKillDd - 1))
+      : Math.min(this.config.risk.drawdownThrottlePct, Math.max(2, nextKillDd - 1));
+
     this.config = {
       ...this.config,
-      ...(patch.instanceName !== undefined ? { instanceName: patch.instanceName.trim() || "friend-paper" } : {}),
-      ...(patch.symbols !== undefined && patch.symbols.length > 0 ? { symbols: patch.symbols } : {}),
+      ...(patch.instanceName !== undefined
+        ? { instanceName: patch.instanceName.trim().slice(0, 40) || "friend-paper" }
+        : {}),
+      ...(validSymbols.length > 0 ? { symbols: validSymbols } : {}),
       ...(patch.strategyName !== undefined ? { strategyName: patch.strategyName } : {}),
       ...(patch.telegramBotToken !== undefined ? { telegramBotToken: patch.telegramBotToken.trim() } : {}),
       ...(patch.telegramChatId !== undefined ? { telegramChatId: patch.telegramChatId.trim() } : {}),
       ...(patch.mexcApiKey !== undefined ? { mexcApiKey: patch.mexcApiKey.trim() } : {}),
       ...(patch.mexcApiSecret !== undefined ? { mexcApiSecret: patch.mexcApiSecret.trim() } : {}),
-      ...(patch.heartbeatSeconds !== undefined
-        ? { heartbeatSeconds: Math.max(10, Math.floor(patch.heartbeatSeconds)) }
+      ...(patch.heartbeatSeconds !== undefined && Number.isFinite(Number(patch.heartbeatSeconds))
+        ? { heartbeatSeconds: clamp(Math.floor(Number(patch.heartbeatSeconds)), 10, 300) }
         : {}),
       risk: {
         ...this.config.risk,
-        ...(patch.risk ?? {}),
+        initialCapital: Number.isFinite(Number(r.initialCapital))
+          ? clamp(Number(r.initialCapital), 100, 1_000_000)
+          : this.config.risk.initialCapital,
+        riskPerTradePct: Number.isFinite(Number(r.riskPerTradePct))
+          ? clamp(Number(r.riskPerTradePct), 0.1, 5)
+          : this.config.risk.riskPerTradePct,
+        maxLeverage: Number.isFinite(Number(r.maxLeverage))
+          ? clamp(Number(r.maxLeverage), 1, 5)
+          : this.config.risk.maxLeverage,
+        maxConcurrentPositions: Number.isFinite(Number(r.maxConcurrentPositions))
+          ? clamp(Math.floor(Number(r.maxConcurrentPositions)), 1, 5)
+          : this.config.risk.maxConcurrentPositions,
+        drawdownThrottlePct: nextThrottle,
+        maxDrawdownKillPct: nextKillDd,
+        takerFeeRate: Number.isFinite(Number(r.takerFeeRate))
+          ? clamp(Number(r.takerFeeRate), 0, 0.01)
+          : this.config.risk.takerFeeRate,
+        slippageRate: Number.isFinite(Number(r.slippageRate))
+          ? clamp(Number(r.slippageRate), 0, 0.01)
+          : this.config.risk.slippageRate,
+        maxAllowedSpreadPct: Number.isFinite(Number(r.maxAllowedSpreadPct))
+          ? clamp(Number(r.maxAllowedSpreadPct), 0.01, 5)
+          : this.config.risk.maxAllowedSpreadPct,
+        tradfiWeekendFilter:
+          typeof r.tradfiWeekendFilter === "boolean"
+            ? r.tradfiWeekendFilter
+            : this.config.risk.tradfiWeekendFilter,
       },
     };
     this.persistSettings();
 
-    // Update live broker reference
     this.broker.storage.close();
     this.broker = new PaperBroker(this.config);
     for (const t of this.tickers.values()) this.broker.updateTicker(t);
 
-    // If account has zero trades and initial capital changed, update untouched cash/peak
     const state = this.broker.storage.getState();
     if (
       prevCapital !== this.config.risk.initialCapital &&
@@ -929,22 +899,17 @@ export class DesktopEngineService {
     if (this.running) {
       this.setupTelegramPolling();
     }
+    this.refreshCacheInfo();
     this.addLog("ok", "Definições guardadas com sucesso.");
     this.emitUpdate();
     return this.getSnapshot();
   }
 
   async runCycleNow(): Promise<DesktopSnapshot> {
-    if (this.isCloudActive()) {
-      const remote = await this.callCloudApi<DesktopSnapshot>("/api/v1/cycle", "POST");
-      this.cloudLastSnapshot = this.mergeCloudSnapshot(remote);
-      this.emitUpdate();
-      return this.getSnapshot();
-    }
+    if (this.isCloudActive()) return this.callCloudAction("/api/v1/cycle");
     if (this.isCycling) return this.getSnapshot();
     this.isCycling = true;
     try {
-      // 1. Refresh live MEXC tickers
       const wasFirstTickerSync = this.tickers.size === 0;
       let syncedCount = 0;
       await Promise.all(
@@ -960,10 +925,12 @@ export class DesktopEngineService {
         })
       );
       if (wasFirstTickerSync && syncedCount > 0) {
-        this.addLog("ok", `Feed MEXC ligado em tempo real (${syncedCount}/${this.config.symbols.length} ativos).`);
+        this.addLog(
+          "ok",
+          `Feed MEXC ligado em tempo real (${syncedCount}/${this.config.symbols.length} ativos).`
+        );
       }
 
-      // 2. Risk & SL/TP heartbeat
       const riskRes = this.broker.evaluateOpenPositionsAndRisk();
       for (const closed of riskRes.closedTrades) {
         this.addLog(
@@ -980,7 +947,6 @@ export class DesktopEngineService {
         void this.telegram.sendMessage(`[${this.config.instanceName}] ${msg}`);
       }
 
-      // 3. Evaluate newly closed 1h bars only when bot is actively running
       if (this.running) {
         const strategy = getStrategy(this.config.strategyName);
         const state = this.broker.storage.getState();
@@ -1079,7 +1045,7 @@ export class DesktopEngineService {
     }
   }
 
-  async checkMexcApi(apiKey: string, apiSecret: string) {
+  async checkMexcApi(apiKey: string, apiSecret: string): Promise<MexcApiCheckResult> {
     this.addLog("info", "A verificar permissões MEXC Futures API (read-only)...");
     const res = await checkMexcFuturesReadiness(apiKey, apiSecret);
     this.addLog(
@@ -1104,11 +1070,12 @@ export class DesktopEngineService {
       saveCachedData(sym, candles, funding, this.cacheDir);
       this.addLog("ok", `Cache atualizada: ${sym} (${candles.length} velas 1h, ${funding.length} funding).`);
     }
+    this.refreshCacheInfo();
     this.emitUpdate();
     return {
       ok: true,
       message: "Histórico MEXC atualizado com sucesso.",
-      summary: this.getCacheInfo(),
+      summary: this.cachedCacheInfo,
     };
   }
 
@@ -1121,7 +1088,6 @@ export class DesktopEngineService {
         const funding = loadCachedFunding(sym, this.cacheDir);
         datasets.push({ symbol: sym, candles, funding });
       } catch {
-        // Auto-fetch if missing cache
         this.addLog("info", `Sem cache local para ${sym}; a descarregar da MEXC...`);
         const candles = await fetchHistoricalKlines(sym, "2022-11-01T00:00:00Z", 22);
         const funding = await fetchFundingHistory(sym, 45);
@@ -1129,6 +1095,7 @@ export class DesktopEngineService {
         datasets.push({ symbol: sym, candles, funding });
       }
     }
+    this.refreshCacheInfo();
 
     const singleAssets = datasets.map(
       (ds) => runPortfolioBacktest([ds], strat, this.config.risk, ds.symbol).metrics

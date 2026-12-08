@@ -89,36 +89,78 @@ interface MexcKlinePayload {
   vol: number[];
 }
 
+const INTERVAL_SECONDS: Record<string, number> = {
+  Min1: 60,
+  Min5: 300,
+  Min15: 900,
+  Min30: 1800,
+  Min60: 3600,
+  Hour4: 14_400,
+  Hour8: 28_800,
+  Day1: 86_400,
+};
+
 export async function fetchRecentKlines(
   symbol: string,
   interval = "Min60",
-  limitHours = 500
+  limitBars = 500
 ): Promise<Candle[]> {
-  const endSec = Math.floor(Date.now() / 1000);
-  const startSec = endSec - limitHours * 3600;
-  const data = await fetchJson<MexcKlinePayload>(
-    `${MEXC_CONTRACT_BASE}/api/v1/contract/kline/${encodeURIComponent(symbol)}?interval=${interval}&start=${startSec}&end=${endSec}`
-  );
-  return parseMexcKlines(data);
+  const stepSec = INTERVAL_SECONDS[interval] ?? 3600;
+  const byTimestamp = new Map<number, Candle>();
+  let cursorEndSec = Math.floor(Date.now() / 1000);
+
+  // Request an expanded calendar window + up to 3 backward pages so TradFi symbols
+  // (which close on weekends/holidays) still receive >= limitBars closed candles.
+  for (let page = 0; page < 3; page++) {
+    const windowBars = Math.ceil(limitBars * (page === 0 ? 1.65 : 1.5));
+    const startSec = cursorEndSec - windowBars * stepSec;
+    const data = await fetchJson<MexcKlinePayload>(
+      `${MEXC_CONTRACT_BASE}/api/v1/contract/kline/${encodeURIComponent(
+        symbol
+      )}?interval=${interval}&start=${startSec}&end=${cursorEndSec}`
+    );
+    const parsed = parseMexcKlines(data);
+    if (parsed.length === 0) break;
+
+    let earliestSec = cursorEndSec;
+    for (const c of parsed) {
+      byTimestamp.set(c.timestamp, c);
+      const sec = Math.floor(c.timestamp / 1000);
+      if (sec < earliestSec) earliestSec = sec;
+    }
+
+    if (byTimestamp.size >= limitBars || earliestSec >= cursorEndSec) break;
+    cursorEndSec = earliestSec - stepSec;
+  }
+
+  const sorted = Array.from(byTimestamp.values()).sort((a, b) => a.timestamp - b.timestamp);
+  return sorted.slice(-limitBars);
 }
 
 function parseMexcKlines(data: MexcKlinePayload | null | undefined): Candle[] {
-  if (!data || !Array.isArray(data.time) || data.time.length === 0) return [];
+  if (!data || !Array.isArray(data.time) || !Array.isArray(data.open) || data.time.length === 0) {
+    return [];
+  }
   const candles: Candle[] = [];
   for (let i = 0; i < data.time.length; i++) {
-    const tsSec = data.time[i];
+    const tsSec = Number(data.time[i]);
     const open = Number(data.open[i]);
-    const high = Number(data.high[i]);
-    const low = Number(data.low[i]);
-    const close = Number(data.close[i]);
-    const volume = Number(data.vol[i] ?? 0);
+    const high = Number(data.high?.[i]);
+    const low = Number(data.low?.[i]);
+    const close = Number(data.close?.[i]);
+    const volume = Number(data.vol?.[i] ?? 0);
     if (
-      tsSec === undefined ||
+      !Number.isFinite(tsSec) ||
+      tsSec <= 0 ||
       !Number.isFinite(open) ||
       !Number.isFinite(high) ||
       !Number.isFinite(low) ||
       !Number.isFinite(close) ||
-      open <= 0
+      open <= 0 ||
+      high <= 0 ||
+      low <= 0 ||
+      close <= 0 ||
+      high < low
     ) {
       continue;
     }
@@ -208,12 +250,21 @@ export async function fetchLiveTicker(symbol: string): Promise<LiveTicker> {
   const data = await fetchJson<Record<string, unknown>>(
     `${MEXC_CONTRACT_BASE}/api/v1/contract/ticker?symbol=${encodeURIComponent(symbol)}`
   );
-  const lastPrice = Number(data.lastPrice ?? 0);
-  const fairPrice = Number(data.fairPrice ?? lastPrice);
-  const bid1 = Number(data.bid1 ?? lastPrice);
-  const ask1 = Number(data.ask1 ?? lastPrice);
+  const lastPrice = Number(data?.lastPrice ?? 0);
+  if (!Number.isFinite(lastPrice) || lastPrice <= 0) {
+    throw new Error(`Invalid live ticker lastPrice for ${symbol}`);
+  }
+  const rawFair = Number(data?.fairPrice ?? lastPrice);
+  const fairPrice = Number.isFinite(rawFair) && rawFair > 0 ? rawFair : lastPrice;
+  const rawBid = Number(data?.bid1 ?? lastPrice);
+  const rawAsk = Number(data?.ask1 ?? lastPrice);
+  const bid1 = Number.isFinite(rawBid) && rawBid > 0 ? rawBid : lastPrice;
+  const ask1 = Number.isFinite(rawAsk) && rawAsk > 0 ? rawAsk : lastPrice;
   const mid = (bid1 + ask1) / 2 || lastPrice;
   const spreadPct = mid > 0 ? ((ask1 - bid1) / mid) * 100 : 0;
+  if (!Number.isFinite(spreadPct)) {
+    throw new Error(`Invalid live ticker spread for ${symbol}`);
+  }
 
   return {
     symbol,
@@ -222,18 +273,22 @@ export async function fetchLiveTicker(symbol: string): Promise<LiveTicker> {
     bid1,
     ask1,
     spreadPct: Math.max(0, spreadPct),
-    fundingRate: Number(data.fundingRate ?? 0),
-    volume24h: Number(data.volume24 ?? 0),
-    timestamp: Number(data.timestamp ?? Date.now()),
+    fundingRate: Number.isFinite(Number(data?.fundingRate)) ? Number(data.fundingRate) : 0,
+    volume24h: Number.isFinite(Number(data?.volume24)) ? Number(data.volume24) : 0,
+    timestamp: Number.isFinite(Number(data?.timestamp)) ? Number(data.timestamp) : Date.now(),
   };
 }
 
-export function getCachePaths(symbol: string, dataDir = "data"): {
+export function getCachePaths(
+  symbol: string,
+  dataDir = "data",
+  ensureDir = false
+): {
   klinesPath: string;
   fundingPath: string;
 } {
   const dir = path.resolve(process.cwd(), dataDir);
-  if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+  if (ensureDir && !fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
   return {
     klinesPath: path.join(dir, `${symbol}_1h.json`),
     fundingPath: path.join(dir, `${symbol}_funding.json`),
@@ -246,7 +301,7 @@ export function saveCachedData(
   funding: FundingRateRecord[],
   dataDir = "data"
 ): void {
-  const { klinesPath, fundingPath } = getCachePaths(symbol, dataDir);
+  const { klinesPath, fundingPath } = getCachePaths(symbol, dataDir, true);
   fs.writeFileSync(klinesPath, JSON.stringify(candles));
   fs.writeFileSync(fundingPath, JSON.stringify(funding));
 }

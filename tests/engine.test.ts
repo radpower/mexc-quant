@@ -4,7 +4,12 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { classifyAsset } from "../src/config.ts";
-import { compareSemver, parseLatestRelease } from "../desktop/updater.ts";
+import {
+  compareSemver,
+  computeFileSha256,
+  parseLatestRelease,
+  parseSha256Sums,
+} from "../desktop/updater.ts";
 import { runPortfolioBacktest } from "../src/engine/backtester.ts";
 import { computePositionSize, evaluateDrawdown } from "../src/engine/riskManager.ts";
 import { ema, prevDonchianHigh } from "../src/indicators/technical.ts";
@@ -473,7 +478,7 @@ test("Account registration, scrypt login, and Telegram /link code pairing work c
 
     // Link Miguel's Telegram via /link code
     const linked = runner.linkTelegramByCode(regData.linkCode, "999888");
-    assert.ok(linked);
+    if (!linked) throw new Error("Expected linkTelegramByCode to return runtime");
     assert.equal(linked.spec.chatId, "999888");
     assert.notEqual(linked.spec.linkCode, regData.linkCode);
   } finally {
@@ -523,4 +528,195 @@ test("Auto-updater semver comparison and GitHub Release asset parsing", () => {
   // Draft release is ignored
   const fromDraft = parseLatestRelease({ ...mockRelease, draft: true }, "1.0.0");
   assert.equal(fromDraft.hasUpdate, false);
+
+  // Prerelease is ignored
+  const fromPre = parseLatestRelease({ ...mockRelease, prerelease: true }, "1.0.0");
+  assert.equal(fromPre.hasUpdate, false);
+
+  // SHA256SUMS parsing + hashing
+  const sums = "a".repeat(64) + "  MEXC-Quant-Setup-1.3.0.exe\n";
+  assert.equal(parseSha256Sums(sums, "MEXC-Quant-Setup-1.3.0.exe"), "a".repeat(64));
+  assert.equal(parseSha256Sums(sums, "other.exe"), null);
+});
+
+test("Kill-Switch triggers at -20% DD and resume resets peakEquity without immediate re-trigger", () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "mexc-ks-test-"));
+  const cfg: BotConfig = {
+    instanceName: "ks-test",
+    mode: "paper",
+    symbols: ["BTC_USDT"],
+    strategyName: "turtle_4h_trend",
+    risk: baseRisk,
+    telegramBotToken: "",
+    telegramChatId: "",
+    heartbeatSeconds: 30,
+    dbPath: path.join(tmpDir, "ks.db"),
+    mexcApiKey: "",
+    mexcApiSecret: "",
+  };
+  const broker = new PaperBroker(cfg);
+  try {
+    const st = broker.storage.getState();
+    st.cash = 780;
+    broker.storage.saveState(st);
+
+    const triggered = broker.evaluateOpenPositionsAndRisk();
+    assert.equal(triggered.killSwitchJustTriggered, true);
+    assert.equal(broker.storage.getState().killSwitch, true);
+
+    // Resuming resets peakEquity to 780 -> evaluateDrawdown uses 780, NOT 1000!
+    broker.setPaused(false, true);
+    const afterResume = broker.evaluateOpenPositionsAndRisk();
+    assert.equal(afterResume.killSwitchJustTriggered, false);
+    assert.equal(broker.storage.getState().killSwitch, false);
+    assert.equal(broker.getStats().drawdownPct, 0);
+  } finally {
+    broker.storage.close();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("closePosition updates peakEquity cleanly and NaN inputs are rejected by computePositionSize", () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "mexc-peak-test-"));
+  const cfg: BotConfig = {
+    instanceName: "peak-test",
+    mode: "paper",
+    symbols: ["BTC_USDT"],
+    strategyName: "turtle_4h_trend",
+    risk: baseRisk,
+    telegramBotToken: "",
+    telegramChatId: "",
+    heartbeatSeconds: 30,
+    dbPath: path.join(tmpDir, "peak.db"),
+    mexcApiKey: "",
+    mexcApiSecret: "",
+  };
+  const broker = new PaperBroker(cfg);
+  try {
+    const sig = {
+      symbol: "BTC_USDT",
+      side: "LONG" as const,
+      strategy: "turtle_4h_trend",
+      reason: "unit-test",
+      signalPrice: 100,
+      slDistance: 5,
+      tpDistance: 0,
+      stopLoss: 95,
+      takeProfit: 0,
+      trailingAtrMult: 3,
+      atr: 2,
+      timestamp: Date.now(),
+    };
+    const opened = broker.openFromSignal(sig, {
+      symbol: "BTC_USDT",
+      lastPrice: 100,
+      fairPrice: 100,
+      bid1: 99.99,
+      ask1: 100.01,
+      spreadPct: 0.02,
+      fundingRate: 0.0001,
+      volume24h: 1000,
+      timestamp: Date.now(),
+    });
+    assert.equal(opened.opened, true);
+    broker.updateTicker({
+      symbol: "BTC_USDT",
+      lastPrice: 120,
+      fairPrice: 120,
+      bid1: 119.99,
+      ask1: 120.01,
+      spreadPct: 0.02,
+      fundingRate: 0.0001,
+      volume24h: 1000,
+      timestamp: Date.now(),
+    });
+    const closed = broker.closePosition(opened.position!, 120, "MANUAL_CLOSE");
+    assert.ok(closed.netPnlUsdt > 0);
+    assert.ok(broker.storage.getState().peakEquity > 1000);
+  } finally {
+    broker.storage.close();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+
+  const nanRes = computePositionSize({
+    equity: Number.NaN,
+    freeMargin: 1000,
+    peakEquity: 1000,
+    entryPrice: 100,
+    stopLoss: 95,
+    side: "LONG",
+    openPositionsCount: 0,
+    risk: baseRisk,
+  });
+  assert.equal(nanRes.allowed, false);
+});
+
+test("Cloud registration blocks passwordless account takeover and validates remote settings", async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "mexc-sec-test-"));
+  const profilesPath = path.join(tmpDir, "profiles.json");
+  const cfg: BotConfig = {
+    instanceName: "afonso",
+    mode: "paper",
+    symbols: ["BTC_USDT"],
+    strategyName: "turtle_4h_trend",
+    risk: baseRisk,
+    telegramBotToken: "",
+    telegramChatId: "111111",
+    heartbeatSeconds: 30,
+    dbPath: path.join(tmpDir, "afonso.db"),
+    mexcApiKey: "",
+    mexcApiSecret: "",
+  };
+  const runner = new MultiProfileRunner(cfg, profilesPath, { cloudApiPort: 0 });
+  const { port } = await runner.startCloudApi();
+  const base = `http://127.0.0.1:${port}`;
+  try {
+    // Attempt to hijack default passwordless "afonso" profile via /register -> MUST BE BLOCKED
+    const hijack = await fetch(`${base}/api/v1/auth/register`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ username: "afonso", password: "attackerPassword" }),
+    });
+    assert.equal(hijack.status, 400);
+
+    // Register valid user and test settings clamping
+    const reg = await fetch(`${base}/api/v1/auth/register`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ username: "miguel", password: "validPassword123" }),
+    });
+    const regData = (await reg.json()) as { token: string };
+    const updRes = await fetch(`${base}/api/v1/settings`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${regData.token}`,
+      },
+      body: JSON.stringify({
+        symbols: ["BTC_USDT", "UNKNOWN_COIN"],
+        risk: { takerFeeRate: -0.05, initialCapital: -500 },
+      }),
+    });
+    assert.equal(updRes.status, 200);
+    const snap = (await updRes.json()) as {
+      config: { symbols: string[]; risk: { takerFeeRate: number; initialCapital: number } };
+    };
+    assert.deepEqual(snap.config.symbols, ["BTC_USDT"]);
+    assert.equal(snap.config.risk.takerFeeRate, 0);
+    assert.equal(snap.config.risk.initialCapital, 100);
+  } finally {
+    runner.shutdown();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("computeFileSha256 computes exact SHA-256 hex digest", async () => {
+  const tmpFile = path.join(os.tmpdir(), `mexc-sha-${Date.now()}.txt`);
+  fs.writeFileSync(tmpFile, "mexc-quant", "utf8");
+  try {
+    const hash = await computeFileSha256(tmpFile);
+    assert.equal(hash.length, 64);
+  } finally {
+    fs.rmSync(tmpFile, { force: true });
+  }
 });

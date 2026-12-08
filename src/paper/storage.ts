@@ -16,6 +16,7 @@ export interface BotStateRow {
 export class PaperStorage {
   private readonly db: DatabaseSync;
   readonly dbPath: string;
+  private txDepth = 0;
 
   constructor(dbPath: string, initialCapital: number) {
     this.dbPath = path.resolve(process.cwd(), dbPath);
@@ -24,7 +25,40 @@ export class PaperStorage {
 
     this.db = new DatabaseSync(this.dbPath);
     this.db.exec("PRAGMA journal_mode = WAL;");
+    this.db.exec("PRAGMA busy_timeout = 5000;");
+    this.db.exec("PRAGMA synchronous = NORMAL;");
     this.initSchema(initialCapital);
+  }
+
+  /**
+   * Executes a synchronous DB operation inside an atomic IMMEDIATE transaction.
+   * Supports safe nesting without starting nested BEGIN blocks.
+   */
+  runTransaction<T>(fn: () => T): T {
+    if (this.txDepth > 0) {
+      this.txDepth += 1;
+      try {
+        return fn();
+      } finally {
+        this.txDepth -= 1;
+      }
+    }
+    this.txDepth = 1;
+    this.db.exec("BEGIN IMMEDIATE;");
+    try {
+      const result = fn();
+      this.db.exec("COMMIT;");
+      return result;
+    } catch (err) {
+      try {
+        this.db.exec("ROLLBACK;");
+      } catch {
+        // Ignore rollback failure
+      }
+      throw err;
+    } finally {
+      this.txDepth = 0;
+    }
   }
 
   private initSchema(initialCapital: number): void {
@@ -94,6 +128,9 @@ export class PaperStorage {
         drawdown_pct REAL NOT NULL,
         open_positions_count INTEGER NOT NULL
       );
+
+      CREATE INDEX IF NOT EXISTS idx_closed_trades_exit ON closed_trades(exit_time);
+      CREATE INDEX IF NOT EXISTS idx_equity_snapshots_ts ON equity_snapshots(timestamp);
     `);
 
     const existing = this.db.prepare("SELECT id FROM bot_state WHERE id = 1").get();
@@ -110,16 +147,25 @@ export class PaperStorage {
   getState(): BotStateRow {
     const row = this.db
       .prepare("SELECT * FROM bot_state WHERE id = 1")
-      .get() as Record<string, unknown>;
+      .get() as Record<string, unknown> | undefined;
+    if (!row) {
+      throw new Error("bot_state row missing from database");
+    }
+    let lastMap: Record<string, number> = {};
+    try {
+      const parsed = JSON.parse(String(row.last_candle_ts_json || "{}"));
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        lastMap = parsed as Record<string, number>;
+      }
+    } catch {
+      lastMap = {};
+    }
     return {
       cash: Number(row.cash),
       peakEquity: Number(row.peak_equity),
       paused: Number(row.paused) === 1,
       killSwitch: Number(row.kill_switch) === 1,
-      lastCandleTsJson: JSON.parse(String(row.last_candle_ts_json || "{}")) as Record<
-        string,
-        number
-      >,
+      lastCandleTsJson: lastMap,
       lastDailyReportDate: String(row.last_daily_report_date || ""),
       startedAt: Number(row.started_at),
     };
@@ -286,19 +332,24 @@ export class PaperStorage {
     drawdownPct: number,
     openPositionsCount: number
   ): void {
+    const now = Date.now();
     this.db
       .prepare(
         `INSERT INTO equity_snapshots (timestamp, equity, cash, drawdown_pct, open_positions_count)
          VALUES (?, ?, ?, ?, ?)`
       )
-      .run(Date.now(), equity, cash, drawdownPct, openPositionsCount);
+      .run(now, equity, cash, drawdownPct, openPositionsCount);
+    // Keep up to 180 days of equity snapshots so DB size stays bounded
+    const cutoff = now - 180 * 86_400_000;
+    this.db.prepare("DELETE FROM equity_snapshots WHERE timestamp < ?").run(cutoff);
   }
 
-  exportTradesCsv(outputPath: string): string {
+  formatTradesCsv(): string {
     const trades = this.getClosedTrades();
-    const resolved = path.resolve(process.cwd(), outputPath);
-    const dir = path.dirname(resolved);
-    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+    const csvCell = (val: string): string => {
+      const s = String(val);
+      return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+    };
 
     const header = [
       "id",
@@ -323,10 +374,10 @@ export class PaperStorage {
 
     const lines = trades.map((t) =>
       [
-        t.id,
-        t.symbol,
-        t.side,
-        t.strategy,
+        csvCell(t.id),
+        csvCell(t.symbol),
+        csvCell(t.side),
+        csvCell(t.strategy),
         new Date(t.entryTime).toISOString(),
         new Date(t.exitTime).toISOString(),
         t.entryPrice.toFixed(4),
@@ -335,7 +386,7 @@ export class PaperStorage {
         t.notional.toFixed(2),
         t.marginUsed.toFixed(2),
         t.leverage.toFixed(2),
-        t.exitReason,
+        csvCell(t.exitReason),
         t.grossPnlUsdt.toFixed(4),
         t.feesUsdt.toFixed(4),
         t.fundingUsdt.toFixed(4),
@@ -344,7 +395,14 @@ export class PaperStorage {
       ].join(",")
     );
 
-    fs.writeFileSync(resolved, [header, ...lines].join("\n"), "utf8");
+    return [header, ...lines].join("\n");
+  }
+
+  exportTradesCsv(outputPath: string): string {
+    const resolved = path.resolve(process.cwd(), outputPath);
+    const dir = path.dirname(resolved);
+    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(resolved, this.formatTradesCsv(), "utf8");
     return resolved;
   }
 
