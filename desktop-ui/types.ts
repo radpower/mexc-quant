@@ -1,6 +1,13 @@
 export interface LogEntry {
   time: string;
+  ts?: number;
   level: "info" | "ok" | "warn" | "error";
+  kind?: "buy" | "sell" | "close" | "protect" | "system" | "config" | "risk";
+  symbol?: string;
+  side?: "LONG" | "SHORT";
+  price?: number;
+  pnl?: number;
+  detail?: string;
   text: string;
 }
 

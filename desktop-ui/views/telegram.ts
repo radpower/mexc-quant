@@ -18,6 +18,10 @@ function fmtMsgTime(ts: number): string {
   return `${hh}:${mm}`;
 }
 
+function stripTags(raw: string): string {
+  return raw.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+}
+
 export function computeTelegramFeedKey(snap: CloudSnapshot): string {
   const bot = snap.telegramBot;
   const msgs = snap.telegramMessages ?? [];
@@ -63,10 +67,9 @@ function renderMessageBubble(msg: TelegramChatMessage, botName: string): string 
   `;
 }
 
-export function buildTelegramChatFeedHtml(snap: CloudSnapshot, compact = false): string {
+export function buildTelegramChatFeedHtml(snap: CloudSnapshot): string {
   const botName = snap.telegramBot?.displayName || "Quantum BOT";
-  const all = snap.telegramMessages ?? [];
-  const list = compact ? all.slice(-3) : all;
+  const list = snap.telegramMessages ?? [];
 
   const bubbles = list.length
     ? list.map((m) => renderMessageBubble(m, botName)).join("")
@@ -79,7 +82,7 @@ export function buildTelegramChatFeedHtml(snap: CloudSnapshot, compact = false):
       </div>`;
 
   return `
-    <div class="tg-chat-canvas scroll-thin ${compact ? "compact" : ""}">
+    <div class="tg-chat-canvas scroll-thin">
       <div class="tg-date-pill">Hoje</div>
       ${bubbles}
     </div>
@@ -102,63 +105,104 @@ export function renderTelegramHtml(snap: CloudSnapshot): string {
       : "Bot Offline";
   const badgeCls = bot.online && bot.linked ? "badge-ok" : bot.online ? "badge-warn" : "badge-bad";
   const feedKey = computeTelegramFeedKey(snap);
+  const lastMsg = (snap.telegramMessages ?? []).at(-1);
+  const preview = lastMsg ? stripTags(lastMsg.text).slice(0, 48) : "Alertas em direto ativos";
 
-  return `
-    <div id="tgPageRoot" data-tg-key="${esc(feedKey)}">
-      <div class="card tg-hero-card">
-        <div class="tg-hero-left">
-          <div class="tg-hero-avatar">
-            <img src="./logo.png" alt="${esc(bot.displayName)}" />
-            <span class="status-dot ${dotCls} tg-hero-dot"></span>
-          </div>
-          <div>
-            <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
-              <span class="brand" style="font-size:20px;font-weight:600;letter-spacing:-0.02em;">${esc(bot.displayName)}</span>
-              <span class="badge ${badgeCls}">${statusLabel}</span>
+  if (!bot.linked) {
+    return `
+      <div id="tgPageRoot" data-tg-key="${esc(feedKey)}">
+        <div class="card tg-hero-card">
+          <div class="tg-hero-left">
+            <div class="tg-hero-avatar">
+              <img src="./logo.png" alt="${esc(bot.displayName)}" />
+              <span class="status-dot ${dotCls} tg-hero-dot"></span>
             </div>
-            <div class="mono text-muted" style="font-size:13px;margin-top:3px;">@${esc(bot.username)}</div>
-            <div class="text-faint" style="font-size:12px;margin-top:6px;">
-              Perfil Cloud: <strong style="color:var(--color-fg);">${esc(snap.profileName)}</strong> (@${esc(snap.username)})
+            <div>
+              <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+                <span class="brand" style="font-size:20px;font-weight:600;letter-spacing:-0.02em;">${esc(bot.displayName)}</span>
+                <span class="badge ${badgeCls}">${statusLabel}</span>
+              </div>
+              <div class="mono text-muted" style="font-size:13px;margin-top:3px;">@${esc(bot.username)}</div>
             </div>
           </div>
-        </div>
-
-        <div class="btn-row">
           <button class="btn btn-primary" data-action="openTelegram">Abrir @${esc(bot.username)}</button>
         </div>
-      </div>
 
-      ${
-        bot.linked
-          ? `<div class="card tg-window-card" style="margin-top:14px;">
-              <div class="tg-win-topbar">
-                <div style="display:flex;align-items:center;gap:9px;">
-                  <img src="./logo.png" alt="${esc(bot.displayName)}" style="width:28px;height:28px;border-radius:999px;" />
-                  <div>
-                    <div style="font-size:13px;font-weight:600;line-height:1.15;">${esc(bot.displayName)}</div>
-                    <div style="font-size:11px;color:#6ab2f2;">bot · espelho em direto</div>
-                  </div>
-                </div>
-                <span class="badge badge-ok">Sincronizado</span>
-              </div>
-              ${buildTelegramChatFeedHtml(snap, false)}
-            </div>`
-          : `<div class="card" style="margin-top:14px;">
-              <div class="card-header" style="margin-bottom:8px;">
-                <div class="card-title">Ligar o teu Telegram em 10 segundos</div>
-                <span class="badge badge-warn">Por ligar</span>
-              </div>
-              <div class="text-muted" style="font-size:12.5px;margin-bottom:12px;">
-                Abre <span class="mono">@${esc(bot.username)}</span> no Telegram e envia este código único:
-              </div>
-              <div style="display:flex;align-items:center;gap:10px;max-width:420px;">
-                <div class="mono selectable" style="flex:1;padding:10px 14px;border-radius:10px;background:var(--color-panel);border:1px solid var(--color-line-strong);font-size:14px;font-weight:600;letter-spacing:0.05em;">
-                  /link ${esc(snap.telegramLinkCode || "------")}
-                </div>
-                <button class="btn btn-primary" data-copy="/link ${esc(snap.telegramLinkCode || "")}">Copiar Código</button>
-              </div>
-            </div>`
-      }
+        <div class="card" style="margin-top:14px;">
+          <div class="card-header" style="margin-bottom:8px;">
+            <div class="card-title">Ligar o teu Telegram em 10 segundos</div>
+            <span class="badge badge-warn">Por ligar</span>
+          </div>
+          <div class="text-muted" style="font-size:13px;margin-bottom:14px;">
+            Abre <span class="mono">@${esc(bot.username)}</span> no Telegram e envia este código único para sincronizar mensagens e alertas:
+          </div>
+          <div style="display:flex;align-items:center;gap:10px;max-width:460px;">
+            <div class="mono selectable" style="flex:1;padding:11px 14px;border-radius:10px;background:var(--color-panel);border:1px solid var(--color-line-strong);font-size:14.5px;font-weight:600;letter-spacing:0.05em;">
+              /link ${esc(snap.telegramLinkCode || "------")}
+            </div>
+            <button class="btn btn-primary" data-copy="/link ${esc(snap.telegramLinkCode || "")}">Copiar Código</button>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  return `
+    <div id="tgPageRoot" class="card tg-desktop-layout" data-tg-key="${esc(feedKey)}">
+      <aside class="tg-sidebar">
+        <div class="tg-side-search mono">Telegram · Espelho 24/7</div>
+
+        <div class="tg-chat-row active">
+          <div class="tg-avatar-wrap" style="width:46px;height:46px;flex-shrink:0;">
+            <img src="./logo.png" alt="${esc(bot.displayName)}" />
+            <span class="status-dot ${dotCls} tg-avatar-dot"></span>
+          </div>
+          <div class="tg-chat-row-meta">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
+              <span class="tg-chat-row-name">${esc(bot.displayName)}</span>
+              <span class="mono" style="font-size:10.5px;color:#6ab2f2;">${fmtMsgTime(lastMsg?.ts || Date.now())}</span>
+            </div>
+            <div class="tg-chat-row-prev">${esc(preview)}…</div>
+          </div>
+        </div>
+
+        <div class="tg-side-section">
+          <div class="tg-side-label">Atalhos do Bot</div>
+          <button class="tg-cmd-item" data-tg-cb="status"><span class="mono">/status</span><span>Atualizar Painel</span></button>
+          <button class="tg-cmd-item" data-tg-cb="positions"><span class="mono">/positions</span><span>Posições Abertas</span></button>
+          <button class="tg-cmd-item" data-tg-cb="markets"><span class="mono">/markets</span><span>Gráficos Live</span></button>
+          <button class="tg-cmd-item" data-tg-cb="pnl"><span class="mono">/pnl</span><span>Lucro &amp; Estatísticas</span></button>
+          <button class="tg-cmd-item" data-tg-cb="export"><span class="mono">/export</span><span>Exportar CSV</span></button>
+        </div>
+
+        <div class="tg-side-foot">
+          <div class="text-faint" style="font-size:11px;">Perfil: <strong style="color:#eef4fa;">${esc(snap.profileName)}</strong></div>
+          <button class="btn btn-sm btn-primary" style="width:100%;margin-top:8px;" data-action="openTelegram">Abrir no Telegram</button>
+        </div>
+      </aside>
+
+      <div class="tg-main-pane">
+        <div class="tg-win-topbar">
+          <div style="display:flex;align-items:center;gap:11px;">
+            <img src="./logo.png" alt="${esc(bot.displayName)}" style="width:34px;height:34px;border-radius:999px;" />
+            <div>
+              <div style="font-size:14.5px;font-weight:600;line-height:1.15;">${esc(bot.displayName)}</div>
+              <div style="font-size:12px;color:#6ab2f2;">@${esc(bot.username)} · ${bot.online ? "online em direto" : "offline"}</div>
+            </div>
+          </div>
+          <span class="badge ${badgeCls}">${statusLabel}</span>
+        </div>
+
+        ${buildTelegramChatFeedHtml(snap)}
+
+        <div class="tg-footer-bar">
+          <span class="text-faint" style="font-size:12px;">Clica nos botões das mensagens ou nos comandos ao lado para controlar o bot</span>
+          <div class="btn-row">
+            <button class="btn btn-sm" data-tg-cb="status">Atualizar</button>
+            <button class="btn btn-sm" data-action="openTelegram">Abrir App Telegram</button>
+          </div>
+        </div>
+      </div>
     </div>
   `;
 }

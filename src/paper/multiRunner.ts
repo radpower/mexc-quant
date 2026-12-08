@@ -68,9 +68,18 @@ export interface MultiProfileConfigFile {
   profiles: UserProfileSpec[];
 }
 
+export type LogKind = "buy" | "sell" | "close" | "protect" | "system" | "config" | "risk";
+
 export interface ProfileLogEntry {
   time: string;
+  ts?: number;
   level: "info" | "ok" | "warn" | "error";
+  kind?: LogKind;
+  symbol?: string;
+  side?: "LONG" | "SHORT";
+  price?: number;
+  pnl?: number;
+  detail?: string;
   text: string;
 }
 
@@ -155,11 +164,18 @@ export class MultiProfileRunner {
     };
   }
 
-  private logFor(rt: ActiveProfileRuntime, level: ProfileLogEntry["level"], text: string): void {
+  private logFor(
+    rt: ActiveProfileRuntime,
+    level: ProfileLogEntry["level"],
+    text: string,
+    meta?: Partial<Omit<ProfileLogEntry, "time" | "level" | "text">>
+  ): void {
     rt.logs.unshift({
       time: new Date().toTimeString().slice(0, 8),
+      ts: Date.now(),
       level,
       text,
+      ...meta,
     });
     if (rt.logs.length > 100) rt.logs.length = 100;
   }
@@ -248,7 +264,10 @@ export class MultiProfileRunner {
       logs: [
         {
           time: new Date().toTimeString().slice(0, 8),
+          ts: Date.now(),
           level: "ok",
+          kind: "system",
+          detail: `Estratégia ${spec.strategyName} · ${spec.symbols.length} mercados`,
           text: `Perfil Cloud ${spec.name} ativo (${spec.strategyName}).`,
         },
       ],
@@ -648,7 +667,10 @@ export class MultiProfileRunner {
       rt.broker.storage.saveState(st);
     }
 
-    this.logFor(rt, "ok", "Definições atualizadas remotamente a partir do Desktop .exe.");
+    this.logFor(rt, "ok", "Definições atualizadas remotamente a partir do Desktop .exe.", {
+      kind: "config",
+      detail: `${rt.spec.strategyName} · ${rt.spec.symbols.length} ativos · Risco ${rt.spec.risk.riskPerTradePct}%`,
+    });
     return this.getSnapshotForProfile(profileId);
   }
 
@@ -682,19 +704,30 @@ export class MultiProfileRunner {
         pauseProfile: (id) => {
           const rt = this.getProfileById(id);
           rt.broker.setPaused(true);
-          this.logFor(rt, "warn", "Perfil pausado via Desktop .exe.");
+          this.logFor(rt, "warn", "Entradas pausadas via App PC.", {
+            kind: "risk",
+            detail: "Stop Loss e Take Profit permanecem ativos nas posições abertas",
+          });
           return this.getSnapshotForProfile(id);
         },
         resumeProfile: (id) => {
           const rt = this.getProfileById(id);
           rt.broker.setPaused(false, true);
-          this.logFor(rt, "ok", "Perfil retomado via Desktop .exe.");
+          this.logFor(rt, "ok", "Bot retomado via App PC.", {
+            kind: "system",
+            detail: `Monitorização 24/7 ativa · ${rt.spec.strategyName}`,
+          });
           return this.getSnapshotForProfile(id);
         },
         killProfile: (id) => {
           const rt = this.getProfileById(id);
           const closed = rt.broker.emergencyKillAll();
-          this.logFor(rt, "error", `Kill-Switch executado via Desktop (${closed.length} fechadas).`);
+          const pnlSum = closed.reduce((acc, c) => acc + c.netPnlUsdt, 0);
+          this.logFor(rt, "error", `Kill-Switch executado via App PC (${closed.length} fechadas).`, {
+            kind: "risk",
+            ...(closed.length > 0 ? { pnl: pnlSum } : {}),
+            detail: closed.length > 0 ? "Todas as posições liquidadas ao mercado" : "Sem posições abertas",
+          });
           return this.getSnapshotForProfile(id);
         },
         closePositionForProfile: (id, symbol) => {
@@ -703,7 +736,19 @@ export class MultiProfileRunner {
           if (pos) {
             const mark = rt.broker.getLatestPrice(symbol) ?? pos.entryPrice;
             const c = rt.broker.closePosition(pos, mark, "MANUAL_CLOSE");
-            this.logFor(rt, c.netPnlUsdt >= 0 ? "ok" : "warn", `Fecho manual ${symbol} via Desktop.`);
+            this.logFor(
+              rt,
+              c.netPnlUsdt >= 0 ? "ok" : "warn",
+              `Fecho manual ${symbol} ${pos.side} @ ${fmtPrice(c.exitPrice)}`,
+              {
+                kind: "close",
+                symbol,
+                side: pos.side,
+                price: c.exitPrice,
+                pnl: c.netPnlUsdt,
+                detail: `Fecho Manual · Entrada ${fmtPrice(pos.entryPrice)} · Risco fechado`,
+              }
+            );
           }
           return this.getSnapshotForProfile(id);
         },
@@ -845,7 +890,14 @@ export class MultiProfileRunner {
     this.logFor(
       rt,
       "ok",
-      `MANUAL ${res.position.symbol} ${res.position.side} @ ${fmtPrice(res.position.entryPrice)}`
+      `Ordem Manual ${res.position.symbol} ${res.position.side} @ ${fmtPrice(res.position.entryPrice)}`,
+      {
+        kind: res.position.side === "LONG" ? "buy" : "sell",
+        symbol: res.position.symbol,
+        side: res.position.side,
+        price: res.position.entryPrice,
+        detail: `SL ${fmtPrice(res.position.stopLoss)} · TP ${fmtPrice(res.position.takeProfit)} · ${res.position.leverage}x`,
+      }
     );
     const alert = formatOpenAlert(res.position, rt.spec.name);
     await this.notifyProfile(rt, alert.text, alert.keyboard);
@@ -1105,7 +1157,15 @@ export class MultiProfileRunner {
           this.logFor(
             rt,
             closed.netPnlUsdt >= 0 ? "ok" : "warn",
-            `FECHO ${closed.symbol} (${closed.exitReason}): ${fmtMoney(closed.netPnlUsdt, true)}`
+            `Fecho automático ${closed.symbol} ${closed.side} @ ${fmtPrice(closed.exitPrice)}`,
+            {
+              kind: "close",
+              symbol: closed.symbol,
+              side: closed.side,
+              price: closed.exitPrice,
+              pnl: closed.netPnlUsdt,
+              detail: `${closed.exitReason} · Entrada ${fmtPrice(closed.entryPrice)}`,
+            }
           );
           await this.notifyProfile(rt, alert.text, alert.keyboard);
         }
@@ -1117,14 +1177,23 @@ export class MultiProfileRunner {
             (pos.side === "SHORT" && pos.stopLoss < pos.entryPrice * 0.999);
           if (locked) {
             rt.breakevenNotified.add(pos.id);
-            this.logFor(rt, "ok", `Lucro protegido em ${pos.symbol} (SL ${fmtPrice(pos.stopLoss)}).`);
+            this.logFor(rt, "ok", `Lucro protegido em ${pos.symbol} (SL ${fmtPrice(pos.stopLoss)}).`, {
+              kind: "protect",
+              symbol: pos.symbol,
+              side: pos.side,
+              price: pos.stopLoss,
+              detail: `Breakeven / Trailing Stop ativado · Entrada ${fmtPrice(pos.entryPrice)}`,
+            });
             const beAlert = formatBreakevenAlert(pos);
             await this.notifyProfile(rt, beAlert.text, beAlert.keyboard);
           }
         }
 
         if (riskRes.killSwitchJustTriggered) {
-          this.logFor(rt, "error", `KILL-SWITCH ativado (-${rt.spec.risk.maxDrawdownKillPct}%).`);
+          this.logFor(rt, "error", `KILL-SWITCH ativado (-${rt.spec.risk.maxDrawdownKillPct}%).`, {
+            kind: "risk",
+            detail: "Limite máximo de drawdown atingido — todas as entradas bloqueadas",
+          });
           await this.notifyProfile(
             rt,
             `🚨 <b>Kill-Switch Ativado (-${rt.spec.risk.maxDrawdownKillPct}%)</b>\n\nTodas as posições do perfil ${escapeHtml(
@@ -1176,7 +1245,14 @@ export class MultiProfileRunner {
             this.logFor(
               rt,
               "ok",
-              `ENTRADA ${res.position.symbol} ${res.position.side} @ ${fmtPrice(res.position.entryPrice)}`
+              `Entrada ${res.position.symbol} ${res.position.side} @ ${fmtPrice(res.position.entryPrice)}`,
+              {
+                kind: res.position.side === "LONG" ? "buy" : "sell",
+                symbol: res.position.symbol,
+                side: res.position.side,
+                price: res.position.entryPrice,
+                detail: `SL ${fmtPrice(res.position.stopLoss)} · TP ${fmtPrice(res.position.takeProfit)} · ${strat.name}`,
+              }
             );
             await this.notifyProfile(rt, alert.text, alert.keyboard);
           } else {

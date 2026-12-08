@@ -15,7 +15,6 @@ import {
 import { animateNumber, flashCard } from "../extras.ts";
 import { state } from "../state.ts";
 import type { CloudSnapshot, MarketCardSnapshot, OpenPositionWithMark } from "../types.ts";
-import { buildTelegramChatFeedHtml, computeTelegramFeedKey } from "./telegram.ts";
 
 function buildClusterPillsHtml(snap: CloudSnapshot): string {
   const counts: Record<"CRYPTO" | "METALS" | "INDICES", number> = {
@@ -144,54 +143,6 @@ function buildMarketsHtml(snap: CloudSnapshot): string {
     .join("");
 }
 
-function buildTelegramMiniHtml(snap: CloudSnapshot): string {
-  const bot = snap.telegramBot ?? {
-    online: snap.telegramConnected,
-    username: "your_trading_bot",
-    displayName: "MEXC Quant Bot",
-    linked: snap.telegramLinked,
-  };
-  const onlineDot = bot.online ? "ok" : "bad";
-  const stateBadge =
-    bot.online && bot.linked
-      ? `<span class="badge badge-ok">Ativo &amp; Ligado</span>`
-      : bot.online
-      ? `<span class="badge badge-warn">Online · Por ligar</span>`
-      : `<span class="badge badge-bad">Offline</span>`;
-
-  return `
-    <div class="tg-mini-head">
-      <div class="tg-mini-id">
-        <div class="tg-avatar-wrap">
-          <img src="./logo.png" alt="Telegram Bot" />
-          <span class="status-dot ${onlineDot} tg-avatar-dot"></span>
-        </div>
-        <div>
-          <div class="brand" style="font-weight:600;font-size:13.5px;">${esc(bot.displayName)}</div>
-          <div class="mono text-muted" style="font-size:11px;">@${esc(bot.username)}</div>
-        </div>
-      </div>
-      ${stateBadge}
-    </div>
-
-    ${
-      bot.linked
-        ? `${buildTelegramChatFeedHtml(snap, true)}
-          <div class="tg-linked-row">
-            <span class="text-muted" style="font-size:12px;">Espelho em direto · @${esc(bot.username)}</span>
-            <button class="btn btn-sm" data-action="openTelegram">Abrir Telegram</button>
-          </div>`
-        : `<div class="tg-link-box">
-            <span class="mono" style="font-weight:600;font-size:12.5px;">/link ${esc(snap.telegramLinkCode || "------")}</span>
-            <div class="btn-row">
-              <button class="btn btn-sm btn-primary" data-copy="/link ${esc(snap.telegramLinkCode || "")}">Copiar</button>
-              <button class="btn btn-sm" data-action="openTelegram">Abrir</button>
-            </div>
-          </div>`
-    }
-  `;
-}
-
 function buildControlsRowHtml(snap: CloudSnapshot): string {
   const { stats } = snap;
   return `
@@ -264,22 +215,25 @@ export function renderDashboardHtml(snap: CloudSnapshot, cloudErr: string): stri
       ${buildMarketsHtml(snap)}
     </div>
 
-    <div class="bottom-grid">
-      <div class="card">
-        <div class="card-header" style="margin-bottom:10px;">
-          <div class="card-title">Controlo &amp; Atividade</div>
+    <div class="card activity-card">
+      <div class="activity-head">
+        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+          <div class="card-title">Controlo &amp; Atividade em Direto</div>
           <span class="badge mono">${esc(config.strategyName)}</span>
         </div>
-        <div id="botControlRow" class="btn-row" style="margin-bottom:12px;">
-          ${buildControlsRowHtml(snap)}
-        </div>
-        <div id="liveFeedBox" class="feed-list">
-          ${buildCompactFeedHtml(snap.logs)}
+        <div class="activity-right">
+          <div class="feed-filters" role="tablist" aria-label="Filtrar eventos">
+            <button class="filter-chip ${state.feedFilter === "all" ? "active" : ""}" data-feed-filter="all">Todos</button>
+            <button class="filter-chip ${state.feedFilter === "trades" ? "active" : ""}" data-feed-filter="trades">Trades</button>
+            <button class="filter-chip ${state.feedFilter === "system" ? "active" : ""}" data-feed-filter="system">Sistema</button>
+          </div>
+          <div id="botControlRow" class="btn-row">
+            ${buildControlsRowHtml(snap)}
+          </div>
         </div>
       </div>
-
-      <div id="liveTelegramMiniCard" class="card tg-mini-card" data-tg-key="${esc(computeTelegramFeedKey(snap))}">
-        ${buildTelegramMiniHtml(snap)}
+      <div id="liveFeedBox" class="tl-list scroll-thin">
+        ${buildCompactFeedHtml(snap.logs, state.feedFilter)}
       </div>
     </div>
   `;
@@ -393,18 +347,7 @@ export function patchDashboardInPlace(snap: CloudSnapshot, cloudErr: string): bo
   if (ctrl) ctrl.innerHTML = buildControlsRowHtml(snap);
 
   const feed = document.getElementById("liveFeedBox");
-  if (feed) feed.innerHTML = buildCompactFeedHtml(snap.logs);
-
-  const tgCard = document.getElementById("liveTelegramMiniCard");
-  if (tgCard) {
-    const nextTgKey = computeTelegramFeedKey(snap);
-    if (tgCard.dataset.tgKey !== nextTgKey) {
-      tgCard.dataset.tgKey = nextTgKey;
-      tgCard.innerHTML = buildTelegramMiniHtml(snap);
-      const canvas = tgCard.querySelector<HTMLElement>(".tg-chat-canvas");
-      if (canvas) canvas.scrollTop = canvas.scrollHeight;
-    }
-  }
+  if (feed) feed.innerHTML = buildCompactFeedHtml(snap.logs, state.feedFilter);
 
   return true;
 }

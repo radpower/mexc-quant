@@ -10,7 +10,7 @@ import {
   showToast,
   tickCountdown,
 } from "./extras.ts";
-import { esc, fmtMoney, ICONS } from "./format.ts";
+import { buildCompactFeedHtml, esc, fmtMoney, ICONS } from "./format.ts";
 import {
   backend,
   fallbackSession,
@@ -530,7 +530,7 @@ document.addEventListener("click", async (e) => {
   }
 
   const el = rawTarget.closest<HTMLElement>(
-    "[data-tab],[data-action],[data-win],[data-close-symbol],[data-auth-mode],[data-copy],[data-chart-symbol],[data-tv-symbol],[data-tv-interval],[data-tg-cb]"
+    "[data-tab],[data-action],[data-win],[data-close-symbol],[data-auth-mode],[data-copy],[data-chart-symbol],[data-tv-symbol],[data-tv-interval],[data-tg-cb],[data-feed-filter]"
   );
   if (!el) return;
 
@@ -621,6 +621,19 @@ document.addEventListener("click", async (e) => {
       if (badge) badge.textContent = resolveTvSymbol(state.tvSymbol).tvSymbol;
       const frame = document.getElementById("tvFrame") as HTMLIFrameElement | null;
       if (frame) frame.src = buildTradingViewUrl(state.tvSymbol, state.tvInterval);
+      return;
+    }
+
+    const feedFilter = el.dataset.feedFilter as "all" | "trades" | "system" | undefined;
+    if (feedFilter) {
+      state.feedFilter = feedFilter;
+      document.querySelectorAll<HTMLElement>("[data-feed-filter]").forEach((b) => {
+        b.classList.toggle("active", b.dataset.feedFilter === feedFilter);
+      });
+      const feed = document.getElementById("liveFeedBox");
+      if (feed && state.app?.snapshot) {
+        feed.innerHTML = buildCompactFeedHtml(state.app.snapshot.logs, feedFilter);
+      }
       return;
     }
 

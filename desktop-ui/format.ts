@@ -63,20 +63,140 @@ export function exitLabel(reason: ClosedTrade["exitReason"]): string {
   }
 }
 
-export function buildCompactFeedHtml(logs: LogEntry[]): string {
+function inferLogMeta(l: LogEntry): {
+  kind: NonNullable<LogEntry["kind"]>;
+  symbol: string;
+  badge: string;
+  badgeCls: string;
+  nodeCls: string;
+  icon: string;
+  title: string;
+  detail: string;
+} {
+  const raw = l.text || "";
+  const symMatch = raw.match(/\b([A-Z0-9]{2,8}_USDT)\b/);
+  const symbol = l.symbol || (symMatch ? symMatch[1]! : "");
+  let kind = l.kind;
+  if (!kind) {
+    if (/Kill-Switch/i.test(raw)) kind = "risk";
+    else if (/Fecho|FECHO/i.test(raw)) kind = "close";
+    else if (/Lucro protegido/i.test(raw)) kind = "protect";
+    else if (/SHORT/i.test(raw) && (/MANUAL|ENTRADA|Ordem/i.test(raw))) kind = "sell";
+    else if (/LONG|MANUAL|ENTRADA/i.test(raw)) kind = "buy";
+    else if (/Definições|Conta|reiniciada/i.test(raw)) kind = "config";
+    else kind = "system";
+  }
+
+  let badge = "SISTEMA";
+  let badgeCls = "tl-badge";
+  let nodeCls = "tl-node";
+  let icon = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3"/></svg>`;
+
+  if (kind === "buy") {
+    badge = "COMPRA · LONG";
+    badgeCls = "tl-badge ok";
+    nodeCls = "tl-node ok";
+    icon = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17L17 7"/><path d="M8 7h9v9"/></svg>`;
+  } else if (kind === "sell") {
+    badge = "VENDA · SHORT";
+    badgeCls = "tl-badge bad";
+    nodeCls = "tl-node bad";
+    icon = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 7l10 10"/><path d="M17 8v9H8"/></svg>`;
+  } else if (kind === "close") {
+    const win = l.pnl !== undefined ? l.pnl >= 0 : l.level === "ok";
+    badge = win ? "FECHO · LUCRO" : "FECHO · PERDA";
+    badgeCls = win ? "tl-badge ok" : "tl-badge warn";
+    nodeCls = win ? "tl-node ok" : "tl-node warn";
+    icon = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg>`;
+  } else if (kind === "protect") {
+    badge = "PROTEÇÃO SL";
+    badgeCls = "tl-badge ok";
+    nodeCls = "tl-node ok";
+    icon = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>`;
+  } else if (kind === "risk") {
+    badge = /pausad/i.test(raw) ? "PAUSA" : "RISCO";
+    badgeCls = l.level === "error" ? "tl-badge bad" : "tl-badge warn";
+    nodeCls = l.level === "error" ? "tl-node bad" : "tl-node warn";
+    icon = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>`;
+  } else if (kind === "config") {
+    badge = "CONFIG";
+    badgeCls = "tl-badge";
+    nodeCls = "tl-node";
+    icon = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1.5 14h5M9.5 8h5M17.5 16h5"/></svg>`;
+  }
+
+  return {
+    kind,
+    symbol,
+    badge,
+    badgeCls,
+    nodeCls,
+    icon,
+    title: raw,
+    detail: l.detail || "",
+  };
+}
+
+function fmtRelativeSeconds(ts?: number): string {
+  if (!ts || !Number.isFinite(ts)) return "";
+  const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+  if (diffSec < 10) return "agora";
+  if (diffSec < 60) return `há ${diffSec}s`;
+  const m = Math.floor(diffSec / 60);
+  if (m < 60) return `há ${m}m`;
+  const h = Math.floor(m / 60);
+  if (h < 24) return `há ${h}h`;
+  return `há ${Math.floor(h / 24)}d`;
+}
+
+export function buildCompactFeedHtml(
+  logs: LogEntry[],
+  filter: "all" | "trades" | "system" = "all"
+): string {
   if (!logs || logs.length === 0) {
     return `<div class="feed-empty">A sincronizar eventos em tempo real...</div>`;
   }
-  return logs
-    .slice(0, 8)
-    .map((l) => {
-      const dotCls =
-        l.level === "ok" ? "ok" : l.level === "warn" ? "warn" : l.level === "error" ? "bad" : "";
+  const items = logs
+    .map((l) => ({ raw: l, meta: inferLogMeta(l) }))
+    .filter(({ meta }) => {
+      if (filter === "trades") return ["buy", "sell", "close", "protect", "risk"].includes(meta.kind);
+      if (filter === "system") return ["system", "config"].includes(meta.kind);
+      return true;
+    })
+    .slice(0, 12);
+
+  if (items.length === 0) {
+    return `<div class="feed-empty">Sem eventos nesta categoria ainda.</div>`;
+  }
+
+  return items
+    .map(({ raw, meta }) => {
+      const symHtml = meta.symbol ? `<span class="tl-sym mono">${esc(shortSym(meta.symbol))}</span>` : "";
+      const detailText =
+        meta.detail ||
+        (raw.price && raw.price > 0 ? `Preço ${fmtPrice(raw.price)}` : "Motor Cloud 24/7");
+      const pnlHtml =
+        raw.pnl !== undefined && Number.isFinite(raw.pnl)
+          ? `<span class="tl-pnl mono ${raw.pnl >= 0 ? "text-ok" : "text-bad"}">${fmtMoney(raw.pnl, true)} USDT</span>`
+          : "";
+      const rel = fmtRelativeSeconds(raw.ts);
+      const timeFull = raw.time || "--:--:--";
       return `
-        <div class="feed-item">
-          <span class="status-dot ${dotCls}" style="flex-shrink:0;margin-top:5px;"></span>
-          <span class="mono text-faint" style="font-size:10.5px;flex-shrink:0;">${esc(l.time.slice(0, 5))}</span>
-          <span class="feed-text">${esc(l.text)}</span>
+        <div class="tl-item">
+          <div class="${meta.nodeCls}">${meta.icon}</div>
+          <div class="tl-body">
+            <div class="tl-head">
+              <span class="${meta.badgeCls}">${esc(meta.badge)}</span>
+              ${symHtml}
+              <span class="tl-title">${esc(meta.title)}</span>
+            </div>
+            <div class="tl-detail mono">${esc(detailText)}</div>
+          </div>
+          <div class="tl-right">
+            ${pnlHtml}
+            <span class="tl-time mono">${esc(timeFull)}</span>
+            ${rel ? `<span class="tl-rel">${esc(rel)}</span>` : ""}
+          </div>
         </div>
       `;
     })

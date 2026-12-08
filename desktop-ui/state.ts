@@ -58,6 +58,7 @@ export const state = {
     onConfirm: () => Promise<void>;
   } | null,
   lastPrices: new Map<string, number>(),
+  feedFilter: "all" as "all" | "trades" | "system",
   tvSymbol: "BTC_USDT",
   tvInterval: "60",
 };
