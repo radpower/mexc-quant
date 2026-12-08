@@ -258,6 +258,7 @@ async fn bot_action(
         "reset" => "/api/v1/reset",
         "cycle" => "/api/v1/cycle",
         "close-position" => "/api/v1/close-position",
+        "open-manual" => "/api/v1/open-manual",
         "settings" => "/api/v1/settings",
         _ => return Err(format!("Ação desconhecida: {action}")),
     };

@@ -44,7 +44,7 @@ export function classifyCluster(sym: string): "CRYPTO" | "METALS" | "INDICES" | 
   const u = sym.toUpperCase();
   if (u.startsWith("XAU") || u.startsWith("XAG")) return "METALS";
   if (u.startsWith("NAS100") || u.startsWith("SPX500") || u.startsWith("US30")) return "INDICES";
-  if (u.startsWith("BTC") || u.startsWith("ETH")) return "CRYPTO";
+  if (u.startsWith("BTC") || u.startsWith("ETH") || u.startsWith("SOL") || u.startsWith("DOGE")) return "CRYPTO";
   return "OTHER";
 }
 

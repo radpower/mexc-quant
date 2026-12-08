@@ -3,7 +3,7 @@ import { alertsEnabled } from "../extras.ts";
 import { state } from "../state.ts";
 import type { CloudSnapshot } from "../types.ts";
 
-const SETTINGS_SYMBOLS = ["BTC_USDT", "ETH_USDT", "XAU_USDT", "NAS100_USDT"] as const;
+const SETTINGS_SYMBOLS = ["BTC_USDT", "ETH_USDT", "SOL_USDT", "XAU_USDT", "NAS100_USDT", "SPX500_USDT"] as const;
 
 export function renderSettingsHtml(snap: CloudSnapshot): string {
   const { config, strategies } = snap;

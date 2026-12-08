@@ -51,7 +51,9 @@ export const state = {
   confirmModal: null as {
     title: string;
     body: string;
+    bodyHtml?: string;
     confirmLabel: string;
+    hideActions?: boolean;
     danger?: boolean;
     onConfirm: () => Promise<void>;
   } | null,

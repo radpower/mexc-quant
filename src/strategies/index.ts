@@ -597,7 +597,92 @@ export const turtle4hTrendStrategy: Strategy = {
   },
 };
 
+/**
+ * Strategy 6: Active 15m Intraday Momentum ("intraday_15m_momentum")
+ * - Runs directly on 15m closed candles for faster intraday signals
+ * - EMA 20 / EMA 50 alignment + RSI(14) momentum + 8-bar (2h) Donchian breakout
+ * - Risk: 1.8x ATR stop loss, 3.6x ATR take profit (1:2.0 RR), 2.0x ATR trailing lock
+ */
+export const intraday15mMomentumStrategy: Strategy = {
+  name: "intraday_15m_momentum",
+  description: "Intradiária 15m ativa: EMA 20/50 + RSI momentum + rompimento 8 velas (2h), SL 1.8 ATR, RR 2.0",
+  minBarsRequired: 60,
+  timeframe: "Min15",
+  generateSignals(symbol: string, candles: Candle[], risk: RiskConfig): Array<Signal | null> {
+    const n = candles.length;
+    const out: Array<Signal | null> = new Array(n).fill(null);
+    if (n < this.minBarsRequired) return out;
+
+    const closes = candles.map((c) => c.close);
+    const e20 = ema(closes, 20);
+    const e50 = ema(closes, 50);
+    const r14 = rsi(closes, 14);
+    const a14 = atr(candles, 14);
+    const dHigh = prevDonchianHigh(candles, 8);
+    const dLow = prevDonchianLow(candles, 8);
+
+    for (let i = 51; i < n; i++) {
+      const c = candles[i]!;
+      const fast = e20[i];
+      const slow = e50[i];
+      const rv = r14[i];
+      const av = a14[i];
+      const hi = dHigh[i];
+      const lo = dLow[i];
+
+      if (
+        fast === null || fast === undefined ||
+        slow === null || slow === undefined ||
+        rv === null || rv === undefined ||
+        av === null || av === undefined || av <= 0 ||
+        hi === null || hi === undefined ||
+        lo === null || lo === undefined
+      ) {
+        continue;
+      }
+      if (!isEntrySessionAllowed(symbol, c.timestamp, risk.tradfiWeekendFilter)) continue;
+
+      const slDist = 1.8 * av;
+      const tpDist = 3.6 * av;
+      if (c.close > fast && fast > slow && rv >= 52 && rv <= 78 && c.close > hi) {
+        out[i] = {
+          symbol,
+          side: "LONG",
+          strategy: this.name,
+          reason: `15m Momentum Breakout (EMA20>EMA50, RSI=${rv.toFixed(1)}, RR=2.0)`,
+          signalPrice: c.close,
+          slDistance: slDist,
+          tpDistance: tpDist,
+          stopLoss: c.close - slDist,
+          takeProfit: c.close + tpDist,
+          trailingAtrMult: 2.0,
+          atr: av,
+          timestamp: c.timestamp,
+        };
+      } else if (c.close < fast && fast < slow && rv <= 48 && rv >= 22 && c.close < lo) {
+        out[i] = {
+          symbol,
+          side: "SHORT",
+          strategy: this.name,
+          reason: `15m Momentum Breakdown (EMA20<EMA50, RSI=${rv.toFixed(1)}, RR=2.0)`,
+          signalPrice: c.close,
+          slDistance: slDist,
+          tpDistance: tpDist,
+          stopLoss: c.close + slDist,
+          takeProfit: c.close - tpDist,
+          trailingAtrMult: 2.0,
+          atr: av,
+          timestamp: c.timestamp,
+        };
+      }
+    }
+
+    return out;
+  },
+};
+
 export const STRATEGIES: Record<string, Strategy> = {
+  intraday_15m_momentum: intraday15mMomentumStrategy,
   trend_atr_breakout: trendAtrBreakoutStrategy,
   trend_pullback: trendPullbackStrategy,
   donchian_trend_wide: donchianTrendWideStrategy,
@@ -619,6 +704,7 @@ export function getStrategy(name: string): Strategy {
 
 export function listPrimaryStrategies(): Strategy[] {
   return [
+    intraday15mMomentumStrategy,
     trendAtrBreakoutStrategy,
     trendPullbackStrategy,
     donchianTrendWideStrategy,

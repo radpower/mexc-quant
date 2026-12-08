@@ -242,13 +242,20 @@ function syncModal(): void {
     backdrop.classList.remove("open");
     return;
   }
+  const m = state.confirmModal;
+  const bodyHtml = m.bodyHtml
+    ? m.bodyHtml
+    : `<div class="text-muted" style="margin-top:8px;font-size:12.5px;line-height:1.5;">${esc(m.body)}</div>`;
+  const actionsHtml = m.hideActions
+    ? ""
+    : `<div class="btn-row" style="justify-content:flex-end;margin-top:18px;">
+        <button class="btn" data-action="cancelModal">Cancelar</button>
+        <button class="btn ${m.danger ? "btn-danger" : "btn-primary"}" data-action="confirmModal">${esc(m.confirmLabel)}</button>
+      </div>`;
   card.innerHTML = `
-    <div class="brand" style="font-size:15px;font-weight:600;">${esc(state.confirmModal.title)}</div>
-    <div class="text-muted" style="margin-top:8px;font-size:12.5px;line-height:1.5;">${esc(state.confirmModal.body)}</div>
-    <div class="btn-row" style="justify-content:flex-end;margin-top:18px;">
-      <button class="btn" data-action="cancelModal">Cancelar</button>
-      <button class="btn ${state.confirmModal.danger ? "btn-danger" : "btn-primary"}" data-action="confirmModal">${esc(state.confirmModal.confirmLabel)}</button>
-    </div>
+    <div class="brand" style="font-size:15px;font-weight:600;">${esc(m.title)}</div>
+    ${bodyHtml}
+    ${actionsHtml}
   `;
   backdrop.classList.add("open");
 }
@@ -723,6 +730,41 @@ document.addEventListener("click", async (e) => {
             if (b.dataset.prevHtml) b.innerHTML = b.dataset.prevHtml;
           });
         }
+      } else if (action === "openManualModal") {
+        const syms = state.app?.snapshot?.config.symbols?.length
+          ? state.app.snapshot.config.symbols
+          : ["BTC_USDT", "ETH_USDT", "SOL_USDT", "XAU_USDT", "NAS100_USDT", "SPX500_USDT"];
+        const opts = syms.map((s) => `<option value="${esc(s)}">${esc(s)}</option>`).join("");
+        state.confirmModal = {
+          title: "Abrir Ordem Manual (Paper)",
+          body: "",
+          hideActions: true,
+          confirmLabel: "",
+          bodyHtml: `
+            <div class="text-muted" style="margin-top:8px;font-size:12.5px;line-height:1.5;">
+              Testa uma entrada instantânea com o risco configurado na conta (Stop Loss 1.2% · Take Profit 2.4%).
+            </div>
+            <div class="field" style="margin-top:12px;">
+              <label for="manualSym">Ativo</label>
+              <select id="manualSym" class="select mono">${opts}</select>
+            </div>
+            <div class="btn-row" style="justify-content:flex-end;margin-top:18px;gap:8px;">
+              <button class="btn" data-action="cancelModal">Cancelar</button>
+              <button class="btn btn-ok" data-action="submitManualLong">Comprar (LONG)</button>
+              <button class="btn btn-danger" data-action="submitManualShort">Vender (SHORT)</button>
+            </div>
+          `,
+          onConfirm: async () => {},
+        };
+        syncModal();
+      } else if (action === "submitManualLong" || action === "submitManualShort") {
+        const side = action === "submitManualLong" ? "LONG" : "SHORT";
+        const symbol = (document.getElementById("manualSym") as HTMLSelectElement | null)?.value || "BTC_USDT";
+        state.confirmModal = null;
+        syncModal();
+        state.app = await backend.botAction("open-manual", { symbol, side });
+        showToast(`Ordem Paper ${side} em ${symbol} aberta!`);
+        renderAll(false);
       } else if (action === "askKill") {
         state.confirmModal = {
           title: "Acionar Kill-Switch de Emergência?",

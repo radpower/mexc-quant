@@ -29,6 +29,11 @@ export interface CloudApiProfileAdapter {
   resumeProfile: (profileId: string) => unknown;
   killProfile: (profileId: string) => unknown;
   closePositionForProfile: (profileId: string, symbol: string) => unknown;
+  openManualTradeForProfile?: (
+    profileId: string,
+    symbol: string,
+    side: "LONG" | "SHORT"
+  ) => Promise<unknown>;
   resetProfile: (profileId: string) => unknown | Promise<unknown>;
   updateProfileSettings: (profileId: string, patch: Record<string, unknown>) => unknown | Promise<unknown>;
   runCycleNowForProfile: (profileId: string) => Promise<unknown>;
@@ -304,6 +309,32 @@ export class CloudApiServer {
         const sym = String(body.symbol || "").toUpperCase();
         if (!sym) return sendJson(res, 400, { ok: false, error: "Missing symbol" });
         return sendJson(res, 200, this.adapter.closePositionForProfile(profileId, sym));
+      }
+
+      if (method === "POST" && url.pathname === "/api/v1/open-manual") {
+        if (!this.adapter.openManualTradeForProfile) {
+          return sendJson(res, 404, { ok: false, error: "Manual orders unavailable" });
+        }
+        let body: Record<string, unknown>;
+        try {
+          body = await readJsonBody(req);
+        } catch (err) {
+          return sendJson(res, 400, { ok: false, error: err instanceof Error ? err.message : "Invalid JSON" });
+        }
+        const sym = String(body.symbol || "").trim().toUpperCase();
+        const sideRaw = String(body.side || "").trim().toUpperCase();
+        if (!sym || (sideRaw !== "LONG" && sideRaw !== "SHORT")) {
+          return sendJson(res, 400, { ok: false, error: "Invalid symbol or side (LONG/SHORT)" });
+        }
+        try {
+          const snap = await this.adapter.openManualTradeForProfile(profileId, sym, sideRaw);
+          return sendJson(res, 200, snap);
+        } catch (err) {
+          return sendJson(res, 400, {
+            ok: false,
+            error: err instanceof Error ? err.message : String(err),
+          });
+        }
       }
 
       if (method === "POST" && url.pathname === "/api/v1/settings") {

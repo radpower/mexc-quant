@@ -10,8 +10,10 @@ export interface TvSymbolSpec {
 export const TV_SYMBOLS: TvSymbolSpec[] = [
   { botSymbol: "BTC_USDT", tvSymbol: "MEXC:BTCUSDT", label: "BTC / USDT" },
   { botSymbol: "ETH_USDT", tvSymbol: "MEXC:ETHUSDT", label: "ETH / USDT" },
+  { botSymbol: "SOL_USDT", tvSymbol: "MEXC:SOLUSDT", label: "SOL / USDT" },
   { botSymbol: "XAU_USDT", tvSymbol: "OANDA:XAUUSD", label: "Ouro · XAU" },
   { botSymbol: "NAS100_USDT", tvSymbol: "PEPPERSTONE:NAS100", label: "Nasdaq 100" },
+  { botSymbol: "SPX500_USDT", tvSymbol: "OANDA:SPX500USD", label: "S&P 500" },
 ];
 
 export const TV_INTERVALS: Array<{ value: string; label: string }> = [

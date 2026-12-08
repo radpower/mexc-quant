@@ -5,6 +5,7 @@ export interface Strategy {
   readonly name: string;
   readonly description: string;
   readonly minBarsRequired: number;
+  readonly timeframe?: "Min15" | "Min60";
   /**
    * Computes causal signals for every bar index `i` (using ONLY candles `0..i`).
    * Returning `Signal | null` at index `i` means: at the close of bar `i`, enter on bar `i+1` open.

@@ -2,7 +2,14 @@ import fs from "node:fs";
 import path from "node:path";
 import type { AssetClass, BotConfig, RiskCluster } from "./types.ts";
 
-export const ALLOWED_SYMBOLS = ["BTC_USDT", "ETH_USDT", "XAU_USDT", "NAS100_USDT"] as const;
+export const ALLOWED_SYMBOLS = [
+  "BTC_USDT",
+  "ETH_USDT",
+  "SOL_USDT",
+  "XAU_USDT",
+  "NAS100_USDT",
+  "SPX500_USDT",
+] as const;
 
 export const DEFAULT_RISK_CONFIG = {
   initialCapital: 1000,

@@ -198,6 +198,7 @@ function buildControlsRowHtml(snap: CloudSnapshot): string {
         ? `<button class="btn btn-ok" data-action="resume">Retomar Bot</button>`
         : `<button class="btn" data-action="pause">Pausar Entradas</button>`
     }
+    <button class="btn btn-primary" data-action="openManualModal">Ordem Manual</button>
     <button id="btnRefreshNow" class="btn" data-action="cycleNow" ${state.isRefreshing ? "disabled" : ""}>
       ${state.isRefreshing ? `<span class="spinner"></span>` : "Atualizar"}
     </button>

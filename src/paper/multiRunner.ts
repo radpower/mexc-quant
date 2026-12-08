@@ -24,7 +24,7 @@ import {
   TelegramController,
   type TelegramView,
 } from "../telegram/bot.ts";
-import type { BotConfig, Candle, RiskConfig } from "../types.ts";
+import type { BotConfig, Candle, RiskConfig, Signal } from "../types.ts";
 import { PaperBroker } from "./paperBroker.ts";
 import {
   computeDailyPnl,
@@ -657,6 +657,7 @@ export class MultiProfileRunner {
           }
           return this.getSnapshotForProfile(id);
         },
+        openManualTradeForProfile: (id, symbol, side) => this.openManualPaperTrade(id, symbol, side),
         resetProfile: (id) => this.resetProfileFromApi(id),
         updateProfileSettings: (id, patch) => this.updateProfileSettingsFromApi(id, patch),
         runCycleNowForProfile: async (id) => {
@@ -745,6 +746,60 @@ export class MultiProfileRunner {
       openPosition,
       recentTrades,
     };
+  }
+
+  async openManualPaperTrade(
+    profileId: string,
+    symbolRaw: string,
+    side: "LONG" | "SHORT"
+  ): Promise<Record<string, unknown>> {
+    const rt = this.getProfileById(profileId);
+    const symbol = symbolRaw.trim().toUpperCase();
+    if (!ALLOWED_SYMBOL_SET.has(symbol)) {
+      throw new Error(`Ativo inválido: ${symbolRaw}`);
+    }
+    if (side !== "LONG" && side !== "SHORT") {
+      throw new Error("Direção inválida (usa LONG ou SHORT).");
+    }
+
+    let ticker = this.latestTickers.get(symbol);
+    if (!ticker) {
+      ticker = await fetchLiveTicker(symbol);
+      this.latestTickers.set(symbol, ticker);
+    }
+    rt.broker.updateTicker(ticker);
+
+    const price = ticker.lastPrice;
+    const slDist = price * 0.012;
+    const tpDist = slDist * 2.0;
+    const signal: Signal = {
+      symbol,
+      side,
+      strategy: "manual_paper",
+      reason: "Ordem Manual Paper via App PC",
+      signalPrice: price,
+      slDistance: slDist,
+      tpDistance: tpDist,
+      stopLoss: side === "LONG" ? price - slDist : price + slDist,
+      takeProfit: side === "LONG" ? price + tpDist : price - tpDist,
+      trailingAtrMult: 0,
+      atr: slDist,
+      timestamp: Date.now(),
+    };
+
+    const res = rt.broker.openFromSignal(signal, ticker);
+    if (!res.opened || !res.position) {
+      throw new Error(res.reason || "Não foi possível abrir a ordem Paper.");
+    }
+
+    this.logFor(
+      rt,
+      "ok",
+      `MANUAL ${res.position.symbol} ${res.position.side} @ ${fmtPrice(res.position.entryPrice)}`
+    );
+    const alert = formatOpenAlert(res.position, rt.spec.name);
+    await this.notifyProfile(rt, alert.text, alert.keyboard);
+    return this.getSnapshotForProfile(profileId);
   }
 
   /** Sends the Sunday weekly summary at most once per ISO week per linked profile. */
@@ -940,9 +995,17 @@ export class MultiProfileRunner {
     );
 
     const closedBarsCache = new Map<string, Candle[]>();
+    const closedBars15mCache = new Map<string, Candle[]>();
     if (!skipKlines) {
-      await Promise.allSettled(
-        Array.from(allSymbols).map(async (sym) => {
+      const symbols15m = new Set<string>();
+      for (const rt of targets) {
+        if (getStrategy(rt.spec.strategyName).timeframe === "Min15") {
+          for (const s of rt.spec.symbols) symbols15m.add(s);
+        }
+      }
+
+      await Promise.allSettled([
+        ...Array.from(allSymbols).map(async (sym) => {
           try {
             const raw = await fetchRecentKlines(sym, "Min60", 480);
             const closed = getClosedCandles(raw);
@@ -956,8 +1019,16 @@ export class MultiProfileRunner {
           } catch (err) {
             console.error(`[KLINES] Failed for ${sym}:`, err);
           }
-        })
-      );
+        }),
+        ...Array.from(symbols15m).map(async (sym) => {
+          try {
+            const raw15 = await fetchRecentKlines(sym, "Min15", 200);
+            closedBars15mCache.set(sym, getClosedCandles(raw15));
+          } catch (err) {
+            console.error(`[KLINES-15M] Failed for ${sym}:`, err);
+          }
+        }),
+      ]);
     }
 
     const todayUtc = new Date().toISOString().slice(0, 10);
@@ -1010,7 +1081,10 @@ export class MultiProfileRunner {
         let stateDirty = false;
 
         for (const sym of rt.spec.symbols) {
-          const closedCandles = closedBarsCache.get(sym);
+          const closedCandles =
+            strat.timeframe === "Min15"
+              ? closedBars15mCache.get(sym)
+              : closedBarsCache.get(sym);
           if (!closedCandles || closedCandles.length < strat.minBarsRequired) continue;
 
           const newest = closedCandles[closedCandles.length - 1]!;

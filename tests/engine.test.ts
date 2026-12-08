@@ -16,7 +16,7 @@ import { ema, prevDonchianHigh } from "../src/indicators/technical.ts";
 import { PaperBroker } from "../src/paper/paperBroker.ts";
 import { MultiProfileRunner } from "../src/paper/multiRunner.ts";
 import { isEntrySessionAllowed, type Strategy } from "../src/strategies/base.ts";
-import { turtle4hTrendStrategy } from "../src/strategies/index.ts";
+import { intraday15mMomentumStrategy, turtle4hTrendStrategy } from "../src/strategies/index.ts";
 import type { BotConfig, Candle, RiskConfig } from "../src/types.ts";
 
 const baseRisk: RiskConfig = {
@@ -764,6 +764,92 @@ test("linkTelegramByCode moves chatId cleanly from an already-linked profile to 
     assert.equal(oldSnap.telegramLinked, false);
     assert.equal(newSnap.telegramLinked, true);
   } finally {
+    runner.shutdown();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("intraday_15m_momentum strategy is strictly causal (zero lookahead bias)", () => {
+  const original = makeSyntheticCandles(160);
+  const mutated = original.map((c, idx) =>
+    idx >= 120
+      ? { ...c, open: c.open * 2.5, high: c.high * 2.5, low: c.low * 2.5, close: c.close * 2.5 }
+      : { ...c }
+  );
+  const sigA = intraday15mMomentumStrategy.generateSignals("SOL_USDT", original, baseRisk);
+  const sigB = intraday15mMomentumStrategy.generateSignals("SOL_USDT", mutated, baseRisk);
+  for (let i = 0; i < 120; i++) {
+    assert.deepEqual(sigA[i], sigB[i]);
+  }
+});
+
+test("POST /api/v1/open-manual opens a risk-sized paper position cleanly", async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "mexc-manual-test-"));
+  const profilesPath = path.join(tmpDir, "profiles.json");
+  const cfg: BotConfig = {
+    instanceName: "afonso",
+    mode: "paper",
+    symbols: ["BTC_USDT", "SOL_USDT", "SPX500_USDT"],
+    strategyName: "intraday_15m_momentum",
+    risk: baseRisk,
+    telegramBotToken: "",
+    telegramChatId: "111111",
+    heartbeatSeconds: 30,
+    dbPath: path.join(tmpDir, "afonso.db"),
+    mexcApiKey: "",
+    mexcApiSecret: "",
+  };
+  const runner = new MultiProfileRunner(cfg, profilesPath, { cloudApiPort: 0 });
+  const { port } = await runner.startCloudApi();
+  const base = `http://127.0.0.1:${port}`;
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = typeof input === "string" ? input : input.toString();
+    if (url.includes("contract.mexc.com")) {
+      return new Response(
+        JSON.stringify({
+          success: true,
+          code: 0,
+          data: {
+            symbol: "SOL_USDT",
+            lastPrice: 60.5,
+            bid1: 60.49,
+            ask1: 60.51,
+            fundingRate: 0.0001,
+            volume24: 1_000_000,
+            timestamp: Date.now(),
+          },
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    }
+    return realFetch(input, init);
+  }) as typeof fetch;
+
+  try {
+    const reg = await realFetch(`${base}/api/v1/auth/register`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ username: "tester", name: "Tester", password: "validPassword123" }),
+    });
+    const regData = (await reg.json()) as { token: string };
+    const openRes = await realFetch(`${base}/api/v1/open-manual`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${regData.token}`,
+      },
+      body: JSON.stringify({ symbol: "SOL_USDT", side: "LONG" }),
+    });
+    assert.equal(openRes.status, 200);
+    const snap = (await openRes.json()) as {
+      openPositionsWithMark: Array<{ symbol: string; side: string }>;
+    };
+    assert.equal(snap.openPositionsWithMark.length, 1);
+    assert.equal(snap.openPositionsWithMark[0]!.symbol, "SOL_USDT");
+    assert.equal(snap.openPositionsWithMark[0]!.side, "LONG");
+  } finally {
+    globalThis.fetch = realFetch;
     runner.shutdown();
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
