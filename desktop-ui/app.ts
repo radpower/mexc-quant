@@ -39,6 +39,12 @@ import {
 } from "./views/analytics.ts";
 import { collectSettingsPatch, renderSettingsHtml } from "./views/settings.ts";
 import { patchTelegramInPlace, renderTelegramHtml } from "./views/telegram.ts";
+import {
+  buildTradingViewUrl,
+  patchTradingViewInPlace,
+  renderTradingViewHtml,
+  resolveTvSymbol,
+} from "./views/tradingview.ts";
 
 function applyTheme(next: ThemeId): void {
   state.theme = next;
@@ -88,6 +94,7 @@ function mountAppShell(snap: CloudSnapshot): void {
           <button class="rail-btn" data-tab="dashboard" title="Dashboard">${ICONS.dashboard}</button>
           <button class="rail-btn" data-tab="positions" title="Posições &amp; Histórico">${ICONS.positions}</button>
           <button class="rail-btn" data-tab="simulator" title="Simulador de Risco">${SIM_ICON}</button>
+          <button class="rail-btn" data-tab="tradingview" title="TradingView">${TV_ICON}</button>
           <button class="rail-btn" data-tab="telegram" title="Telegram Bot">${ICONS.telegram}</button>
           <button class="rail-btn" data-tab="settings" title="Definições">${ICONS.settings}</button>
         </nav>
@@ -257,6 +264,7 @@ function renderActiveTab(
   if (state.activeTab === "dashboard") inner = renderDashboardHtml(snap, err);
   else if (state.activeTab === "positions") inner = renderPositionsHtml(snap);
   else if (state.activeTab === "simulator") inner = renderSimulatorHtml(snap);
+  else if (state.activeTab === "tradingview") inner = renderTradingViewHtml(state.tvSymbol, state.tvInterval);
   else if (state.activeTab === "telegram") inner = renderTelegramHtml(snap);
   else inner = renderSettingsHtml(snap);
 
@@ -310,6 +318,8 @@ function renderAll(forceTabRemount = false): void {
     if (!patchPositionsInPlace(snap)) renderActiveTab(snap, "none");
   } else if (state.activeTab === "simulator") {
     if (!patchSimulator(snap)) renderActiveTab(snap, "none");
+  } else if (state.activeTab === "tradingview") {
+    if (!patchTradingViewInPlace()) renderActiveTab(snap, "none");
   } else if (state.activeTab === "telegram") {
     if (!patchTelegramInPlace(snap)) renderActiveTab(snap, "none");
   }
@@ -400,6 +410,7 @@ installTooltips();
 window.setInterval(tickCountdown, 1000);
 
 const SIM_ICON = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3"/><path d="M1.5 14h5M9.5 8h5M17.5 16h5"/></svg>`;
+const TV_ICON = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 17l6-6 4 4 8-8"/><path d="M17 7h4v4"/></svg>`;
 
 document.addEventListener("pointermove", (e) => {
   const card = (e.target as HTMLElement | null)?.closest<HTMLElement>(".gauge-card, .market-card, .hero-chart-card");
@@ -507,7 +518,7 @@ document.addEventListener("click", async (e) => {
   }
 
   const el = rawTarget.closest<HTMLElement>(
-    "[data-tab],[data-action],[data-win],[data-close-symbol],[data-auth-mode],[data-copy],[data-chart-symbol]"
+    "[data-tab],[data-action],[data-win],[data-close-symbol],[data-auth-mode],[data-copy],[data-chart-symbol],[data-tv-symbol],[data-tv-interval]"
   );
   if (!el) return;
 
@@ -580,6 +591,24 @@ document.addEventListener("click", async (e) => {
     const chartSym = el.dataset.chartSymbol;
     if (chartSym && !el.dataset.action) {
       void openCandleModal(chartSym);
+      return;
+    }
+
+    const tvSym = el.dataset.tvSymbol;
+    const tvInt = el.dataset.tvInterval;
+    if (tvSym || tvInt) {
+      if (tvSym) state.tvSymbol = tvSym;
+      if (tvInt) state.tvInterval = tvInt;
+      document.querySelectorAll<HTMLElement>("[data-tv-symbol]").forEach((btn) => {
+        btn.classList.toggle("btn-primary", btn.dataset.tvSymbol === state.tvSymbol);
+      });
+      document.querySelectorAll<HTMLElement>("[data-tv-interval]").forEach((btn) => {
+        btn.classList.toggle("btn-primary", btn.dataset.tvInterval === state.tvInterval);
+      });
+      const badge = document.getElementById("tvActiveBadge");
+      if (badge) badge.textContent = resolveTvSymbol(state.tvSymbol).tvSymbol;
+      const frame = document.getElementById("tvFrame") as HTMLIFrameElement | null;
+      if (frame) frame.src = buildTradingViewUrl(state.tvSymbol, state.tvInterval);
       return;
     }
 
@@ -734,6 +763,15 @@ document.addEventListener("click", async (e) => {
         state.settingsDirty = false;
         showToast("Definições guardadas na Cloud!");
         renderAll(false);
+      } else if (action === "saveLocalApis") {
+        const keyVal = (document.getElementById("cfgMexcKey") as HTMLInputElement | null)?.value.trim() ?? "";
+        const secVal = (document.getElementById("cfgMexcSecret") as HTMLInputElement | null)?.value.trim() ?? "";
+        if (keyVal) localStorage.setItem("mexc-quant-mexc-api-key", keyVal);
+        else localStorage.removeItem("mexc-quant-mexc-api-key");
+        if (secVal) localStorage.setItem("mexc-quant-mexc-api-secret", secVal);
+        else localStorage.removeItem("mexc-quant-mexc-api-secret");
+        state.settingsDirty = false;
+        showToast("Chaves API guardadas localmente.");
       } else if (action === "exportCsv") {
         const res = await backend.exportCsv();
         showToast(res.message);

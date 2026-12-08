@@ -103,6 +103,7 @@ export class MultiProfileRunner {
     username: "quantum_mexc_bot",
     displayName: "MEXC Quant Bot",
   };
+  private lastBotInfoRefreshAt = 0;
   private readonly cloudApiPort: number;
   private readonly cloudPublicUrl: string;
   private cloudApi: CloudApiServer | null = null;
@@ -908,6 +909,17 @@ export class MultiProfileRunner {
     targets: ActiveProfileRuntime[],
     skipKlines: boolean
   ): Promise<void> {
+    if (
+      this.telegram.isEnabled() &&
+      (!this.telegramBotMeta.online || Date.now() - this.lastBotInfoRefreshAt >= 5 * 60_000)
+    ) {
+      const info = await this.telegram.getBotInfo(!this.telegramBotMeta.online);
+      if (info.online) {
+        this.telegramBotMeta = info;
+        this.lastBotInfoRefreshAt = Date.now();
+      }
+    }
+
     const allSymbols = new Set<string>();
     for (const rt of targets) {
       for (const s of rt.spec.symbols) allSymbols.add(s);
@@ -1098,6 +1110,9 @@ export class MultiProfileRunner {
 
     this.running = true;
     this.telegramBotMeta = await this.telegram.getBotInfo(true);
+    if (this.telegramBotMeta.online) {
+      this.lastBotInfoRefreshAt = Date.now();
+    }
     this.telegram.startPolling({
       isAuthorized: (chatId) => this.profilesByChat.has(chatId),
       onLinkCommand: async (chatId, code) => {

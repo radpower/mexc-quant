@@ -3,14 +3,22 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import type { FrontendAppState, PublicSessionInfo, UpdateState } from "./types.ts";
 
-export type TabId = "dashboard" | "positions" | "simulator" | "telegram" | "settings";
+export type TabId = "dashboard" | "positions" | "simulator" | "tradingview" | "telegram" | "settings";
 export type ThemeId = "obsidian" | "graphite" | "frost";
 
-export const TAB_ORDER: TabId[] = ["dashboard", "positions", "simulator", "telegram", "settings"];
+export const TAB_ORDER: TabId[] = [
+  "dashboard",
+  "positions",
+  "simulator",
+  "tradingview",
+  "telegram",
+  "settings",
+];
 export const TAB_TITLES: Record<TabId, string> = {
   dashboard: "Dashboard",
   positions: "Posições & Histórico",
   simulator: "Simulador de Risco",
+  tradingview: "TradingView",
   telegram: "Telegram Bot",
   settings: "Definições",
 };
@@ -48,6 +56,8 @@ export const state = {
     onConfirm: () => Promise<void>;
   } | null,
   lastPrices: new Map<string, number>(),
+  tvSymbol: "BTC_USDT",
+  tvInterval: "60",
 };
 
 export function resetSessionState(): void {

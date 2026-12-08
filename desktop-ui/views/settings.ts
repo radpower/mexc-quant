@@ -7,7 +7,19 @@ const SETTINGS_SYMBOLS = ["BTC_USDT", "ETH_USDT", "XAU_USDT", "NAS100_USDT"] as 
 
 export function renderSettingsHtml(snap: CloudSnapshot): string {
   const { config, strategies } = snap;
-  const ver = state.app?.updater.currentVersion || "2.0.0";
+  const ver = state.app?.updater.currentVersion || "2.2.0";
+  const serverUrl = state.app?.session.serverUrl || "http://35.211.75.202:8787";
+  const cloudOk = state.app?.cloudConnected ?? false;
+  const tg = snap.telegramBot;
+  const savedMexcKey = localStorage.getItem("mexc-quant-mexc-api-key") || "";
+  const savedMexcSecret = localStorage.getItem("mexc-quant-mexc-api-secret") || "";
+
+  const tgBadge =
+    tg?.online && tg?.linked
+      ? `<span class="badge badge-ok">Online &amp; Ligado</span>`
+      : tg?.online
+      ? `<span class="badge badge-warn">Online · Por ligar</span>`
+      : `<span class="badge badge-bad">Offline</span>`;
 
   const symChecks = SETTINGS_SYMBOLS.map((sym) => {
     const checked = config.symbols.includes(sym) ? "checked" : "";
@@ -95,6 +107,53 @@ export function renderSettingsHtml(snap: CloudSnapshot): string {
         <div style="margin-top:18px;padding-top:14px;border-top:1px solid var(--color-line);" class="btn-row">
           <button class="btn btn-danger" data-action="askResetPaper">Reiniciar Conta Paper</button>
           <button class="btn" data-action="logout">Terminar Sessão</button>
+        </div>
+      </div>
+
+      <div class="card" style="grid-column:1 / -1;">
+        <div class="card-header">
+          <div class="card-title">APIs, Servidor &amp; Integrações</div>
+          <span class="badge ${cloudOk ? "badge-ok" : "badge-warn"}">${
+    cloudOk ? "Cloud Conectada" : "A reconectar"
+  }</span>
+        </div>
+
+        <div class="field-row">
+          <div class="field">
+            <label>Servidor Cloud 24/7</label>
+            <div class="mono" style="padding:9px 12px;border-radius:10px;background:var(--color-panel);border:1px solid var(--color-line);font-size:12px;display:flex;align-items:center;gap:8px;">
+              <span class="status-dot ${cloudOk ? "ok" : "warn"}"></span>
+              <span class="selectable" style="overflow:hidden;text-overflow:ellipsis;">${esc(serverUrl)}</span>
+            </div>
+          </div>
+          <div class="field">
+            <label>Bot Telegram API</label>
+            <div style="padding:7px 12px;border-radius:10px;background:var(--color-panel);border:1px solid var(--color-line);display:flex;align-items:center;justify-content:space-between;gap:8px;">
+              <span class="mono" style="font-size:12px;">@${esc(tg?.username || "quantum_mexc_bot")}</span>
+              <div style="display:flex;align-items:center;gap:8px;">
+                ${tgBadge}
+                <button class="btn btn-sm" data-tab="telegram">Abrir</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="field-row" style="margin-top:4px;">
+          <div class="field">
+            <label for="cfgMexcKey">MEXC API Key <span class="text-faint">(opcional · modo Live futuro)</span></label>
+            <input id="cfgMexcKey" class="input mono" placeholder="mx0vgl..." value="${esc(savedMexcKey)}" autocomplete="off" />
+          </div>
+          <div class="field">
+            <label for="cfgMexcSecret">MEXC API Secret</label>
+            <input id="cfgMexcSecret" type="password" class="input mono" placeholder="••••••••••••" value="${esc(savedMexcSecret)}" autocomplete="off" />
+          </div>
+        </div>
+
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-top:8px;">
+          <span class="text-muted" style="font-size:12px;">
+            Em Paper Trading o bot já usa preços reais públicos da MEXC automaticamente. Chaves reais ficam guardadas apenas neste PC.
+          </span>
+          <button class="btn btn-sm" data-action="saveLocalApis">Guardar Chaves Localmente</button>
         </div>
       </div>
     </div>

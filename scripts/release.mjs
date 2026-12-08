@@ -36,11 +36,12 @@ function findNsisInstaller() {
   if (!existsSync(nsisDir)) {
     throw new Error(`NSIS output folder not found: ${nsisDir}`);
   }
-  const exe = readdirSync(nsisDir).find((f) => f.toLowerCase().endsWith('-setup.exe'));
-  if (!exe) {
+  const candidates = readdirSync(nsisDir).filter((f) => f.toLowerCase().endsWith('-setup.exe'));
+  const exact = candidates.find((f) => f.includes(`_${version}_`)) ?? candidates.at(-1);
+  if (!exact) {
     throw new Error(`No *-setup.exe found inside ${nsisDir}`);
   }
-  return resolve(nsisDir, exe);
+  return resolve(nsisDir, exact);
 }
 
 console.log(`=== MEXC Quant Tauri Release ${tag} ===`);
