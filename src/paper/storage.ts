@@ -138,6 +138,20 @@ export class PaperStorage {
       CREATE INDEX IF NOT EXISTS idx_equity_snapshots_ts ON equity_snapshots(timestamp);
     `);
 
+    for (const col of [
+      "t1_price REAL DEFAULT 0",
+      "t1_hit INTEGER DEFAULT 0",
+      "original_quantity REAL DEFAULT 0",
+      "partial_realized_pnl_usdt REAL DEFAULT 0",
+      "effective_taker_fee_rate REAL DEFAULT 0",
+    ]) {
+      try {
+        this.db.exec(`ALTER TABLE open_positions ADD COLUMN ${col}`);
+      } catch {
+        // column already exists
+      }
+    }
+
     const existing = this.db.prepare("SELECT id FROM bot_state WHERE id = 1").get();
     if (!existing) {
       this.db
@@ -288,6 +302,11 @@ export class PaperStorage {
       fundingPaidUsdt: Number(r.funding_paid_usdt),
       lastFundingTime: Number(r.last_funding_time),
       reason: String(r.reason),
+      t1Price: Number(r.t1_price ?? 0),
+      t1Hit: Number(r.t1_hit ?? 0) === 1,
+      originalQuantity: Number(r.original_quantity ?? 0) || Number(r.quantity),
+      partialRealizedPnlUsdt: Number(r.partial_realized_pnl_usdt ?? 0),
+      effectiveTakerFeeRate: Number(r.effective_taker_fee_rate ?? 0),
     }));
   }
 
@@ -297,9 +316,20 @@ export class PaperStorage {
         `INSERT INTO open_positions (
           id, symbol, side, strategy, entry_time, entry_price, quantity, notional,
           margin_used, leverage, stop_loss, take_profit, trailing_dist, best_price, initial_risk_usdt,
-          entry_fee_usdt, funding_paid_usdt, last_funding_time, reason
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          entry_fee_usdt, funding_paid_usdt, last_funding_time, reason,
+          t1_price, t1_hit, original_quantity, partial_realized_pnl_usdt, effective_taker_fee_rate
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(symbol) DO UPDATE SET
+          quantity = excluded.quantity,
+          notional = excluded.notional,
+          margin_used = excluded.margin_used,
+          entry_fee_usdt = excluded.entry_fee_usdt,
+          initial_risk_usdt = excluded.initial_risk_usdt,
+          t1_price = excluded.t1_price,
+          t1_hit = excluded.t1_hit,
+          original_quantity = excluded.original_quantity,
+          partial_realized_pnl_usdt = excluded.partial_realized_pnl_usdt,
+          effective_taker_fee_rate = excluded.effective_taker_fee_rate,
           funding_paid_usdt = excluded.funding_paid_usdt,
           last_funding_time = excluded.last_funding_time,
           stop_loss = excluded.stop_loss,
@@ -326,7 +356,12 @@ export class PaperStorage {
         pos.entryFeeUsdt,
         pos.fundingPaidUsdt,
         pos.lastFundingTime,
-        pos.reason
+        pos.reason,
+        pos.t1Price ?? 0,
+        pos.t1Hit ? 1 : 0,
+        pos.originalQuantity ?? pos.quantity,
+        pos.partialRealizedPnlUsdt ?? 0,
+        pos.effectiveTakerFeeRate ?? 0
       );
   }
 

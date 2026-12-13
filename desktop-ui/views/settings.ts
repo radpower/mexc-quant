@@ -1,8 +1,53 @@
-import { esc } from "../format.ts";
+import { esc, shortSym } from "../format.ts";
 import { alertsEnabled } from "../extras.ts";
 import { getLang, t } from "../i18n.ts";
 import { state } from "../state.ts";
 import type { CloudSnapshot } from "../types.ts";
+
+function buildLevWarnHtml(lev: number): { cls: string; text: string } | null {
+  if (lev > 15) return { cls: "lev-warn bad", text: t("set.levWarnRed") };
+  if (lev > 5) return { cls: "lev-warn warn", text: t("set.levWarnAmber") };
+  return null;
+}
+
+export function syncLeverageWarningUi(): void {
+  const inp = document.getElementById("cfgMaxLev") as HTMLInputElement | null;
+  const badge = document.getElementById("cfgLevWarn");
+  if (!inp || !badge) return;
+  const lev = Number(inp.value) || 1;
+  const warn = buildLevWarnHtml(lev);
+  if (!warn) {
+    badge.className = "lev-warn";
+    badge.textContent = "";
+    badge.hidden = true;
+  } else {
+    badge.className = warn.cls;
+    badge.textContent = warn.text;
+    badge.hidden = false;
+  }
+}
+
+export function applyFeePresetUi(
+  mode: "mexc_auto" | "conservative" | "manual",
+  snap?: CloudSnapshot | null
+): void {
+  const modeInp = document.getElementById("cfgFeeMode") as HTMLInputElement | null;
+  if (modeInp) modeInp.value = mode;
+  document.querySelectorAll<HTMLElement>("[data-fee-preset]").forEach((b) => {
+    b.classList.toggle("active", b.dataset.feePreset === mode);
+  });
+  const feeInp = document.getElementById("cfgFeePct") as HTMLInputElement | null;
+  const slipInp = document.getElementById("cfgSlipPct") as HTMLInputElement | null;
+  if (mode === "mexc_auto") {
+    const vals = Object.values(snap?.contractFees ?? {}).filter((v) => Number.isFinite(v) && v >= 0);
+    const avgFee = vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : 0.0002;
+    if (feeInp) feeInp.value = (avgFee * 100).toFixed(2);
+    if (slipInp) slipInp.value = "0.01";
+  } else if (mode === "conservative") {
+    if (feeInp) feeInp.value = "0.06";
+    if (slipInp) slipInp.value = "0.03";
+  }
+}
 
 const SETTINGS_SYMBOLS = ["BTC_USDT", "ETH_USDT", "SOL_USDT", "XAU_USDT", "NAS100_USDT", "SPX500_USDT"] as const;
 
@@ -56,6 +101,24 @@ export function renderSettingsHtml(snap: CloudSnapshot): string {
   const tg = snap.telegramBot;
   const savedMexcKey = localStorage.getItem("mexc-quant-mexc-api-key") || "";
   const savedMexcSecret = localStorage.getItem("mexc-quant-mexc-api-secret") || "";
+  const feeMode = config.risk.feeMode ?? "mexc_auto";
+  const sizingMode = config.risk.sizingMode ?? "fixed";
+  const lossCoolOff = config.risk.lossStreakCoolOff ?? true;
+  const coolOffMin = config.risk.coolOffMinutes ?? 45;
+  const symCooldownMin = config.risk.symbolCooldownMinutes ?? 15;
+  const maxCluster = config.risk.maxPositionsPerCluster ?? 1;
+  const levWarn = buildLevWarnHtml(config.risk.maxLeverage);
+
+  const contractEntries = Object.entries(snap.contractFees ?? {});
+  const liveFeeBadges = contractEntries.length
+    ? contractEntries
+        .map(
+          ([sym, fee]) =>
+            `<span class="badge mono">${esc(shortSym(sym))} ${(fee * 100).toFixed(2)}%</span>`
+        )
+        .join("")
+    : `<span class="text-faint" style="font-size:11px;">${esc(t("set.liveFeesNone"))}</span>`;
+
   const lang = getLang();
 
   const tgBadge =
@@ -99,16 +162,49 @@ export function renderSettingsHtml(snap: CloudSnapshot): string {
           <div class="field"><label for="cfgRiskPct">${esc(t("set.riskTrade"))}</label><input id="cfgRiskPct" type="number" step="0.1" min="0.1" max="5" class="input mono" value="${config.risk.riskPerTradePct}" /></div>
         </div>
         <div class="field-row">
-          <div class="field"><label for="cfgMaxLev">${esc(t("set.maxLev"))}</label><input id="cfgMaxLev" type="number" min="1" max="5" step="1" class="input mono" value="${config.risk.maxLeverage}" /></div>
-          <div class="field"><label for="cfgMaxPos">${esc(t("set.maxPos"))}</label><input id="cfgMaxPos" type="number" min="1" max="5" step="1" class="input mono" value="${config.risk.maxConcurrentPositions}" /></div>
+          <div class="field">
+            <label for="cfgMaxLev">${esc(t("set.maxLev"))}</label>
+            <input id="cfgMaxLev" type="number" min="1" max="50" step="1" class="input mono" value="${config.risk.maxLeverage}" />
+            <div id="cfgLevWarn" class="${levWarn ? levWarn.cls : "lev-warn"}" ${levWarn ? "" : "hidden"}>${levWarn ? esc(levWarn.text) : ""}</div>
+          </div>
+          <div class="field"><label for="cfgMaxPos">${esc(t("set.maxPos"))}</label><input id="cfgMaxPos" type="number" min="1" max="12" step="1" class="input mono" value="${config.risk.maxConcurrentPositions}" /></div>
+        </div>
+        <div class="field-row">
+          <div class="field"><label for="cfgMaxCluster">${esc(t("set.maxCluster"))}</label><input id="cfgMaxCluster" type="number" min="1" max="6" step="1" class="input mono" value="${maxCluster}" /></div>
+          <div class="field">
+            <label for="cfgSizingMode">${esc(t("set.sizingMode"))}</label>
+            <select id="cfgSizingMode" class="select">
+              <option value="fixed" ${sizingMode === "fixed" ? "selected" : ""}>${esc(t("set.sizing.fixed"))}</option>
+              <option value="vol_scaled" ${sizingMode === "vol_scaled" ? "selected" : ""}>${esc(t("set.sizing.vol_scaled"))}</option>
+              <option value="quarter_kelly" ${sizingMode === "quarter_kelly" ? "selected" : ""}>${esc(t("set.sizing.quarter_kelly"))}</option>
+            </select>
+          </div>
         </div>
         <div class="field-row">
           <div class="field"><label for="cfgThrottle">${esc(t("set.throttle"))}</label><input id="cfgThrottle" type="number" step="1" min="2" max="49" class="input mono" value="${config.risk.drawdownThrottlePct}" /></div>
           <div class="field"><label for="cfgKillDd">${esc(t("set.killDd"))}</label><input id="cfgKillDd" type="number" step="1" min="5" max="50" class="input mono" value="${config.risk.maxDrawdownKillPct}" /></div>
         </div>
-        <div class="field">
-          <label for="cfgDailyMaxLoss">${esc(t("set.dailyLoss"))} <span class="text-faint">(${esc(t("set.dailyLossHint"))})</span></label>
-          <input id="cfgDailyMaxLoss" type="number" step="0.5" min="0" max="25" class="input mono" value="${config.risk.dailyMaxLossPct ?? 0}" />
+        <div class="field-row">
+          <div class="field">
+            <label for="cfgDailyMaxLoss">${esc(t("set.dailyLoss"))} <span class="text-faint">(${esc(t("set.dailyLossHint"))})</span></label>
+            <input id="cfgDailyMaxLoss" type="number" step="0.5" min="0" max="25" class="input mono" value="${config.risk.dailyMaxLossPct ?? 0}" />
+          </div>
+          <div class="field">
+            <label for="cfgCoolOffMin">${esc(t("set.coolOffMin"))}</label>
+            <input id="cfgCoolOffMin" type="number" min="5" max="240" step="5" class="input mono" value="${coolOffMin}" />
+          </div>
+        </div>
+        <div class="field-row">
+          <div class="field">
+            <label for="cfgSymCooldownMin">${esc(t("set.symCooldownMin"))}</label>
+            <input id="cfgSymCooldownMin" type="number" min="0" max="180" step="5" class="input mono" value="${symCooldownMin}" />
+          </div>
+          <div class="field" style="justify-content:flex-end;">
+            <label class="check-row" style="margin-top:8px;">
+              <input id="cfgLossCoolOff" type="checkbox" ${lossCoolOff ? "checked" : ""} />
+              <span>${esc(t("set.lossCoolOff"))}</span>
+            </label>
+          </div>
         </div>
         <div class="field">
           <label>${esc(t("set.activeAssets"))}</label>
@@ -127,6 +223,16 @@ export function renderSettingsHtml(snap: CloudSnapshot): string {
         <div class="card-header">
           <div class="card-title">${esc(t("set.costsTitle"))}</div>
           <span id="settingsVersionBadge" class="badge mono">v${esc(ver)}</span>
+        </div>
+        <div class="field" style="margin-bottom:10px;">
+          <label>${esc(t("set.feePresetLabel"))}</label>
+          <input id="cfgFeeMode" type="hidden" value="${esc(feeMode)}" />
+          <div id="feePresetRow" class="feed-filters">
+            <button type="button" class="filter-chip ${feeMode === "mexc_auto" ? "active" : ""}" data-fee-preset="mexc_auto">${esc(t("set.feePreset.mexc_auto"))}</button>
+            <button type="button" class="filter-chip ${feeMode === "conservative" ? "active" : ""}" data-fee-preset="conservative">${esc(t("set.feePreset.conservative"))}</button>
+            <button type="button" class="filter-chip ${feeMode === "manual" ? "active" : ""}" data-fee-preset="manual">${esc(t("set.feePreset.manual"))}</button>
+          </div>
+          <div class="fee-live-row">${liveFeeBadges}</div>
         </div>
         <div class="field-row">
           <div class="field"><label for="cfgFeePct">${esc(t("set.takerFee"))}</label><input id="cfgFeePct" type="number" step="0.01" min="0" max="1" class="input mono" value="${(config.risk.takerFeeRate * 100).toFixed(2)}" /></div>
@@ -253,15 +359,21 @@ export function collectSettingsPatch(): {
       risk: {
         initialCapital: Math.min(1_000_000, Math.max(100, numVal("cfgCapital", 1000))),
         riskPerTradePct: Math.min(5, Math.max(0.1, numVal("cfgRiskPct", 1.0))),
-        maxLeverage: Math.min(5, Math.max(1, Math.floor(numVal("cfgMaxLev", 3)))),
-        maxConcurrentPositions: Math.min(5, Math.max(1, Math.floor(numVal("cfgMaxPos", 3)))),
+        maxLeverage: Math.min(50, Math.max(1, Math.floor(numVal("cfgMaxLev", 3)))),
+        maxConcurrentPositions: Math.min(12, Math.max(1, Math.floor(numVal("cfgMaxPos", 3)))),
+        maxPositionsPerCluster: Math.min(6, Math.max(1, Math.floor(numVal("cfgMaxCluster", 1)))),
         drawdownThrottlePct: Math.max(2, throttle),
         maxDrawdownKillPct: Math.min(50, Math.max(5, killDd)),
         dailyMaxLossPct: Math.min(25, Math.max(0, numVal("cfgDailyMaxLoss", 0))),
-        takerFeeRate: Math.max(0, numVal("cfgFeePct", 0.06)) / 100,
-        slippageRate: Math.max(0, numVal("cfgSlipPct", 0.03)) / 100,
+        takerFeeRate: Math.max(0, numVal("cfgFeePct", 0.02)) / 100,
+        slippageRate: Math.max(0, numVal("cfgSlipPct", 0.01)) / 100,
         maxAllowedSpreadPct: Math.max(0.01, numVal("cfgSpreadPct", 0.15)),
         tradfiWeekendFilter: checked("cfgTradfiFilter"),
+        feeMode: (val("cfgFeeMode") as "mexc_auto" | "conservative" | "manual") || "mexc_auto",
+        sizingMode: (val("cfgSizingMode") as "fixed" | "vol_scaled" | "quarter_kelly") || "fixed",
+        lossStreakCoolOff: checked("cfgLossCoolOff"),
+        coolOffMinutes: Math.min(240, Math.max(5, Math.floor(numVal("cfgCoolOffMin", 45)))),
+        symbolCooldownMinutes: Math.min(180, Math.max(0, Math.floor(numVal("cfgSymCooldownMin", 15)))),
       },
     },
   };

@@ -1,13 +1,15 @@
 import { calculateUnrealizedPnl } from "../engine/riskManager.ts";
 import type { LiveTicker } from "../exchange/mexcPublic.ts";
-import type { PaperStats } from "./paperBroker.ts";
+import type { ScoredNewsItem } from "../news/newsService.ts";
 import { isEntrySessionAllowed } from "../strategies/base.ts";
+import { listPrimaryStrategies } from "../strategies/index.ts";
 import {
   escapeHtml,
   type InlineKeyboard,
   type TelegramView,
 } from "../telegram/bot.ts";
-import type { ClosedTrade, Position, RiskConfig } from "../types.ts";
+import type { ClosedTrade, DeskReport, Position, RiskConfig } from "../types.ts";
+import type { PaperStats } from "./paperBroker.ts";
 
 export function fmtMoney(v: number, signed = false): string {
   const s = signed && v > 0 ? "+" : "";
@@ -47,6 +49,7 @@ export function exitLabel(reason: ClosedTrade["exitReason"]): string {
 
 export interface TelegramProfileViewContext {
   profileLabel?: string;
+  strategyName?: string;
   includeDesktopKeyButton?: boolean;
   stats: PaperStats;
   risk: RiskConfig;
@@ -56,7 +59,9 @@ export interface TelegramProfileViewContext {
   recentTrades: ClosedTrade[];
 }
 
-export function buildMainKeyboard(ctx: Pick<TelegramProfileViewContext, "stats" | "includeDesktopKeyButton">): InlineKeyboard {
+export function buildMainKeyboard(
+  ctx: Pick<TelegramProfileViewContext, "stats" | "includeDesktopKeyButton">
+): InlineKeyboard {
   const toggleBtn =
     ctx.stats.paused || ctx.stats.killSwitch
       ? { text: "▶️ Retomar", callback_data: "resume" }
@@ -66,20 +71,31 @@ export function buildMainKeyboard(ctx: Pick<TelegramProfileViewContext, "stats" 
     [
       { text: "📊 Estado", callback_data: "status" },
       { text: "📡 Mercados", callback_data: "markets" },
+      { text: "📈 Gráficos", callback_data: "chart" },
     ],
     [
       { text: `📂 Posições (${ctx.stats.openPositions.length})`, callback_data: "positions" },
       { text: "💰 Lucro", callback_data: "pnl" },
+      { text: "🧠 Quant Desk", callback_data: "desk" },
     ],
     [
+      { text: "📰 Notícias", callback_data: "news" },
+      { text: "⚙️ Estratégia", callback_data: "strategy" },
+      { text: "🛡️ Risco", callback_data: "risk" },
+    ],
+    [
+      { text: "⚡ Trade", callback_data: "trade_menu" },
       { text: "📜 Histórico", callback_data: "history" },
       { text: "📎 CSV", callback_data: "export" },
     ],
   ];
 
   if (ctx.includeDesktopKeyButton) {
-    rows.push([{ text: "🖥️ App PC", callback_data: "desktop_key" }, toggleBtn]);
-    rows.push([{ text: "🚨 Emergência", callback_data: "kill_ask" }]);
+    rows.push([
+      { text: "🖥️ App PC", callback_data: "desktop_key" },
+      toggleBtn,
+      { text: "🚨 Emergência", callback_data: "kill_ask" },
+    ]);
   } else {
     rows.push([toggleBtn, { text: "🚨 Emergência", callback_data: "kill_ask" }]);
   }
@@ -101,15 +117,20 @@ export function buildStatusView(ctx: TelegramProfileViewContext): TelegramView {
     ? `<b>MEXC Quant · ${escapeHtml(profileLabel)}</b> · ${statusTag}`
     : `<b>MEXC Quant</b> · ${statusTag}`;
 
+  const lines = [
+    title,
+    ``,
+    `Saldo: <b>${fmtMoney(stats.equity)}</b> (${fmtPct(stats.netReturnPct)})`,
+    `Drawdown: <b>${stats.drawdownPct.toFixed(2)}%</b> de ${risk.maxDrawdownKillPct}%`,
+    `Posições: <b>${stats.openPositions.length}</b> de ${risk.maxConcurrentPositions} abertas`,
+    `Validação: <b>Dia ${Math.floor(stats.daysRunning)}</b> de 90`,
+  ];
+  if (ctx.strategyName) {
+    lines.push(`Estratégia: <code>${escapeHtml(ctx.strategyName)}</code>`);
+  }
+
   return {
-    text: [
-      title,
-      ``,
-      `Saldo: <b>${fmtMoney(stats.equity)}</b> (${fmtPct(stats.netReturnPct)})`,
-      `Drawdown: <b>${stats.drawdownPct.toFixed(2)}%</b> de ${risk.maxDrawdownKillPct}%`,
-      `Posições: <b>${stats.openPositions.length}</b> de ${risk.maxConcurrentPositions} abertas`,
-      `Validação: <b>Dia ${Math.floor(stats.daysRunning)}</b> de 90`,
-    ].join("\n"),
+    text: lines.join("\n"),
     keyboard: buildMainKeyboard(ctx),
   };
 }
@@ -170,14 +191,30 @@ export function buildPositionsView(ctx: TelegramProfileViewContext): TelegramVie
     const secured =
       (p.side === "LONG" && p.stopLoss >= p.entryPrice) ||
       (p.side === "SHORT" && p.stopLoss <= p.entryPrice);
+    const t1Tag = p.t1Hit
+      ? " · ✅ T1 fechado (50%)"
+      : p.t1Price && p.t1Price > 0
+      ? ` · T1: ${fmtPrice(p.t1Price)}`
+      : "";
 
     return [
       `${dot} <b>${escapeHtml(shortSym(p.symbol))}</b> · ${p.side} (${p.leverage}x)`,
       `${fmtPrice(p.entryPrice)} → ${fmtPrice(mark)} (${fmtPct(movePct)})`,
       `PnL: <b>${fmtMoney(upnl, true)}</b>`,
-      `Stop: ${fmtPrice(p.stopLoss)}${secured ? " · 🛡️ Protegido" : " · Trailing"}`,
+      `Stop: ${fmtPrice(p.stopLoss)}${secured ? " · 🛡️ Protegido" : " · Trailing"}${t1Tag}`,
     ].join("\n");
   });
+
+  const closeRows: InlineKeyboard = positions.map((p) => [
+    {
+      text: `❌ Fechar ${shortSym(p.symbol)}`,
+      callback_data: `close_pos:${p.symbol}`,
+    },
+    {
+      text: `📈 Gráfico ${shortSym(p.symbol)}`,
+      callback_data: `chart:${p.symbol}`,
+    },
+  ]);
 
   return {
     text: [
@@ -185,7 +222,7 @@ export function buildPositionsView(ctx: TelegramProfileViewContext): TelegramVie
       ``,
       blocks.join("\n\n"),
     ].join("\n"),
-    keyboard: buildMainKeyboard(ctx),
+    keyboard: [...closeRows, ...buildMainKeyboard(ctx)],
   };
 }
 
@@ -236,6 +273,314 @@ export function buildHistoryView(ctx: TelegramProfileViewContext): TelegramView 
   };
 }
 
+export function buildChartMenuView(ctx: TelegramProfileViewContext): TelegramView {
+  const labelSuffix = ctx.profileLabel ? ` · ${escapeHtml(ctx.profileLabel)}` : "";
+  const keyboard: InlineKeyboard = [
+    [{ text: "📊 Curva de Equity (PNG)", callback_data: "chart:equity" }],
+  ];
+
+  const symButtons = ctx.symbols.map((sym) => ({
+    text: `📈 ${shortSym(sym)}`,
+    callback_data: `chart:${sym}`,
+  }));
+  for (let i = 0; i < symButtons.length; i += 3) {
+    keyboard.push(symButtons.slice(i, i + 3));
+  }
+  keyboard.push([
+    { text: "🧠 Quant Desk", callback_data: "desk" },
+    { text: "⬅️ Menu", callback_data: "status" },
+  ]);
+
+  return {
+    text: [
+      `<b>📈 Gráficos${labelSuffix}</b>`,
+      ``,
+      `Escolhe um gráfico para gerar em alta definição (PNG):`,
+      `• <b>Equity</b>: evolução da conta, peak e KPIs`,
+      `• <b>Velas 1H</b>: candlesticks + EMA20 + níveis Entrada / SL / T1 / TP`,
+    ].join("\n"),
+    keyboard,
+  };
+}
+
+export function buildStrategyMenuView(
+  ctx: TelegramProfileViewContext & {
+    strategies?: Array<{ name: string; description: string; timeframe?: string }>;
+  }
+): TelegramView {
+  const labelSuffix = ctx.profileLabel ? ` · ${escapeHtml(ctx.profileLabel)}` : "";
+  const available = ctx.strategies ?? listPrimaryStrategies();
+  const active = ctx.strategyName || "";
+
+  const lines = available.map((s) => {
+    const isActive = s.name === active;
+    const tf = s.timeframe ? ` [${s.timeframe}]` : "";
+    return `${isActive ? "✅" : "•"} <code>${escapeHtml(s.name)}</code>${escapeHtml(tf)}`;
+  });
+
+  const keyboard: InlineKeyboard = [];
+  for (let i = 0; i < available.length; i += 2) {
+    const row = available.slice(i, i + 2).map((s) => ({
+      text: `${s.name === active ? "✅ " : ""}${s.name}`,
+      callback_data: `set_strategy:${s.name}`,
+    }));
+    keyboard.push(row);
+  }
+  keyboard.push([
+    { text: "🛡️ Risco", callback_data: "risk" },
+    { text: "⬅️ Menu", callback_data: "status" },
+  ]);
+
+  return {
+    text: [
+      `<b>⚙️ Estratégia${labelSuffix}</b>`,
+      ``,
+      `Ativa: <b><code>${escapeHtml(active || "—")}</code></b>`,
+      ``,
+      ...lines,
+    ].join("\n"),
+    keyboard,
+  };
+}
+
+export function buildRiskMenuView(ctx: TelegramProfileViewContext): TelegramView {
+  const { risk, profileLabel } = ctx;
+  const labelSuffix = profileLabel ? ` · ${escapeHtml(profileLabel)}` : "";
+  const feeMode = risk.feeMode ?? "mexc_auto";
+  const sizingMode = risk.sizingMode ?? "fixed";
+  const coolOffOn = risk.lossStreakCoolOff ?? true;
+
+  return {
+    text: [
+      `<b>🛡️ Gestão de Risco${labelSuffix}</b>`,
+      ``,
+      `Risco por trade: <b>${risk.riskPerTradePct}%</b>`,
+      `Alavancagem máx.: <b>${risk.maxLeverage}x</b>`,
+      `Posições máx.: <b>${risk.maxConcurrentPositions}</b> (Cluster: ${risk.maxPositionsPerCluster ?? 1})`,
+      `Modo Taxas: <b>${escapeHtml(feeMode)}</b> (${(risk.takerFeeRate * 100).toFixed(3)}%)`,
+      `Sizing: <b>${escapeHtml(sizingMode)}</b>`,
+      `Cool-off perdas: <b>${coolOffOn ? "Ativo" : "Desligado"}</b> (${risk.maxConsecutiveLosses ?? 3} perdas → ${risk.coolOffMinutes ?? 45}m)`,
+      `Kill-Switch DD: <b>-${risk.maxDrawdownKillPct}%</b>`,
+    ].join("\n"),
+    keyboard: [
+      [
+        { text: "Risco 0.5%", callback_data: "set_risk:riskPct:0.5" },
+        { text: "Risco 1.0%", callback_data: "set_risk:riskPct:1" },
+        { text: "Risco 2.0%", callback_data: "set_risk:riskPct:2" },
+      ],
+      [
+        { text: "Lev 3x", callback_data: "set_risk:lev:3" },
+        { text: "Lev 5x", callback_data: "set_risk:lev:5" },
+        { text: "Lev 10x", callback_data: "set_risk:lev:10" },
+        { text: "Lev 20x", callback_data: "set_risk:lev:20" },
+      ],
+      [
+        { text: "Taxas: MEXC Auto", callback_data: "set_risk:feeMode:mexc_auto" },
+        { text: "Taxas: Conservador", callback_data: "set_risk:feeMode:conservative" },
+      ],
+      [
+        { text: "Sizing: Fixed", callback_data: "set_risk:sizing:fixed" },
+        { text: "Vol Scaled", callback_data: "set_risk:sizing:vol_scaled" },
+        { text: "1/4 Kelly", callback_data: "set_risk:sizing:quarter_kelly" },
+      ],
+      [
+        {
+          text: coolOffOn ? "🧊 Cool-Off: ON" : "🔥 Cool-Off: OFF",
+          callback_data: "set_risk:cooloff:toggle",
+        },
+        { text: "⬅️ Menu", callback_data: "status" },
+      ],
+    ],
+  };
+}
+
+export function buildTradeMenuView(ctx: TelegramProfileViewContext): TelegramView {
+  const labelSuffix = ctx.profileLabel ? ` · ${escapeHtml(ctx.profileLabel)}` : "";
+  const openBySym = new Map(ctx.stats.openPositions.map((p) => [p.symbol, p]));
+
+  const lines = ctx.symbols.map((sym) => {
+    const t = ctx.latestTickers.get(sym);
+    const px = t ? fmtPrice(t.lastPrice) : "—";
+    const pos = openBySym.get(sym);
+    const tag = pos ? ` · <b>${pos.side} aberto</b>` : "";
+    return `• <b>${escapeHtml(shortSym(sym))}</b>: ${px}${tag}`;
+  });
+
+  const keyboard: InlineKeyboard = ctx.symbols.map((sym) => {
+    const pos = openBySym.get(sym);
+    if (pos) {
+      return [
+        { text: `❌ Fechar ${shortSym(sym)}`, callback_data: `close_pos:${sym}` },
+        { text: `📈 ${shortSym(sym)}`, callback_data: `chart:${sym}` },
+      ];
+    }
+    return [
+      { text: `🟢 Long ${shortSym(sym)}`, callback_data: `trade_open:${sym}:LONG` },
+      { text: `🔴 Short ${shortSym(sym)}`, callback_data: `trade_open:${sym}:SHORT` },
+      { text: `📈`, callback_data: `chart:${sym}` },
+    ];
+  });
+
+  keyboard.push([
+    { text: `📂 Posições (${ctx.stats.openPositions.length})`, callback_data: "positions" },
+    { text: "🧠 Quant Desk", callback_data: "desk" },
+    { text: "⬅️ Menu", callback_data: "status" },
+  ]);
+
+  return {
+    text: [
+      `<b>⚡ Trade Rápido (Paper)${labelSuffix}</b>`,
+      ``,
+      `Executa ordem manual ao preço atual com SL/TP automáticos (ATR + Leis de Risco):`,
+      ``,
+      ...lines,
+    ].join("\n"),
+    keyboard,
+  };
+}
+
+function verdictBadge(verdict: DeskReport["verdict"]): string {
+  switch (verdict) {
+    case "GO":
+      return "🟢 GO";
+    case "GO_SMALLER":
+      return "🟡 GO SMALLER";
+    case "NO_GO":
+      return "🔴 NO GO";
+  }
+}
+
+export function buildDeskView(
+  input: DeskReport | DeskReport[],
+  options?: { profileLabel?: string; selectedSymbol?: string }
+): TelegramView {
+  const reports = Array.isArray(input) ? input : [input];
+  const labelSuffix = options?.profileLabel ? ` · ${escapeHtml(options.profileLabel)}` : "";
+
+  if (reports.length === 0) {
+    return {
+      text: [
+        `<b>🧠 Quant Desk${labelSuffix}</b>`,
+        ``,
+        `Sem dados de mercado suficientes para análise neste momento.`,
+      ].join("\n"),
+      keyboard: [
+        [
+          { text: "🔄 Atualizar", callback_data: "desk" },
+          { text: "⬅️ Menu", callback_data: "status" },
+        ],
+      ],
+    };
+  }
+
+  const featured =
+    (options?.selectedSymbol
+      ? reports.find((r) => r.symbol.toUpperCase() === options.selectedSymbol?.toUpperCase())
+      : undefined) ?? reports[0]!;
+
+  const summaryLines = reports.map((r) => {
+    const marker = r.symbol === featured.symbol ? "▸ " : "";
+    return `${marker}<b>${escapeHtml(shortSym(r.symbol))}</b> · ${verdictBadge(r.verdict)} (${r.confidence}%) · ${escapeHtml(r.regime)} · ADX ${r.adx.toFixed(0)}`;
+  });
+
+  const bullBlock =
+    featured.bullPoints.length > 0
+      ? featured.bullPoints.slice(0, 3).map((b) => `  + ${escapeHtml(b)}`).join("\n")
+      : `  + Sem sinais bull relevantes`;
+  const bearBlock =
+    featured.bearPoints.length > 0
+      ? featured.bearPoints.slice(0, 3).map((b) => `  - ${escapeHtml(b)}`).join("\n")
+      : `  - Sem sinais bear relevantes`;
+
+  const keyboard: InlineKeyboard = [];
+  const symBtns = reports.map((r) => ({
+    text: `${r.symbol === featured.symbol ? "▸ " : ""}${shortSym(r.symbol)}`,
+    callback_data: `desk:${r.symbol}`,
+  }));
+  for (let i = 0; i < symBtns.length; i += 3) {
+    keyboard.push(symBtns.slice(i, i + 3));
+  }
+  keyboard.push([
+    { text: `📈 Gráfico ${shortSym(featured.symbol)}`, callback_data: `chart:${featured.symbol}` },
+    { text: "🔄 Atualizar", callback_data: `desk:${featured.symbol}` },
+    { text: "⬅️ Menu", callback_data: "status" },
+  ]);
+
+  return {
+    text: [
+      `<b>🧠 Quant Desk — Bull vs Bear${labelSuffix}</b>`,
+      ``,
+      ...summaryLines,
+      ``,
+      `<b>Foco: ${escapeHtml(shortSym(featured.symbol))}</b> · ${verdictBadge(featured.verdict)}`,
+      `Preço: <b>${fmtPrice(featured.price)}</b> · Regime: <b>${escapeHtml(featured.regime)}</b> (${escapeHtml(featured.trendDir)}, ADX ${featured.adx.toFixed(1)})`,
+      `Plano: Entrada ${fmtPrice(featured.entry)} | SL ${fmtPrice(featured.stopLoss)} | T1 ${fmtPrice(featured.target1)} | T2 ${fmtPrice(featured.target2)} (R:R ${featured.rrRatio.toFixed(2)})`,
+      ``,
+      `<b>🐂 Bull:</b>`,
+      bullBlock,
+      `<b>🐻 Bear:</b>`,
+      bearBlock,
+      ``,
+      `<b>⚖️ Juiz:</b> ${escapeHtml(featured.judgeNote)}`,
+    ].join("\n"),
+    keyboard,
+  };
+}
+
+export function buildNewsView(
+  items: ScoredNewsItem[],
+  options?: { profileLabel?: string; updatedAt?: number }
+): TelegramView {
+  const labelSuffix = options?.profileLabel ? ` · ${escapeHtml(options.profileLabel)}` : "";
+  const top = items.slice(0, 8);
+  const updatedStr = options?.updatedAt
+    ? new Date(options.updatedAt).toISOString().slice(11, 16) + " UTC"
+    : "agora";
+
+  if (top.length === 0) {
+    return {
+      text: [
+        `<b>📰 Notícias${labelSuffix}</b>`,
+        ``,
+        `Sem notícias disponíveis neste momento. Tenta atualizar dentro de momentos.`,
+      ].join("\n"),
+      keyboard: [
+        [
+          { text: "🔄 Atualizar", callback_data: "news" },
+          { text: "⬅️ Menu", callback_data: "status" },
+        ],
+      ],
+    };
+  }
+
+  const now = Date.now();
+  const blocks = top.map((item) => {
+    const icon = item.impact === "high" ? "🔴" : item.impact === "relevant" ? "🟡" : "⚪";
+    const ageMin = Math.max(1, Math.round((now - item.publishedAt) / 60_000));
+    const ageLabel = ageMin >= 60 ? `${Math.round(ageMin / 60)}h` : `${ageMin}m`;
+    const safeTitle = escapeHtml(item.title);
+    const headline = /^https?:\/\//i.test(item.url)
+      ? `<a href="${escapeHtml(item.url)}">${safeTitle}</a>`
+      : safeTitle;
+    return `${icon} ${headline}\n<i>${escapeHtml(item.source)} · ${ageLabel} · ${escapeHtml(item.reasonTag)}</i>`;
+  });
+
+  return {
+    text: [
+      `<b>📰 Notícias Relevantes${labelSuffix}</b> <i>(${updatedStr})</i>`,
+      ``,
+      ...blocks,
+    ].join("\n\n"),
+    keyboard: [
+      [
+        { text: "🔄 Atualizar Notícias", callback_data: "news" },
+        { text: "🧠 Quant Desk", callback_data: "desk" },
+      ],
+      [{ text: "⬅️ Menu", callback_data: "status" }],
+    ],
+  };
+}
+
 export function formatOpenAlert(p: Position, profileLabel?: string): TelegramView {
   const isLong = p.side === "LONG";
   const baseTitle = isLong
@@ -256,6 +601,7 @@ export function formatOpenAlert(p: Position, profileLabel?: string): TelegramVie
     keyboard: [
       [
         { text: "📂 Ver Posições", callback_data: "positions" },
+        { text: "📈 Gráfico", callback_data: `chart:${p.symbol}` },
         { text: "📊 Estado", callback_data: "status" },
       ],
     ],

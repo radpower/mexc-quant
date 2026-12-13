@@ -19,11 +19,17 @@ export const DEFAULT_RISK_CONFIG = {
   maxPositionsPerCluster: 1,
   drawdownThrottlePct: 15.0,
   maxDrawdownKillPct: 20.0,
-  takerFeeRate: 0.0006,
-  slippageRate: 0.0003,
+  takerFeeRate: 0.0002,
+  slippageRate: 0.0001,
   defaultFundingRate8h: 0.0001,
   tradfiWeekendFilter: true,
   maxAllowedSpreadPct: 0.15,
+  feeMode: "mexc_auto" as "mexc_auto" | "conservative" | "manual",
+  lossStreakCoolOff: true,
+  maxConsecutiveLosses: 3,
+  coolOffMinutes: 45,
+  symbolCooldownMinutes: 15,
+  sizingMode: "fixed" as "fixed" | "vol_scaled" | "quarter_kelly",
 };
 
 const TRADFI_PREFIXES = ["XAU", "XAG", "NAS100", "SPX500", "US30", "UK100", "OIL", "EUR", "GBP", "JPY"];
@@ -100,7 +106,7 @@ export function loadConfig(envFilePath = ".env"): BotConfig {
   const modeRaw = (get("BOT_MODE") || "paper").toLowerCase();
   const mode = modeRaw === "live" ? "live" : "paper";
 
-  const maxLeverage = Math.min(Math.max(num(get("MAX_LEVERAGE"), 3), 1), 10);
+  const maxLeverage = Math.min(Math.max(num(get("MAX_LEVERAGE"), 3), 1), 50);
 
   return {
     instanceName: get("BOT_INSTANCE_NAME") || "friend-paper",
@@ -126,6 +132,12 @@ export function loadConfig(envFilePath = ".env"): BotConfig {
       defaultFundingRate8h: num(get("DEFAULT_FUNDING_RATE_8H"), DEFAULT_RISK_CONFIG.defaultFundingRate8h),
       tradfiWeekendFilter: bool(get("TRADFI_WEEKEND_FILTER"), DEFAULT_RISK_CONFIG.tradfiWeekendFilter),
       maxAllowedSpreadPct: num(get("MAX_ALLOWED_SPREAD_PCT"), DEFAULT_RISK_CONFIG.maxAllowedSpreadPct),
+      feeMode: DEFAULT_RISK_CONFIG.feeMode,
+      lossStreakCoolOff: DEFAULT_RISK_CONFIG.lossStreakCoolOff,
+      maxConsecutiveLosses: DEFAULT_RISK_CONFIG.maxConsecutiveLosses,
+      coolOffMinutes: DEFAULT_RISK_CONFIG.coolOffMinutes,
+      symbolCooldownMinutes: DEFAULT_RISK_CONFIG.symbolCooldownMinutes,
+      sizingMode: DEFAULT_RISK_CONFIG.sizingMode,
     },
     telegramBotToken: get("TELEGRAM_BOT_TOKEN") || "",
     telegramChatId: get("TELEGRAM_CHAT_ID") || "",

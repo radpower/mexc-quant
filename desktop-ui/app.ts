@@ -30,7 +30,7 @@ import {
   renderSplashOverlay,
   syncAuthShellUi,
 } from "./views/auth.ts";
-import { patchDashboardInPlace, renderDashboardHtml } from "./views/dashboard.ts";
+import { patchDashboardInPlace, patchDeskCard, renderDashboardHtml } from "./views/dashboard.ts";
 import { patchPositionsInPlace, renderPositionsHtml } from "./views/positions.ts";
 import {
   patchBacktestCard,
@@ -39,11 +39,18 @@ import {
   resetSimSliders,
   simParams,
 } from "./views/analytics.ts";
+import {
+  patchGlossaryList,
+  renderGlossaryHtml,
+  type GlossaryCat,
+} from "./views/glossary.ts";
 import { patchNewsInPlace, renderNewsHtml } from "./views/news.ts";
 import {
+  applyFeePresetUi,
   collectSettingsPatch,
   patchPreflightBox,
   renderSettingsHtml,
+  syncLeverageWarningUi,
 } from "./views/settings.ts";
 import { patchTelegramInPlace, renderTelegramHtml } from "./views/telegram.ts";
 import {
@@ -117,6 +124,7 @@ function mountAppShell(snap: CloudSnapshot): void {
           <button class="rail-btn" data-tab="tradingview" title="${esc(getTabTitle("tradingview"))} (5)">${TV_ICON}</button>
           <button class="rail-btn" data-tab="telegram" title="${esc(getTabTitle("telegram"))} (6)">${ICONS.telegram}</button>
           <button class="rail-btn" data-tab="settings" title="${esc(getTabTitle("settings"))} (7)">${ICONS.settings}</button>
+          <button class="rail-btn" data-tab="glossary" title="${esc(getTabTitle("glossary"))} (8)">${ICONS.book}</button>
         </nav>
 
         <div class="rail-footer">
@@ -298,6 +306,7 @@ function renderActiveTab(
   else if (state.activeTab === "news") inner = renderNewsHtml(snap);
   else if (state.activeTab === "tradingview") inner = renderTradingViewHtml(state.tvSymbol, state.tvInterval);
   else if (state.activeTab === "telegram") inner = renderTelegramHtml(snap);
+  else if (state.activeTab === "glossary") inner = renderGlossaryHtml();
   else inner = renderSettingsHtml(snap);
 
   const animCls =
@@ -345,6 +354,24 @@ async function loadNewsFeed(forceRefresh: boolean): Promise<void> {
     if (state.activeTab === "news" && state.app?.snapshot) {
       patchNewsInPlace(state.app.snapshot);
     }
+  }
+}
+
+async function loadDeskReports(): Promise<void> {
+  if (state.deskLoading) return;
+  state.deskLoading = true;
+  state.deskError = null;
+  if (state.activeTab === "dashboard") patchDeskCard();
+  try {
+    const res = await backend.desk();
+    state.deskReports = res.reports ?? [];
+    state.deskUpdatedAt = res.updatedAt || Date.now();
+  } catch (err) {
+    state.deskError = err instanceof Error ? err.message : String(err);
+    showToast(t("common.error", { msg: state.deskError }));
+  } finally {
+    state.deskLoading = false;
+    if (state.activeTab === "dashboard") patchDeskCard();
   }
 }
 
@@ -552,6 +579,17 @@ document.addEventListener("input", (e) => {
     showToast(on ? t("set.alertsOn") : t("set.alertsOff"));
     return;
   }
+  if (target.matches("[data-glossary-search]")) {
+    state.glossaryQuery = (target as HTMLInputElement).value;
+    patchGlossaryList();
+    return;
+  }
+  if (target.id === "cfgMaxLev") {
+    syncLeverageWarningUi();
+  }
+  if (target.id === "cfgFeePct" || target.id === "cfgSlipPct") {
+    applyFeePresetUi("manual", state.app?.snapshot);
+  }
   if (state.activeTab === "settings" && target.closest("#viewport")) {
     state.settingsDirty = true;
   }
@@ -678,7 +716,7 @@ document.addEventListener("click", async (e) => {
   }
 
   const el = rawTarget.closest<HTMLElement>(
-    "[data-tab],[data-action],[data-win],[data-close-symbol],[data-auth-mode],[data-copy],[data-chart-symbol],[data-tv-symbol],[data-tv-interval],[data-tg-cb],[data-feed-filter],[data-news-filter],[data-open-url],[data-bt-days],[data-delete-alert],[data-edit-note],[data-set-lang]"
+    "[data-tab],[data-action],[data-win],[data-close-symbol],[data-auth-mode],[data-copy],[data-chart-symbol],[data-tv-symbol],[data-tv-interval],[data-tg-cb],[data-feed-filter],[data-news-filter],[data-open-url],[data-bt-days],[data-delete-alert],[data-edit-note],[data-set-lang],[data-fee-preset],[data-glossary-cat]"
   );
   if (!el) return;
 
@@ -693,6 +731,20 @@ document.addEventListener("click", async (e) => {
     const openUrl = el.dataset.openUrl;
     if (openUrl) {
       await backend.openExternalUrl(openUrl);
+      return;
+    }
+
+    const feePreset = el.dataset.feePreset as "mexc_auto" | "conservative" | "manual" | undefined;
+    if (feePreset) {
+      applyFeePresetUi(feePreset, state.app?.snapshot);
+      state.settingsDirty = true;
+      return;
+    }
+
+    const glossaryCat = el.dataset.glossaryCat as ("all" | GlossaryCat) | undefined;
+    if (glossaryCat) {
+      state.glossaryCat = glossaryCat;
+      patchGlossaryList();
       return;
     }
 
@@ -903,6 +955,10 @@ document.addEventListener("click", async (e) => {
     }
     if (action === "refreshNews") {
       await loadNewsFeed(true);
+      return;
+    }
+    if (action === "refreshDesk") {
+      await loadDeskReports();
       return;
     }
     if (action === "checkUpdates") {

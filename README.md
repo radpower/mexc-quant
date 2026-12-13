@@ -53,27 +53,33 @@
 
 ## Features
 
-### 1. Native Rust + Tauri v2 Desktop Terminal (~4.3 MB)
-- **Obsidian OLED Interface, Themes & Languages:** Switch between `OBSIDIAN`, `GRAPHITE`, and `FROST` themes and toggle instantaneously between **English** (default) and **Português (PT-PT)**, with animated numeric counters, directional tab transitions, Privacy Mode (`H` shortcut or eye button to blur balances), and global hotkeys (`1`–`7` tabs, `M` manual order, `R` refresh, `Esc`).
+### 1. Native Rust + Tauri v2 Desktop Terminal (~4.5 MB)
+- **Obsidian OLED Interface, Themes, Hotkeys & Glossary:** Switch between `OBSIDIAN`, `GRAPHITE`, and `FROST` themes and toggle instantaneously between **English** (default) and **Português (PT-PT)**, with animated numeric counters, directional tab transitions, Privacy Mode (`H` shortcut or eye button to blur balances), global hotkeys (`1`–`8` tabs, `M` manual order, `R` refresh, `Esc`), and an interactive **Glossary** tab explaining every trading term, risk law, metric, and all 11 bot strategies.
 - **Account Isolation & Security:** Each user gets an independent account (`scrypt` salted password hashing + Bearer token + isolated SQLite database). **Create Account** is shown on first device setup; subsequent launches remember or prompt according to your preference.
 - **SHA-256 Verified Auto-Updater:** Automatically checks GitHub Releases, verifies exact byte length and `SHA256SUMS.txt` checksums, silently installs to your chosen directory (`/D=<path>`), and relaunches the updated app.
 
-### 2. Plan-Aware Related News & Multi-Asset Strategies
+### 2. Quant Desk Committee, Market Regimes & 11 Causal Strategies
+- **Quant Desk Committee & Regime Detection:** Classifies every symbol's live market regime (`TRENDING` / `RANGING` / `HIGH_VOL` via ADX14, EMA 50/200, and ATR% vs 100-bar median) and runs a Bull vs Bear + Risk Judge synthesis (`GO`, `GO SMALLER`, `NO-GO`) with confidence %, Entry, Stop Loss, T1, T2, and R:R levels (`GET /api/v1/desk`).
 - **Related News Impact Radar:** Fetches live crypto, metals, US indices, and macro headlines from zero-key public RSS feeds and automatically scores/ranks every headline against your active investment plan (`symbols` + currently open positions), tagging `HIGH IMPACT`, `RELEVANT`, and `MARKET` catalysts.
-- **6 Live Markets via Public MEXC Futures Data:** `BTC_USDT`, `ETH_USDT`, `SOL_USDT`, `XAU_USDT`, `NAS100_USDT`, and `SPX500_USDT` — no paid data subscriptions or API keys needed during Paper validation.
-- **6 Strictly Causal Strategies (Zero Lookahead Bias):**
+- **6 Live Markets via Public MEXC Futures Data:** `BTC_USDT`, `ETH_USDT`, `SOL_USDT`, `XAU_USDT`, `NAS100_USDT`, and `SPX500_USDT` — synced with live MEXC per-symbol contract taker fees (`mexc_auto`: `0.00%–0.02%`) and no paid data subscriptions required.
+- **11 Strictly Causal Strategies (Zero Lookahead Bias):**
+  - `scalp_1m_active` (1m EMA 5/15 + RSI 10 + 3-bar breakout + ADX filter)
+  - `scalp_5m_momentum` (5m EMA 9/21 + RSI + 5-bar breakout + ADX filter)
   - `intraday_15m_momentum` (15m EMA 20/50 + RSI + 8-bar breakout)
+  - `mean_reversion_rsi` (15m extreme RSI mean reversion in `ADX < 20` ranging markets)
+  - `trend_atr_breakout` (1h EMA 50/200 + ADX/ATR filter + 24h Donchian + 2.5R TP)
   - `trend_pullback` (1h EMA 50/200 + ADX + RSI pullback reclaim)
-  - `trend_atr_breakout` (1h 24h Donchian + ATR filter + 2.5R TP)
   - `donchian_trend_wide` (1h 48h Donchian breakout + 3.0R TP)
   - `cta_trailing_trend` (4-day Donchian + Chandelier 3.5x ATR trailing stop)
   - `turtle_4h_trend` (4h resampled 55-bar Turtle breakout + 4h ATR trail)
-- **Manual Paper Order Testing & Live Pre-Flight Checklist:** Open risk-sized `LONG` or `SHORT` paper positions directly from the Dashboard, or run a read-only MEXC Futures Live Readiness Checklist from Settings (without persisting live secrets on the server).
+  - `crypto_vol_trend` (1h EMA 20/100 + ADX >= 22 + 24-bar volatility trend breakout)
+  - `dual_momentum` (1h 24h ROC + EMA 50 slope + RSI confirmation)
+- **T1/T2 Partial Exits & Manual Paper Orders:** Automatically scales out 50% at `T1` (moving Stop Loss to breakeven + fee buffer) and lets the remaining 50% runner target `T2` with a profit-gated trailing stop (`>= 0.8R`). Open risk-sized `LONG` or `SHORT` paper orders directly from the Dashboard or run a read-only MEXC Live Readiness Checklist in Settings.
 
-### 3. Live Backtester, Analytics, Alerts & Telegram Mirror
-- **Live Historical Backtester & What-If Simulator:** Fetch real `30D` / `90D` historical MEXC candles inside the Simulator tab, inspect Return %, Win Rate, Profit Factor, and Max Drawdown curves for any strategy/asset, and apply strategies in 1 click.
+### 3. Backtester Quality Gate, Analytics & Visual Telegram Bot
+- **Historical Backtester, Risk Metrics & What-If Simulator:** Fetch real `30D` / `90D` historical MEXC candles inside the Simulator tab, inspect Return %, Win Rate, **Sortino**, **Sharpe**, **Calmar**, **Expectancy (R)**, Profit Factor, Max Drawdown, and a 6-item **Quality Checklist**, then apply strategies in 1 click.
 - **Per-Asset Analytics, 90-Day Heatmap & Trade Journal:** Breakdown of net PnL per symbol, best UTC trading hour, win/loss streaks, daily calendar heatmap, CSV export, and editable per-trade journal notes stored in SQLite.
-- **Custom Price Alerts & Telegram Dark-Mode Mirror:** Set above/below price triggers notified on both Windows native toasts and Telegram, inspect live bot chat history with inline buttons (`Positions`, `Markets`, `Pause`, `Resume`, `CSV`, `Kill-Switch`), and receive automated Sunday weekly summaries.
+- **Visual Obsidian PNG Charts & Interactive Telegram Mirror:** Generate dark-mode `#080A0D` equity curves and 1H candlestick PNG charts with Entry/SL/T1/TP overlays right inside Telegram (`/chart`), run `/desk`, `/news`, `/strategy`, `/risk`, `/trade`, close individual positions via inline buttons, receive automated Sunday weekly summaries, and get notified on new GitHub Releases (`ReleaseWatcher`).
 
 ---
 
@@ -144,13 +150,13 @@ Every Paper profile (and future Live execution gate) enforces strict capital-pro
 
 | Rule | Default Guardrail | Purpose |
 | :--- | :--- | :--- |
-| **Fixed Risk / Trade** | `1.0%` equity (`10 USDT` on `1,000 USDT`) | Positions sized cleanly from exact Stop Loss distance |
 | **Drawdown Throttle** | `-15%` from peak equity | Automatically halves position risk (`0.5%`) during drawdowns |
 | **Emergency Kill-Switch** | `-20%` from peak equity | Liquidates all open paper positions, halts entries, alerts Telegram |
 | **Daily Max Loss Guard** | Configurable `% / UTC day` | Optional daily loss cap pausing new entries until `00:00 UTC` |
-| **Leverage & Exposure** | Max `3x` isolated · Max `3` positions · `1`/sector | Prevents correlated crypto/metals/indices overexposure |
+| **Sizing & Exposure** | `Fixed` (`1.0%`), `Vol-Scaled`, or `Quarter-Kelly` (monotonic `<= 1.0x`) · `3x` default (`1x–50x`), max `3` pos (`1–12`), `1`/cluster (`1–6`) | Sizes from exact SL distance while preventing correlated overexposure |
+| **Trading Laws** | 3-loss cool-off (`45m`), symbol post-SL cooldown (`15m`), Don't Chase (`<= 1 ATR`), Min Stop (`>= 0.5 ATR`), Min R:R (`>= 1.5`), Cost EV Gate (`>= 4x` cost) | Blocks revenge trading, tight noisy stops, and fee-negative setups |
 | **TradFi Session & Spread** | Weekend lock (`Fri 21:00` → `Sun 23:00 UTC`) · `0.15%` max spread | Blocks illiquid weekend gaps and wide quotes on Gold / Indices |
-| **Realistic Cost Model** | `0.06%` taker/side + `0.03%` slippage/side + `8h` funding | Eliminates synthetic zero-fee backtest inflation |
+| **Real MEXC Cost Model** | `mexc_auto` (`0.00%–0.02%` live contract taker + `0.01%` slippage + `8h` funding) or `Stress-Test (0.06%)` | Matches live MEXC contract specs with optional stress-testing |
 
 ---
 
@@ -163,9 +169,14 @@ Every Paper profile (and future Live execution gate) enforces strict capital-pro
 | Command | Action |
 | :--- | :--- |
 | `/status` | Account equity, drawdown (`X% / 20%`), open positions, strategy & runtime days |
+| `/chart` | Obsidian `#080A0D` PNG equity curve & 1H candlesticks with Entry/SL/T1/TP lines |
+| `/desk` | Quant Desk Committee verdict (`GO` / `GO SMALLER` / `NO-GO`) & Bull/Bear analysis |
+| `/news` | Plan-aware news impact radar (`HIGH IMPACT` / `RELEVANT` / `MARKET`) |
+| `/strategy` / `/risk` | Interactive inline menus to switch strategy, risk %, leverage, fee mode & sizing |
+| `/trade` | Quick trade menu to open manual paper positions or close individual positions |
 | `/markets` | Live bids/asks, spreads, and 8h funding rates for tracked markets |
 | `/pnl` | Net PnL, ROI %, Win Rate, Profit Factor, fees & funding totals |
-| `/positions` | Open positions with live mark price, uPnL, Stop Loss, and Take Profit |
+| `/positions` | Open positions with live mark price, uPnL, SL/TP, and inline close/chart buttons |
 | `/history` | Recent closed trades |
 | `/export` | Generates and sends full trade history as `.csv` |
 | `/pause` / `/resume` | Pause new entries (keeps active SL/TP) or resume trading |

@@ -512,6 +512,43 @@ async fn bot_get_news(
 }
 
 #[tauri::command]
+async fn bot_get_desk(
+    shared: State<'_, SharedState>,
+    symbol: Option<String>,
+    server_url: Option<String>,
+    token: Option<String>,
+) -> Result<Value, String> {
+    let (target_url, auth_token) = {
+        let rt = shared.runtime.lock().await;
+        let url = server_url
+            .map(|u| u.trim().trim_end_matches('/').to_string())
+            .filter(|u| !u.is_empty())
+            .unwrap_or_else(|| rt.session.server_url.clone());
+        let tok = token
+            .map(|t| t.trim().to_string())
+            .filter(|t| !t.is_empty())
+            .or_else(|| rt.active_token.clone())
+            .ok_or_else(|| "Session not authenticated.".to_string())?;
+        (url, tok)
+    };
+    let endpoint = match symbol
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-')))
+    {
+        Some(sym) => format!("/api/v1/desk?symbol={sym}"),
+        None => "/api/v1/desk".to_string(),
+    };
+    shared
+        .cloud
+        .get_json(&target_url, &auth_token, &endpoint)
+        .await
+        .map_err(|e| match e {
+            CloudRequestError::Unauthorized(m) | CloudRequestError::Domain(m) | CloudRequestError::Other(m) => m,
+        })
+}
+
+#[tauri::command]
 async fn bot_run_backtest(
     shared: State<'_, SharedState>,
     symbol: String,
@@ -756,6 +793,7 @@ pub fn run() {
             updater_install,
             bot_get_candles,
             bot_get_news,
+            bot_get_desk,
             bot_run_backtest,
             bot_preflight_live,
             notify_native,

@@ -24,13 +24,13 @@ test("already-linked chatId can re-link to a second profile via /link CODE", asy
   };
   const runner = new MultiProfileRunner(cfg, path.join(tmpDir, "profiles.json"), { cloudApiPort: 0 });
   try {
-    const a = await runner.registerAccount({ username: "afonso", password: "passwordAAA1" });
-    const b = await runner.registerAccount({ username: "radelas", password: "passwordBBB1" });
+    const a = await runner.registerAccount({ username: "user_alpha", password: "passwordAAA1" });
+    const b = await runner.registerAccount({ username: "user_beta", password: "passwordBBB1" });
     assert.ok(a.linkCode && b.linkCode);
     const first = runner.linkTelegramByCode(a.linkCode!, "42");
-    assert.equal(first?.spec.id, "afonso");
+    assert.equal(first?.spec.id, "user_alpha");
     const second = runner.linkTelegramByCode(b.linkCode!, "42");
-    assert.equal(second?.spec.id, "radelas");
+    assert.equal(second?.spec.id, "user_beta");
     assert.equal(second?.spec.chatId, "42");
     assert.equal(first?.spec.chatId, "");
   } finally {

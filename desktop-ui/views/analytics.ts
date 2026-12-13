@@ -242,6 +242,38 @@ function buildBacktestCardHtml(snap: CloudSnapshot): string {
     const m = r.metrics;
     const bhStr =
       m.buyAndHoldReturnPct !== undefined ? fmtPct(m.buyAndHoldReturnPct) : "—";
+    const sortino = m.sortinoRatio ?? 0;
+    const sharpe = m.sharpeRatio ?? 0;
+    const calmar = m.calmarRatio ?? 0;
+    const expR = m.expectancyR ?? 0;
+    const checklistHtml =
+      m.qualityChecklist && m.qualityChecklist.length
+        ? `<div class="bt-quality-box">
+            <div class="label-sm" style="margin-bottom:8px;">${esc(t("bt.qualityTitle"))}</div>
+            <div class="bt-quality-grid">
+              ${m.qualityChecklist
+                .map((q) => {
+                  const bCls =
+                    q.status === "pass"
+                      ? "badge-ok"
+                      : q.status === "warn"
+                      ? "badge-warn"
+                      : "badge-bad";
+                  const icon = q.status === "pass" ? "✓" : q.status === "warn" ? "!" : "✕";
+                  return `
+                    <div class="bt-q-item ${esc(q.status)}">
+                      <span class="badge ${bCls}">${icon} ${esc(q.status.toUpperCase())}</span>
+                      <div style="min-width:0;">
+                        <div style="font-size:12px;font-weight:600;">${esc(q.label)}</div>
+                        <div class="mono text-muted" style="font-size:11px;">${esc(q.detail)}</div>
+                      </div>
+                    </div>`;
+                })
+                .join("")}
+            </div>
+          </div>`
+        : "";
+
     outHtml = `
       <div class="sim-chart">${backtestCurveSvg(r)}</div>
       <div class="sim-stats">
@@ -250,7 +282,12 @@ function buildBacktestCardHtml(snap: CloudSnapshot): string {
         ${cell(t("bt.pf"), m.profitFactor.toFixed(2), m.profitFactor >= 1.2 ? "text-ok" : "")}
         ${cell(t("bt.dd"), `-${m.maxDrawdownPct.toFixed(2)}%`, m.maxDrawdownPct >= snap.config.risk.maxDrawdownKillPct ? "text-bad" : "text-warn")}
         ${cell(t("bt.trades"), `${m.tradeCount}`)}
+        ${cell(t("bt.sortino"), sortino.toFixed(2), sortino >= 1.2 ? "text-ok" : sortino < 0 ? "text-bad" : "")}
+        ${cell(t("bt.sharpe"), sharpe.toFixed(2), sharpe >= 1.0 ? "text-ok" : sharpe < 0 ? "text-bad" : "")}
+        ${cell(t("bt.calmar"), calmar.toFixed(2), calmar >= 1.0 ? "text-ok" : "")}
+        ${cell(t("bt.expR"), `${expR >= 0 ? "+" : ""}${expR.toFixed(2)}R`, expR >= 0 ? "text-ok" : "text-bad")}
       </div>
+      ${checklistHtml}
       <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-top:12px;">
         <span class="mono text-muted" style="font-size:11.5px;">${esc(t("bt.bh", { sym: shortSym(r.symbol), ret: bhStr, iv: r.interval }))}</span>
         ${

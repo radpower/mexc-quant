@@ -7,6 +7,7 @@ import { calculateUnrealizedPnl } from "../engine/riskManager.ts";
 import { checkMexcFuturesReadiness } from "../exchange/mexcLive.ts";
 import {
   fetchLiveTicker,
+  fetchContractSpecs,
   fetchRecentKlines,
   getClosedCandles,
   type LiveTicker,
@@ -23,13 +24,19 @@ import {
 } from "../server/cloudApi.ts";
 import { isEntrySessionAllowed } from "../strategies/base.ts";
 import { getStrategy, listPrimaryStrategies } from "../strategies/index.ts";
+import { renderCandleChartPng, renderEquityChartPng } from "../telegram/chartPng.ts";
+import { ReleaseWatcher } from "../telegram/releaseWatcher.ts";
 import {
   escapeHtml,
   TelegramController,
+  type TelegramPhotoResponse,
   type TelegramView,
 } from "../telegram/bot.ts";
-import type { BotConfig, Candle, PriceAlert, RiskConfig, Signal } from "../types.ts";
+import type { BotConfig, Candle, DeskReport, PriceAlert, RiskConfig, Signal } from "../types.ts";
 import { PaperBroker } from "./paperBroker.ts";
+import { detectMarketRegime, type RegimeInfo } from "../engine/regime.ts";
+import { evaluateQuantDesk } from "../engine/quantDesk.ts";
+import { evaluateTradingLaws } from "../engine/tradingLaws.ts";
 import {
   computeDailyPnl,
   computeWeeklySummary,
@@ -38,17 +45,24 @@ import {
   shouldSendWeeklyReport,
 } from "./weeklyReport.ts";
 import {
+  buildChartMenuView,
+  buildDeskView,
   buildHistoryView,
   buildMainKeyboard,
   buildMarketsView,
+  buildNewsView,
   buildPnlView,
   buildPositionsView,
+  buildRiskMenuView,
   buildStatusView,
+  buildStrategyMenuView,
+  buildTradeMenuView,
   fmtMoney,
   fmtPrice,
   formatBreakevenAlert,
   formatCloseAlert,
   formatOpenAlert,
+  shortSym,
   type TelegramProfileViewContext,
 } from "./telegramViews.ts";
 
@@ -125,6 +139,15 @@ export class MultiProfileRunner {
     displayName: "MEXC Quant Bot",
   };
   private lastBotInfoRefreshAt = 0;
+  private readonly contractFees = new Map<string, number>();
+  private lastFeeRefreshAt = 0;
+  private readonly latestRegimes = new Map<string, RegimeInfo>();
+  private readonly lawsStatus = new Map<
+    string,
+    { symbol: string; verdict: string; allowed: boolean; sizeMultiplier: number; reasons: string[]; at: number }
+  >();
+  private readonly deskCache = new Map<string, { at: number; report: DeskReport }>();
+  private releaseWatcher: ReleaseWatcher | null = null;
   private readonly cloudApiPort: number;
   private readonly cloudPublicUrl: string;
   private cloudApi: CloudApiServer | null = null;
@@ -192,6 +215,18 @@ export class MultiProfileRunner {
       fileData = JSON.parse(fs.readFileSync(this.profilesPath, "utf8")) as MultiProfileConfigFile;
       this.adminChatId = fileData.adminChatId || this.baseConfig.telegramChatId;
       for (const spec of fileData.profiles) {
+        if (spec.risk && spec.risk.feeMode === undefined) {
+          // Migrate legacy default-fee profiles to MEXC auto fees
+          if (spec.risk.takerFeeRate === 0.0006) spec.risk.takerFeeRate = 0.0002;
+          if (spec.risk.slippageRate === 0.0003) spec.risk.slippageRate = 0.0001;
+          spec.risk.feeMode = "mexc_auto";
+          spec.risk.lossStreakCoolOff ??= true;
+          spec.risk.maxConsecutiveLosses ??= 3;
+          spec.risk.coolOffMinutes ??= 45;
+          spec.risk.symbolCooldownMinutes ??= 15;
+          spec.risk.sizingMode ??= "fixed";
+          needsSave = true;
+        }
         if (!spec.apiToken) {
           spec.apiToken = generateApiToken();
           needsSave = true;
@@ -260,6 +295,7 @@ export class MultiProfileRunner {
 
   private mountProfile(spec: UserProfileSpec): ActiveProfileRuntime {
     const broker = new PaperBroker(this.buildProfileBotConfig(spec));
+    broker.updateContractFees(this.contractFees);
     for (const t of this.latestTickers.values()) broker.updateTicker(t);
     const seededLogs: ProfileLogEntry[] = [
       {
@@ -497,6 +533,8 @@ export class MultiProfileRunner {
         stopLoss: p.stopLoss,
         takeProfit: p.takeProfit,
         trailingDist: p.trailingDist ?? 0,
+        t1Price: p.t1Price ?? 0,
+        t1Hit: Boolean(p.t1Hit),
         unrealizedPnl,
         fundingPaidUsdt: p.fundingPaidUsdt,
         reason: p.reason,
@@ -604,6 +642,9 @@ export class MultiProfileRunner {
         description: s.description,
       })),
       cacheInfo: {},
+      contractFees: Object.fromEntries(this.contractFees),
+      regimes: Object.fromEntries(this.latestRegimes),
+      lawsStatus: this.lawsStatus.get(rt.spec.id) ?? null,
       logs: rt.logs,
       telegramConnected: this.telegram.isEnabled(),
       telegramBot: {
@@ -663,11 +704,33 @@ export class MultiProfileRunner {
           ? clamp(Number(r.riskPerTradePct), 0.1, 5)
           : rt.spec.risk.riskPerTradePct,
         maxLeverage: Number.isFinite(Number(r.maxLeverage))
-          ? clamp(Number(r.maxLeverage), 1, 5)
+          ? clamp(Number(r.maxLeverage), 1, 50)
           : rt.spec.risk.maxLeverage,
         maxConcurrentPositions: Number.isFinite(Number(r.maxConcurrentPositions))
-          ? clamp(Math.floor(Number(r.maxConcurrentPositions)), 1, 5)
+          ? clamp(Math.floor(Number(r.maxConcurrentPositions)), 1, 12)
           : rt.spec.risk.maxConcurrentPositions,
+        maxPositionsPerCluster: Number.isFinite(Number(r.maxPositionsPerCluster))
+          ? clamp(Math.floor(Number(r.maxPositionsPerCluster)), 1, 6)
+          : rt.spec.risk.maxPositionsPerCluster,
+        feeMode:
+          r.feeMode === "mexc_auto" || r.feeMode === "conservative" || r.feeMode === "manual"
+            ? r.feeMode
+            : rt.spec.risk.feeMode,
+        lossStreakCoolOff:
+          typeof r.lossStreakCoolOff === "boolean" ? r.lossStreakCoolOff : rt.spec.risk.lossStreakCoolOff,
+        maxConsecutiveLosses: Number.isFinite(Number(r.maxConsecutiveLosses))
+          ? clamp(Math.floor(Number(r.maxConsecutiveLosses)), 1, 10)
+          : rt.spec.risk.maxConsecutiveLosses,
+        coolOffMinutes: Number.isFinite(Number(r.coolOffMinutes))
+          ? clamp(Number(r.coolOffMinutes), 0, 1440)
+          : rt.spec.risk.coolOffMinutes,
+        symbolCooldownMinutes: Number.isFinite(Number(r.symbolCooldownMinutes))
+          ? clamp(Number(r.symbolCooldownMinutes), 0, 1440)
+          : rt.spec.risk.symbolCooldownMinutes,
+        sizingMode:
+          r.sizingMode === "fixed" || r.sizingMode === "vol_scaled" || r.sizingMode === "quarter_kelly"
+            ? r.sizingMode
+            : rt.spec.risk.sizingMode,
         drawdownThrottlePct: nextThrottle,
         maxDrawdownKillPct: nextKillDd,
         dailyMaxLossPct: Number.isFinite(Number(r.dailyMaxLossPct))
@@ -695,6 +758,7 @@ export class MultiProfileRunner {
     rt.broker.storage.close();
     rt.broker = new PaperBroker(this.buildProfileBotConfig(rt.spec));
     for (const t of this.latestTickers.values()) rt.broker.updateTicker(t);
+    rt.broker.updateContractFees(this.contractFees);
 
     if (prevStrategy !== rt.spec.strategyName) {
       const st = rt.broker.storage.getState();
@@ -750,6 +814,7 @@ export class MultiProfileRunner {
         pauseProfile: (id) => {
           const rt = this.getProfileById(id);
           rt.broker.setPaused(true);
+          void this.notifyProfile(rt, `⏸️ <b>Entradas pausadas</b> (App PC). SL/TP continuam ativos.`);
           this.logFor(rt, "warn", "Entradas pausadas via App PC.", {
             kind: "risk",
             detail: "Stop Loss e Take Profit permanecem ativos nas posições abertas",
@@ -759,6 +824,7 @@ export class MultiProfileRunner {
         resumeProfile: (id) => {
           const rt = this.getProfileById(id);
           rt.broker.setPaused(false, true);
+          void this.notifyProfile(rt, `▶️ <b>Bot retomado</b> (App PC).`);
           this.logFor(rt, "ok", "Bot retomado via App PC.", {
             kind: "system",
             detail: `Monitorização 24/7 ativa · ${rt.spec.strategyName}`,
@@ -768,6 +834,10 @@ export class MultiProfileRunner {
         killProfile: (id) => {
           const rt = this.getProfileById(id);
           const closed = rt.broker.emergencyKillAll();
+          void this.notifyProfile(
+            rt,
+            `🚨 <b>Kill-Switch executado</b> (App PC) — ${closed.length} posição(ões) fechadas, bot em pausa.`
+          );
           const pnlSum = closed.reduce((acc, c) => acc + c.netPnlUsdt, 0);
           this.logFor(rt, "error", `Kill-Switch executado via App PC (${closed.length} fechadas).`, {
             kind: "risk",
@@ -776,28 +846,7 @@ export class MultiProfileRunner {
           });
           return this.getSnapshotForProfile(id);
         },
-        closePositionForProfile: (id, symbol) => {
-          const rt = this.getProfileById(id);
-          const pos = rt.broker.storage.getOpenPositions().find((p) => p.symbol === symbol);
-          if (pos) {
-            const mark = rt.broker.getLatestPrice(symbol) ?? pos.entryPrice;
-            const c = rt.broker.closePosition(pos, mark, "MANUAL_CLOSE");
-            this.logFor(
-              rt,
-              c.netPnlUsdt >= 0 ? "ok" : "warn",
-              `Fecho manual ${symbol} ${pos.side} @ ${fmtPrice(c.exitPrice)}`,
-              {
-                kind: "close",
-                symbol,
-                side: pos.side,
-                price: c.exitPrice,
-                pnl: c.netPnlUsdt,
-                detail: `Fecho Manual · Entrada ${fmtPrice(pos.entryPrice)} · Risco fechado`,
-              }
-            );
-          }
-          return this.getSnapshotForProfile(id);
-        },
+        closePositionForProfile: (id, symbol) => this.closePositionForProfile(id, symbol),
         openManualTradeForProfile: (id, symbol, side) => this.openManualPaperTrade(id, symbol, side),
         resetProfile: (id) => this.resetProfileFromApi(id),
         updateProfileSettings: (id, patch) => this.updateProfileSettingsFromApi(id, patch),
@@ -808,6 +857,7 @@ export class MultiProfileRunner {
         exportCsvStringForProfile: (id) => this.exportCsvStringForProfile(id),
         getCandlesForProfile: (id, symbol, limit, tf) => this.getCandlesForProfile(id, symbol, limit, tf),
         getNewsForProfile: (id, refresh) => this.getNewsForProfile(id, refresh),
+        getDeskForProfile: (id, sym) => this.getDeskForProfile(id, sym),
         managePriceAlertsForProfile: (id, body) => this.managePriceAlertsForProfile(id, body),
         setTradeNoteForProfile: (id, tradeId, note) =>
           this.setTradeNoteForProfile(id, tradeId, note),
@@ -1261,9 +1311,35 @@ export class MultiProfileRunner {
     }
   }
 
+  private closePositionForProfile(profileId: string, symbol: string): Record<string, unknown> {
+    const rt = this.getProfileById(profileId);
+    const pos = rt.broker.storage.getOpenPositions().find((p) => p.symbol === symbol);
+    if (pos) {
+      const mark = rt.broker.getLatestPrice(symbol) ?? pos.entryPrice;
+      const c = rt.broker.closePosition(pos, mark, "MANUAL_CLOSE");
+      const alert = formatCloseAlert(c, rt.broker.getEquity(), rt.spec.name);
+      void this.notifyProfile(rt, alert.text, alert.keyboard);
+      this.logFor(
+        rt,
+        c.netPnlUsdt >= 0 ? "ok" : "warn",
+        `Fecho manual ${symbol} ${pos.side} @ ${fmtPrice(c.exitPrice)}`,
+        {
+          kind: "close",
+          symbol,
+          side: pos.side,
+          price: c.exitPrice,
+          pnl: c.netPnlUsdt,
+          detail: `Fecho Manual · Entrada ${fmtPrice(pos.entryPrice)} · Risco fechado`,
+        }
+      );
+    }
+    return this.getSnapshotForProfile(profileId);
+  }
+
   private viewContextFor(rt: ActiveProfileRuntime): TelegramProfileViewContext {
     return {
       profileLabel: rt.spec.name,
+      strategyName: rt.spec.strategyName,
       includeDesktopKeyButton: true,
       stats: rt.broker.getStats(),
       risk: rt.spec.risk,
@@ -1408,6 +1484,59 @@ export class MultiProfileRunner {
     }
   }
 
+  /** Quant Desk reports (Bull vs Bear + risk judge) for the profile's symbols or one symbol. */
+  async getDeskForProfile(profileId: string, symbol: string | null): Promise<Record<string, unknown>> {
+    const rt = this.getProfileById(profileId);
+    const symbols = symbol ? [symbol] : rt.spec.symbols;
+    for (const s of symbols) {
+      if (!ALLOWED_SYMBOL_SET.has(s)) throw new Error(`Símbolo não suportado: ${s}`);
+    }
+    const reports: DeskReport[] = [];
+    await Promise.all(
+      symbols.map(async (sym) => {
+        const key = `${sym}|${rt.spec.risk.feeMode}|${rt.spec.risk.takerFeeRate}`;
+        const cached = this.deskCache.get(key);
+        if (cached && Date.now() - cached.at < 60_000) {
+          reports.push(cached.report);
+          return;
+        }
+        try {
+          const raw = await fetchRecentKlines(sym, "Min60", 250);
+          const closed = getClosedCandles(raw);
+          const report = evaluateQuantDesk(
+            sym,
+            closed,
+            this.latestTickers.get(sym),
+            rt.spec.risk,
+            rt.broker.getEffectiveTakerFee(sym)
+          );
+          this.deskCache.set(key, { at: Date.now(), report });
+          reports.push(report);
+        } catch (err) {
+          console.error(`[DESK] ${sym}:`, err);
+        }
+      })
+    );
+    reports.sort((a, b) => a.symbol.localeCompare(b.symbol));
+    return { ok: true, updatedAt: Date.now(), reports };
+  }
+
+  private async refreshContractFees(): Promise<void> {
+    if (Date.now() - this.lastFeeRefreshAt < 30 * 60_000) return;
+    this.lastFeeRefreshAt = Date.now();
+    try {
+      const specs = await fetchContractSpecs([...ALLOWED_SYMBOLS]);
+      for (const [sym, spec] of specs) {
+        if (Number.isFinite(spec.exchangeTakerFee) && spec.exchangeTakerFee >= 0) {
+          this.contractFees.set(sym, spec.exchangeTakerFee);
+        }
+      }
+      for (const rt of this.profilesById.values()) rt.broker.updateContractFees(this.contractFees);
+    } catch (err) {
+      console.error("[FEES] contract spec refresh failed:", err);
+    }
+  }
+
   private async executeCycle(
     targets: ActiveProfileRuntime[],
     skipKlines: boolean
@@ -1422,6 +1551,8 @@ export class MultiProfileRunner {
         this.lastBotInfoRefreshAt = Date.now();
       }
     }
+
+    await this.refreshContractFees();
 
     const allSymbols = new Set<string>();
     for (const rt of targets) {
@@ -1487,6 +1618,7 @@ export class MultiProfileRunner {
             const closed = getClosedCandles(raw);
             closedBarsCache.set(sym, closed);
             if (closed.length > 0) {
+              this.latestRegimes.set(sym, detectMarketRegime(closed));
               this.recentSparklines.set(
                 sym,
                 closed.slice(-24).map((c) => c.close)
@@ -1508,6 +1640,20 @@ export class MultiProfileRunner {
       try {
         await this.evaluatePriceAlertsForProfile(rt);
         const riskRes = rt.broker.evaluateOpenPositionsAndRisk();
+        for (const ev of riskRes.partialEvents) {
+          this.logFor(rt, "ok", `T1 parcial ${ev.symbol} ${ev.side} @ ${fmtPrice(ev.price)}`, {
+            kind: "protect",
+            symbol: ev.symbol,
+            side: ev.side,
+            price: ev.price,
+            pnl: ev.realizedPnlUsdt,
+            detail: `50% fechado · SL → breakeven ${fmtPrice(ev.newStopLoss)}`,
+          });
+          await this.notifyProfile(
+            rt,
+            `🎯 <b>T1 atingido · ${escapeHtml(ev.symbol)} ${ev.side}</b>\n50% fechado @ ${fmtPrice(ev.price)} (${ev.realizedPnlUsdt >= 0 ? "+" : ""}${ev.realizedPnlUsdt.toFixed(2)} USDT)\nStop movido para breakeven ${fmtPrice(ev.newStopLoss)}.`
+          );
+        }
         for (const closed of riskRes.closedTrades) {
           rt.breakevenNotified.delete(closed.id);
           const alert = formatCloseAlert(closed, rt.broker.getEquity(), rt.spec.name);
@@ -1597,7 +1743,27 @@ export class MultiProfileRunner {
 
           const ticker = this.latestTickers.get(sym);
           if (!ticker) continue;
-          const res = rt.broker.openFromSignal(latestSig, ticker);
+          const laws = evaluateTradingLaws({
+            signal: latestSig,
+            risk: rt.spec.risk,
+            nowMs: Date.now(),
+            closedTrades: rt.broker.storage.getClosedTrades(),
+            livePrice: ticker.lastPrice,
+            takerFee: rt.broker.getEffectiveTakerFee(sym),
+          });
+          this.lawsStatus.set(rt.spec.id, {
+            symbol: sym,
+            verdict: laws.verdict,
+            allowed: laws.allowed,
+            sizeMultiplier: laws.sizeMultiplier,
+            reasons: laws.reasons,
+            at: Date.now(),
+          });
+          if (!laws.allowed) {
+            this.logFor(rt, "info", `Sinal ${sym} bloqueado (leis): ${laws.reasons.join(" ")}`);
+            continue;
+          }
+          const res = rt.broker.openFromSignal(latestSig, ticker, laws.sizeMultiplier);
           if (res.opened && res.position) {
             const alert = formatOpenAlert(res.position, rt.spec.name);
             this.logFor(
@@ -1736,46 +1902,45 @@ export class MultiProfileRunner {
           );
         }
       },
-      onCustomCallback: async (chatId, action) => {
-        if (action === "desktop_key") {
-          const rt = this.getProfile(chatId);
-          return { toast: "Chave privada pronta", view: this.buildDesktopKeyView(rt) };
-        }
-        if (chatId !== this.adminChatId) return null;
-        if (action.startsWith("approve:")) {
-          const targetId = action.slice("approve:".length);
-          const req = this.pendingRequests.get(targetId);
-          const displayName = req?.firstName || "Amigo";
-          const newRt = this.approveNewProfile(targetId, displayName, 1000);
-          const welcome = this.buildStatusView(newRt);
-          await this.telegram.sendMessageTo(
-            targetId,
-            `🎉 <b>Perfil ativado!</b>\n\n${welcome.text}`,
-            welcome.keyboard
-          );
-          return {
-            toast: `Perfil ${displayName} criado!`,
-            view: {
-              text: `✅ <b>Perfil criado para ${escapeHtml(displayName)}</b>\n\nBase de dados isolada ativa (1,000 USDT). Ele já recebeu o painel privado no Telegram dele!`,
-              keyboard: [[{ text: "📊 Voltar ao meu Estado", callback_data: "status" }]],
-            },
-          };
-        }
-        if (action.startsWith("deny:")) {
-          const targetId = action.slice("deny:".length);
-          this.pendingRequests.delete(targetId);
-          return {
-            toast: "Pedido ignorado",
-            view: this.buildStatusView(this.getProfile(chatId)),
-          };
-        }
-        return null;
-      },
+      onCustomCallback: (chatId, action) => this.handleTelegramCustomCallback(chatId, action),
       onStatus: (chatId) => this.buildStatusView(this.getProfile(chatId)),
       onMarkets: (chatId) => this.buildMarketsView(this.getProfile(chatId)),
       onPnl: (chatId) => this.buildPnlView(this.getProfile(chatId)),
       onPositions: (chatId) => this.buildPositionsView(this.getProfile(chatId)),
       onHistory: (chatId) => this.buildHistoryView(this.getProfile(chatId)),
+      onChart: (chatId, target) => this.buildTelegramChart(chatId, target),
+      onDesk: async (chatId, sym) => {
+        const rt = this.getProfile(chatId);
+        const res = await this.getDeskForProfile(rt.spec.id, null);
+        const reports = (res.reports as DeskReport[]) ?? [];
+        const selectedSymbol =
+          sym && ALLOWED_SYMBOL_SET.has(sym.trim().toUpperCase()) ? sym.trim().toUpperCase() : undefined;
+        return buildDeskView(reports, { profileLabel: rt.spec.name, selectedSymbol });
+      },
+      onNews: async (chatId) => {
+        const rt = this.getProfile(chatId);
+        const openSymbols = rt.broker.storage.getOpenPositions().map((p) => p.symbol);
+        const res = await getPersonalizedNews(
+          {
+            symbols: rt.spec.symbols,
+            openSymbols,
+            strategyName: rt.spec.strategyName,
+            riskPerTradePct: rt.spec.risk.riskPerTradePct,
+            maxLeverage: rt.spec.risk.maxLeverage,
+          },
+          false
+        );
+        return buildNewsView(res.items, { profileLabel: rt.spec.name, updatedAt: res.updatedAt });
+      },
+      onStrategy: (chatId) => {
+        const rt = this.getProfile(chatId);
+        return buildStrategyMenuView({
+          ...this.viewContextFor(rt),
+          strategies: listPrimaryStrategies(),
+        });
+      },
+      onRisk: (chatId) => buildRiskMenuView(this.viewContextFor(this.getProfile(chatId))),
+      onTradeMenu: (chatId) => buildTradeMenuView(this.viewContextFor(this.getProfile(chatId))),
       onExport: (chatId) => {
         const rt = this.getProfile(chatId);
         const filePath = rt.broker.storage.exportTradesCsv(`reports/${rt.spec.id}_trades.csv`);
@@ -1817,6 +1982,28 @@ export class MultiProfileRunner {
       },
     });
 
+    const releaseStoreRt =
+      Array.from(this.profilesById.values()).find((r) => r.spec.isAdmin) ??
+      this.profilesById.values().next().value;
+    if (releaseStoreRt && !this.releaseWatcher) {
+      this.releaseWatcher = new ReleaseWatcher({
+        loadLastTag: () => releaseStoreRt.broker.storage.getMeta("last_notified_release_tag"),
+        saveLastTag: (tag) => {
+          releaseStoreRt.broker.storage.setMeta("last_notified_release_tag", tag);
+        },
+        onNewRelease: async (htmlMessage) => {
+          for (const rt of this.profilesById.values()) {
+            try {
+              await this.notifyProfile(rt, htmlMessage);
+            } catch (err) {
+              console.error(`[RELEASE-NOTIFY] ${rt.spec.id}:`, err);
+            }
+          }
+        },
+      });
+      this.releaseWatcher.start();
+    }
+
     const stop = () => {
       console.log("\nShutting down Multi-Profile Bot gracefully...");
       this.shutdown();
@@ -1837,8 +2024,211 @@ export class MultiProfileRunner {
     }
   }
 
+  private async buildTelegramChart(
+    chatId: string,
+    target?: string
+  ): Promise<TelegramPhotoResponse | TelegramView> {
+    const rt = this.getProfile(chatId);
+    const clean = target?.trim() ?? "";
+    if (!clean) {
+      return buildChartMenuView(this.viewContextFor(rt));
+    }
+
+    if (clean.toLowerCase() === "equity") {
+      const stats = rt.broker.getStats();
+      const state = rt.broker.storage.getState();
+      const allClosed = rt.broker.storage.getClosedTrades();
+      const series: Array<{ ts: number; equity: number }> = [
+        { ts: state.startedAt, equity: rt.spec.risk.initialCapital },
+      ];
+      let eq = rt.spec.risk.initialCapital;
+      for (const t of allClosed) {
+        eq += t.netPnlUsdt;
+        series.push({ ts: t.exitTime, equity: eq });
+      }
+      series.push({ ts: Date.now(), equity: stats.equity });
+      const png = renderEquityChartPng(series, {
+        profileName: rt.spec.name,
+        equity: stats.equity,
+        initialCapital: rt.spec.risk.initialCapital,
+        drawdownPct: stats.drawdownPct,
+        winRatePct: stats.winRatePct,
+        closedCount: stats.closedCount,
+      });
+      return {
+        png,
+        caption: `📊 <b>Curva de Equity · ${escapeHtml(rt.spec.name)}</b>\nEquity: <b>${fmtMoney(stats.equity)} USDT</b> · DD: ${stats.drawdownPct.toFixed(1)}% · WR: ${stats.winRatePct.toFixed(0)}%`,
+        keyboard: [
+          [
+            { text: "📈 Outros Gráficos", callback_data: "chart" },
+            { text: "⬅️ Menu", callback_data: "status" },
+          ],
+        ],
+      };
+    }
+
+    const sym = clean.toUpperCase();
+    if (!ALLOWED_SYMBOL_SET.has(sym)) {
+      return buildChartMenuView(this.viewContextFor(rt));
+    }
+    const raw = await fetchRecentKlines(sym, "Min60", 120);
+    const closed = getClosedCandles(raw);
+    if (closed.length === 0) {
+      return buildChartMenuView(this.viewContextFor(rt));
+    }
+    const pos = rt.broker.storage.getOpenPositions().find((p) => p.symbol === sym);
+    const desk = evaluateQuantDesk(
+      sym,
+      closed,
+      this.latestTickers.get(sym),
+      rt.spec.risk,
+      rt.broker.getEffectiveTakerFee(sym)
+    );
+    const overlays = pos
+      ? {
+          entry: pos.entryPrice,
+          stopLoss: pos.stopLoss,
+          t1: pos.t1Price && pos.t1Price > 0 ? pos.t1Price : undefined,
+          takeProfit: pos.takeProfit > 0 ? pos.takeProfit : undefined,
+          side: pos.side,
+          regime: desk.regime,
+          verdict: desk.verdict,
+        }
+      : {
+          entry: desk.entry,
+          stopLoss: desk.stopLoss,
+          t1: desk.target1,
+          takeProfit: desk.target2,
+          regime: desk.regime,
+          verdict: desk.verdict,
+        };
+    const png = renderCandleChartPng(sym, closed.slice(-72), overlays);
+    const posNote = pos ? ` · ${pos.side} aberto @ ${fmtPrice(pos.entryPrice)}` : "";
+    return {
+      png,
+      caption: `📈 <b>${escapeHtml(shortSym(sym))} 1H</b> · ${fmtPrice(desk.price)} · ${escapeHtml(desk.regime)} (${escapeHtml(desk.verdict)})${posNote}`,
+      keyboard: [
+        [
+          { text: "🧠 Quant Desk", callback_data: `desk:${sym}` },
+          { text: "📈 Outros Gráficos", callback_data: "chart" },
+        ],
+        [{ text: "⬅️ Menu", callback_data: "status" }],
+      ],
+    };
+  }
+
+  private async handleTelegramCustomCallback(
+    chatId: string,
+    action: string
+  ): Promise<{ toast?: string; view?: TelegramView; photo?: TelegramPhotoResponse } | null> {
+    if (action === "desktop_key") {
+      const rt = this.getProfile(chatId);
+      return { toast: "Chave privada pronta", view: this.buildDesktopKeyView(rt) };
+    }
+
+    const rt = this.getProfile(chatId);
+
+    if (action.startsWith("close_pos:")) {
+      const sym = action.slice("close_pos:".length).trim().toUpperCase();
+      const pos = rt.broker.storage.getOpenPositions().find((p) => p.symbol === sym);
+      if (!pos) {
+        return { toast: `Sem posição aberta em ${shortSym(sym)}`, view: this.buildPositionsView(rt) };
+      }
+      this.closePositionForProfile(rt.spec.id, sym);
+      return { toast: `Posição ${shortSym(sym)} fechada`, view: this.buildPositionsView(rt) };
+    }
+
+    if (action.startsWith("trade_open:")) {
+      const [, symRaw = "", sideRaw = ""] = action.split(":");
+      const sym = symRaw.trim().toUpperCase();
+      const side = sideRaw.trim().toUpperCase() as "LONG" | "SHORT";
+      try {
+        await this.openManualPaperTrade(rt.spec.id, sym, side);
+        return {
+          toast: `Ordem ${side} ${shortSym(sym)} aberta`,
+          view: buildTradeMenuView(this.viewContextFor(rt)),
+        };
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        return { toast: msg.slice(0, 180), view: buildTradeMenuView(this.viewContextFor(rt)) };
+      }
+    }
+
+    if (action.startsWith("set_strategy:")) {
+      const name = action.slice("set_strategy:".length).trim();
+      try {
+        await this.updateProfileSettingsFromApi(rt.spec.id, { strategyName: name });
+        const freshRt = this.getProfile(chatId);
+        return {
+          toast: `Estratégia: ${name}`,
+          view: buildStrategyMenuView({
+            ...this.viewContextFor(freshRt),
+            strategies: listPrimaryStrategies(),
+          }),
+        };
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        return { toast: msg.slice(0, 180) };
+      }
+    }
+
+    if (action.startsWith("set_risk:")) {
+      const [, key = "", val = ""] = action.split(":");
+      const riskPatch: Record<string, unknown> = {};
+      if (key === "riskPct") riskPatch.riskPerTradePct = Number(val);
+      else if (key === "lev") riskPatch.maxLeverage = Number(val);
+      else if (key === "feeMode") {
+        const mode = val === "conservative" ? "conservative" : "mexc_auto";
+        riskPatch.feeMode = mode;
+        riskPatch.takerFeeRate = mode === "conservative" ? 0.0006 : 0.0002;
+        riskPatch.slippageRate = mode === "conservative" ? 0.0003 : 0.0001;
+      } else if (key === "sizing") riskPatch.sizingMode = val;
+      else if (key === "cooloff") riskPatch.lossStreakCoolOff = !(rt.spec.risk.lossStreakCoolOff ?? true);
+      else return null;
+
+      await this.updateProfileSettingsFromApi(rt.spec.id, { risk: riskPatch });
+      const freshRt = this.getProfile(chatId);
+      return {
+        toast: "Risco atualizado",
+        view: buildRiskMenuView(this.viewContextFor(freshRt)),
+      };
+    }
+
+    if (chatId !== this.adminChatId) return null;
+    if (action.startsWith("approve:")) {
+      const targetId = action.slice("approve:".length);
+      const req = this.pendingRequests.get(targetId);
+      const displayName = req?.firstName || "Amigo";
+      const newRt = this.approveNewProfile(targetId, displayName, 1000);
+      const welcome = this.buildStatusView(newRt);
+      await this.telegram.sendMessageTo(
+        targetId,
+        `🎉 <b>Perfil ativado!</b>\n\n${welcome.text}`,
+        welcome.keyboard
+      );
+      return {
+        toast: `Perfil ${displayName} criado!`,
+        view: {
+          text: `✅ <b>Perfil criado para ${escapeHtml(displayName)}</b>\n\nBase de dados isolada ativa (1,000 USDT). Ele já recebeu o painel privado no Telegram dele!`,
+          keyboard: [[{ text: "📊 Voltar ao meu Estado", callback_data: "status" }]],
+        },
+      };
+    }
+    if (action.startsWith("deny:")) {
+      const targetId = action.slice("deny:".length);
+      this.pendingRequests.delete(targetId);
+      return {
+        toast: "Pedido ignorado",
+        view: this.buildStatusView(this.getProfile(chatId)),
+      };
+    }
+    return null;
+  }
+
   shutdown(): void {
     this.running = false;
+    this.releaseWatcher?.stop();
+    this.releaseWatcher = null;
     this.cloudApi?.stop();
     this.telegram.stop();
     for (const rt of this.profilesById.values()) {

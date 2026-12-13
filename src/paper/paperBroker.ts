@@ -44,10 +44,31 @@ export interface PaperStats {
   daysRunning: number;
 }
 
+export interface PartialExitEvent {
+  symbol: string;
+  side: "LONG" | "SHORT";
+  price: number;
+  closedQuantity: number;
+  realizedPnlUsdt: number;
+  newStopLoss: number;
+}
+
 export class PaperBroker {
   readonly storage: PaperStorage;
   readonly config: BotConfig;
   private readonly latestTickers = new Map<string, LiveTicker>();
+  private symbolTakerFees = new Map<string, number>();
+
+  updateContractFees(map: Map<string, number>): void {
+    this.symbolTakerFees = new Map(map);
+  }
+
+  getEffectiveTakerFee(symbol: string): number {
+    const r = this.config.risk;
+    if (r.feeMode === "conservative") return 0.0006;
+    if (r.feeMode === "mexc_auto") return this.symbolTakerFees.get(symbol) ?? r.takerFeeRate;
+    return r.takerFeeRate;
+  }
 
   constructor(config: BotConfig) {
     this.config = config;
@@ -77,7 +98,8 @@ export class PaperBroker {
 
   openFromSignal(
     signal: Signal,
-    ticker: LiveTicker
+    ticker: LiveTicker,
+    sizeMultiplier = 1
   ): { opened: boolean; position?: Position; reason: string } {
     if (!isEntrySessionAllowed(signal.symbol, Date.now(), this.config.risk.tradfiWeekendFilter)) {
       return { opened: false, reason: `Sessão TradFi fechada para ${signal.symbol}.` };
@@ -146,7 +168,7 @@ export class PaperBroker {
           : 0;
       const trailingDist =
         signal.trailingAtrMult && signal.trailingAtrMult > 0
-          ? signal.trailingAtrMult * signal.atr
+          ? Math.max(signal.trailingAtrMult * signal.atr, signal.slDistance)
           : 0;
 
       const equity = this.getEquity();
@@ -160,14 +182,21 @@ export class PaperBroker {
         openPositionsCount: openPositions.length,
         symbol: signal.symbol,
         openSymbols: openPositions.map((p) => p.symbol),
-        risk: this.config.risk,
+        risk:
+          sizeMultiplier < 1
+            ? {
+                ...this.config.risk,
+                riskPerTradePct: this.config.risk.riskPerTradePct * Math.max(0.05, sizeMultiplier),
+              }
+            : this.config.risk,
       });
 
       if (!sizing.allowed) {
         return { opened: false, reason: sizing.rejectReason ?? "Rejeitado pelo Risk Manager." };
       }
 
-      const entryFee = sizing.notional * this.config.risk.takerFeeRate;
+      const feeRate = this.getEffectiveTakerFee(signal.symbol);
+      const entryFee = sizing.notional * feeRate;
       if (state.cash < sizing.marginUsed + entryFee) {
         return { opened: false, reason: "Margem livre insuficiente após taxa de entrada." };
       }
@@ -192,6 +221,11 @@ export class PaperBroker {
         fundingPaidUsdt: 0,
         lastFundingTime: Date.now(),
         reason: signal.reason,
+        t1Price: takeProfit > 0 ? entryPrice + 0.5 * (takeProfit - entryPrice) : 0,
+        t1Hit: false,
+        originalQuantity: sizing.quantity,
+        partialRealizedPnlUsdt: 0,
+        effectiveTakerFeeRate: feeRate,
       };
 
       state.cash -= pos.marginUsed + entryFee;
@@ -211,10 +245,10 @@ export class PaperBroker {
       const state = this.storage.getState();
       const exitPrice = applySlippage(rawExitPrice, pos.side, false, this.config.risk.slippageRate);
       const exitNotional = exitPrice * pos.quantity;
-      const exitFee = exitNotional * this.config.risk.takerFeeRate;
+      const exitFee = exitNotional * (pos.effectiveTakerFeeRate || this.getEffectiveTakerFee(pos.symbol));
       const grossPnl = calculateUnrealizedPnl(pos.side, pos.entryPrice, exitPrice, pos.quantity);
       const totalFees = pos.entryFeeUsdt + exitFee;
-      const netPnl = grossPnl - totalFees - pos.fundingPaidUsdt;
+      const netPnl = grossPnl - totalFees - pos.fundingPaidUsdt + (pos.partialRealizedPnlUsdt ?? 0);
       const rMultiple = pos.initialRiskUsdt > 0 ? netPnl / pos.initialRiskUsdt : 0;
 
       state.cash += pos.marginUsed + grossPnl - exitFee;
@@ -258,6 +292,44 @@ export class PaperBroker {
     });
   }
 
+  closePositionPartial(pos: Position, rawExitPrice: number): PartialExitEvent | null {
+    if (pos.t1Hit || pos.quantity <= 0) return null;
+    return this.storage.runTransaction(() => {
+      const state = this.storage.getState();
+      const rate = pos.effectiveTakerFeeRate || this.getEffectiveTakerFee(pos.symbol);
+      const exitPrice = applySlippage(rawExitPrice, pos.side, false, this.config.risk.slippageRate);
+      const closeQty = pos.quantity / 2;
+      const gross = calculateUnrealizedPnl(pos.side, pos.entryPrice, exitPrice, closeQty);
+      const exitFee = exitPrice * closeQty * rate;
+      const entryShare = pos.entryFeeUsdt / 2;
+      const realized = gross - exitFee - entryShare;
+      const marginReleased = pos.marginUsed / 2;
+      state.cash += marginReleased + gross - exitFee;
+      this.storage.saveState(state);
+      pos.quantity -= closeQty;
+      pos.notional /= 2;
+      pos.marginUsed -= marginReleased;
+      pos.entryFeeUsdt -= entryShare;
+      pos.partialRealizedPnlUsdt = (pos.partialRealizedPnlUsdt ?? 0) + realized;
+      pos.t1Hit = true;
+      const buffer = pos.entryPrice * rate * 2;
+      if (pos.side === "LONG") {
+        pos.stopLoss = Math.max(pos.stopLoss, pos.entryPrice + buffer);
+      } else {
+        pos.stopLoss = Math.min(pos.stopLoss, pos.entryPrice - buffer);
+      }
+      this.storage.upsertOpenPosition(pos);
+      return {
+        symbol: pos.symbol,
+        side: pos.side,
+        price: exitPrice,
+        closedQuantity: closeQty,
+        realizedPnlUsdt: realized,
+        newStopLoss: pos.stopLoss,
+      };
+    });
+  }
+
   /**
    * Heartbeat risk check:
    * 1. Applies 8h funding payments using live MEXC funding rates
@@ -266,9 +338,11 @@ export class PaperBroker {
    */
   evaluateOpenPositionsAndRisk(): {
     closedTrades: ClosedTrade[];
+    partialEvents: PartialExitEvent[];
     killSwitchJustTriggered: boolean;
   } {
     const closedTrades: ClosedTrade[] = [];
+    const partialEvents: PartialExitEvent[] = [];
     const now = Date.now();
 
     // 1. Apply UTC 8-hour funding settlements (00:00, 08:00, 16:00 UTC) atomically
@@ -309,12 +383,18 @@ export class PaperBroker {
           closedTrades.push(this.closePosition(pos, exitMark, "STOP_LOSS"));
         } else if (pos.takeProfit > 0 && exitMark >= pos.takeProfit) {
           closedTrades.push(this.closePosition(pos, exitMark, "TAKE_PROFIT"));
+        } else if (!pos.t1Hit && (pos.t1Price ?? 0) > 0 && exitMark >= (pos.t1Price ?? 0)) {
+          const ev = this.closePositionPartial(pos, exitMark);
+          if (ev) partialEvents.push(ev);
         } else if (pos.trailingDist && pos.trailingDist > 0) {
           const best = Math.max(pos.bestPrice ?? pos.entryPrice, exitMark);
+          const favorable = best - pos.entryPrice;
+          const gateOpen =
+            pos.t1Hit === true || favorable >= 0.8 * Math.abs(pos.entryPrice - pos.stopLoss);
           const candidateSl = best - pos.trailingDist;
-          if (best > (pos.bestPrice ?? pos.entryPrice) || candidateSl > pos.stopLoss) {
+          if (best > (pos.bestPrice ?? pos.entryPrice) || (gateOpen && candidateSl > pos.stopLoss)) {
             pos.bestPrice = best;
-            if (candidateSl > pos.stopLoss) pos.stopLoss = candidateSl;
+            if (gateOpen && candidateSl > pos.stopLoss) pos.stopLoss = candidateSl;
             this.storage.upsertOpenPosition(pos);
           }
         }
@@ -324,12 +404,18 @@ export class PaperBroker {
           closedTrades.push(this.closePosition(pos, exitMark, "STOP_LOSS"));
         } else if (pos.takeProfit > 0 && exitMark <= pos.takeProfit) {
           closedTrades.push(this.closePosition(pos, exitMark, "TAKE_PROFIT"));
+        } else if (!pos.t1Hit && (pos.t1Price ?? 0) > 0 && exitMark <= (pos.t1Price ?? 0)) {
+          const ev = this.closePositionPartial(pos, exitMark);
+          if (ev) partialEvents.push(ev);
         } else if (pos.trailingDist && pos.trailingDist > 0) {
           const best = Math.min(pos.bestPrice ?? pos.entryPrice, exitMark);
+          const favorable = pos.entryPrice - best;
+          const gateOpen =
+            pos.t1Hit === true || favorable >= 0.8 * Math.abs(pos.stopLoss - pos.entryPrice);
           const candidateSl = best + pos.trailingDist;
-          if (best < (pos.bestPrice ?? pos.entryPrice) || candidateSl < pos.stopLoss) {
+          if (best < (pos.bestPrice ?? pos.entryPrice) || (gateOpen && candidateSl < pos.stopLoss)) {
             pos.bestPrice = best;
-            if (candidateSl < pos.stopLoss) pos.stopLoss = candidateSl;
+            if (gateOpen && candidateSl < pos.stopLoss) pos.stopLoss = candidateSl;
             this.storage.upsertOpenPosition(pos);
           }
         }
@@ -360,7 +446,7 @@ export class PaperBroker {
       this.storage.saveState(updated);
     }
 
-    return { closedTrades, killSwitchJustTriggered };
+    return { closedTrades, partialEvents, killSwitchJustTriggered };
   }
 
   emergencyKillAll(): ClosedTrade[] {

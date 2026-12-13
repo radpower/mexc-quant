@@ -1655,3 +1655,186 @@ body.privacy-mode .money-val:hover {
 .preflight-item.ok { border-color: rgb(var(--ok-rgb) / 0.28); }
 .preflight-item.warn { border-color: rgb(var(--warn-rgb) / 0.28); }
 .preflight-item.bad { border-color: rgb(var(--bad-rgb) / 0.32); }
+
+/* ═════ v3.1 Quant Desk, Regime, Laws, Fee Presets, Checklist & Glossary ═════ */
+.market-regime-row {
+  margin: 4px 0 2px;
+  min-height: 20px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.regime-pill {
+  font-size: 10px;
+  padding: 2px 7px;
+  letter-spacing: 0.02em;
+}
+.laws-banner {
+  margin-bottom: 14px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.laws-veto { border-color: rgb(var(--bad-rgb) / 0.45); background: var(--color-bad-surface); }
+.laws-scaled { border-color: rgb(var(--warn-rgb) / 0.4); }
+
+.desk-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  gap: 11px;
+}
+.desk-item {
+  padding: 12px 13px;
+  border-radius: 12px;
+  background: var(--color-panel);
+  border: 1px solid var(--color-line);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.desk-item-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.desk-levels {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  font-size: 11.5px;
+  padding: 7px 9px;
+  border-radius: 8px;
+  background: var(--color-surface);
+  border: 1px solid var(--color-line);
+}
+.desk-levels b { color: var(--color-muted); font-weight: 500; margin-right: 3px; }
+.desk-debate {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+@media (max-width: 640px) {
+  .desk-debate { grid-template-columns: 1fr; }
+}
+.desk-side {
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+.desk-side-title {
+  font-weight: 600;
+  font-size: 11px;
+  margin-bottom: 3px;
+}
+.desk-side ul {
+  margin: 0;
+  padding-left: 15px;
+  color: var(--color-muted);
+}
+.desk-side li { margin-bottom: 2px; }
+.desk-judge {
+  font-size: 11.5px;
+  padding-top: 6px;
+  border-top: 1px solid var(--color-line);
+}
+
+.lev-warn {
+  margin-top: 5px;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 4px 8px;
+  border-radius: 7px;
+}
+.lev-warn.warn {
+  color: var(--color-warn);
+  background: rgb(var(--warn-rgb) / 0.1);
+  border: 1px solid rgb(var(--warn-rgb) / 0.3);
+}
+.lev-warn.bad {
+  color: var(--color-bad);
+  background: var(--color-bad-surface);
+  border: 1px solid rgb(var(--bad-rgb) / 0.4);
+}
+.fee-live-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.bt-quality-box {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--color-line);
+}
+.bt-quality-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 8px;
+}
+.bt-q-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--color-panel);
+  border: 1px solid var(--color-line);
+}
+.bt-q-item.pass { border-color: rgb(var(--ok-rgb) / 0.28); }
+.bt-q-item.warn { border-color: rgb(var(--warn-rgb) / 0.28); }
+.bt-q-item.fail { border-color: rgb(var(--bad-rgb) / 0.35); }
+
+.glos-toolbar {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.glos-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(310px, 1fr));
+  gap: 12px;
+}
+.glos-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.glos-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+.glos-term {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--color-fg);
+}
+.glos-summary {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--color-muted);
+}
+.glos-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 8px;
+  border-top: 1px solid var(--color-line);
+}
+.glos-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.glos-note {
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--color-fg);
+}

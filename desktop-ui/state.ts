@@ -4,6 +4,8 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { t, type I18nKey } from "./i18n.ts";
 import type {
   BacktestResponse,
+  DeskReport,
+  DeskResponse,
   FrontendAppState,
   NewsResponse,
   PreflightResponse,
@@ -18,7 +20,8 @@ export type TabId =
   | "news"
   | "tradingview"
   | "telegram"
-  | "settings";
+  | "settings"
+  | "glossary";
 export type ThemeId = "obsidian" | "graphite" | "frost";
 
 export const TAB_ORDER: TabId[] = [
@@ -29,6 +32,7 @@ export const TAB_ORDER: TabId[] = [
   "tradingview",
   "telegram",
   "settings",
+  "glossary",
 ];
 
 const TAB_TITLE_KEYS: Record<TabId, I18nKey> = {
@@ -39,6 +43,7 @@ const TAB_TITLE_KEYS: Record<TabId, I18nKey> = {
   tradingview: "tab.tradingview",
   telegram: "tab.telegram",
   settings: "tab.settings",
+  glossary: "tab.glossary",
 };
 
 export function getTabTitle(tab: TabId): string {
@@ -96,6 +101,12 @@ export const state = {
   btResult: null as BacktestResponse | null,
   preflightLoading: false,
   preflightResult: null as PreflightResponse | null,
+  deskReports: [] as DeskReport[],
+  deskUpdatedAt: 0,
+  deskLoading: false,
+  deskError: null as string | null,
+  glossaryQuery: "",
+  glossaryCat: "all" as "all" | "basics" | "risk" | "indicators" | "metrics" | "strategies",
 };
 
 export function resetSessionState(): void {
@@ -111,6 +122,10 @@ export function resetSessionState(): void {
   state.btResult = null;
   state.btError = "";
   state.preflightResult = null;
+  state.deskReports = [];
+  state.deskUpdatedAt = 0;
+  state.deskLoading = false;
+  state.deskError = null;
 }
 
 const win = getCurrentWindow();
@@ -149,6 +164,21 @@ export const backend = {
     invoke<unknown>("bot_get_candles", { symbol, limit }),
   getNews: (refresh = false) =>
     invoke<NewsResponse>("bot_get_news", { refresh }),
+  desk: async (symbol?: string): Promise<DeskResponse> => {
+    try {
+      return await invoke<DeskResponse>("bot_get_desk", symbol ? { symbol } : {});
+    } catch (err) {
+      const msg = String(err || "");
+      const base = state.app?.session.serverUrl;
+      if (base && /unknown|not found|command/i.test(msg)) {
+        const qs = symbol ? `?symbol=${encodeURIComponent(symbol)}` : "";
+        const res = await fetch(`${base.replace(/\/+$/, "")}/api/v1/desk${qs}`);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return (await res.json()) as DeskResponse;
+      }
+      throw err;
+    }
+  },
   runBacktest: (params: { symbol: string; strategyName: string; days: number }) =>
     invoke<BacktestResponse>("bot_run_backtest", {
       symbol: params.symbol,

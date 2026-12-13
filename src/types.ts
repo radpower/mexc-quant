@@ -73,6 +73,11 @@ export interface Position {
   takeProfit: number;
   /** Optional Chandelier trailing distance in price units (0 = disabled) */
   trailingDist?: number;
+  t1Price?: number;
+  t1Hit?: boolean;
+  originalQuantity?: number;
+  partialRealizedPnlUsdt?: number;
+  effectiveTakerFeeRate?: number;
   /** Best favorable price seen since entry (for trailing stop) */
   bestPrice?: number;
   initialRiskUsdt: number;
@@ -122,6 +127,42 @@ export interface RiskConfig {
   defaultFundingRate8h: number;
   tradfiWeekendFilter: boolean;
   maxAllowedSpreadPct: number;
+  feeMode?: "mexc_auto" | "conservative" | "manual";
+  lossStreakCoolOff?: boolean;
+  maxConsecutiveLosses?: number;
+  coolOffMinutes?: number;
+  symbolCooldownMinutes?: number;
+  sizingMode?: "fixed" | "vol_scaled" | "quarter_kelly";
+}
+
+export type MarketRegime = "TRENDING" | "RANGING" | "HIGH_VOL";
+export type DeskVerdict = "GO" | "GO_SMALLER" | "NO_GO";
+
+export interface DeskReport {
+  symbol: string;
+  updatedAt: number;
+  price: number;
+  regime: MarketRegime;
+  adx: number;
+  trendDir: "UP" | "DOWN" | "FLAT";
+  verdict: DeskVerdict;
+  confidence: number;
+  entry: number;
+  stopLoss: number;
+  target1: number;
+  target2: number;
+  rrRatio: number;
+  bullPoints: string[];
+  bearPoints: string[];
+  judgeNote: string;
+}
+
+export interface TradingLawCheckResult {
+  allowed: boolean;
+  /** Position size multiplier in (0, 1]; 1.0 = full size. Never above 1. */
+  sizeMultiplier: number;
+  verdict: DeskVerdict;
+  reasons: string[];
 }
 
 export interface PriceAlert {
@@ -166,6 +207,8 @@ export interface BacktestMetrics {
   winCount: number;
   lossCount: number;
   winRatePct: number;
+  sortinoRatio: number;
+  qualityChecklist?: Array<{ id: string; label: string; status: "pass" | "warn" | "fail"; detail: string }>;
   profitFactor: number;
   expectancyR: number;
   avgWinR: number;

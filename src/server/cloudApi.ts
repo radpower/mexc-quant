@@ -45,6 +45,7 @@ export interface CloudApiProfileAdapter {
     timeframe: string
   ) => Promise<unknown>;
   getNewsForProfile?: (profileId: string, forceRefresh: boolean) => Promise<unknown>;
+  getDeskForProfile?: (profileId: string, symbol: string | null) => Promise<unknown>;
   managePriceAlertsForProfile?: (
     profileId: string,
     body: Record<string, unknown>
@@ -363,6 +364,21 @@ export class CloudApiServer {
           return sendJson(res, 400, { ok: false, error: err instanceof Error ? err.message : "Invalid JSON" });
         }
         return sendJson(res, 200, await this.adapter.updateProfileSettings(profileId, body));
+      }
+
+      if (method === "GET" && url.pathname === "/api/v1/desk") {
+        if (!this.adapter.getDeskForProfile) {
+          return sendJson(res, 501, { ok: false, error: "Desk unavailable" });
+        }
+        const sym = (url.searchParams.get("symbol") || "").toUpperCase() || null;
+        if (sym && !/^[A-Z0-9]{2,20}_[A-Z0-9]{2,10}$/.test(sym)) {
+          return sendJson(res, 400, { ok: false, error: "Invalid symbol" });
+        }
+        try {
+          return sendJson(res, 200, await this.adapter.getDeskForProfile(profileId, sym));
+        } catch (err) {
+          return sendJson(res, 400, { ok: false, error: err instanceof Error ? err.message : String(err) });
+        }
       }
 
       if (method === "GET" && url.pathname === "/api/v1/news") {

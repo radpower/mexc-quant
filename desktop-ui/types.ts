@@ -40,10 +40,14 @@ export interface OpenPositionWithMark {
   stopLoss: number;
   takeProfit: number;
   trailingDist: number;
+  t1Price?: number;
+  t1Hit?: boolean;
   unrealizedPnl: number;
   fundingPaidUsdt: number;
   reason: string;
 }
+
+export type OpenPosition = OpenPositionWithMark;
 
 export interface ClosedTrade {
   id: string;
@@ -123,6 +127,12 @@ export interface CloudSnapshot {
       defaultFundingRate8h: number;
       tradfiWeekendFilter: boolean;
       maxAllowedSpreadPct: number;
+      feeMode?: "mexc_auto" | "conservative" | "manual";
+      lossStreakCoolOff?: boolean;
+      maxConsecutiveLosses?: number;
+      coolOffMinutes?: number;
+      symbolCooldownMinutes?: number;
+      sizingMode?: "fixed" | "vol_scaled" | "quarter_kelly";
     };
   };
   stats: PaperStats;
@@ -139,6 +149,44 @@ export interface CloudSnapshot {
   telegramMessages?: TelegramChatMessage[];
   priceAlerts?: PriceAlert[];
   tradeNotes?: Record<string, string>;
+  contractFees?: Record<string, number>;
+  regimes?: Record<
+    string,
+    { regime: string; adx: number; atrPct?: number; trendDir: string; summary?: string }
+  >;
+  lawsStatus?: {
+    symbol: string;
+    verdict: string;
+    allowed: boolean;
+    sizeMultiplier: number;
+    reasons: string[];
+    at: number;
+  } | null;
+}
+
+export interface DeskReport {
+  symbol: string;
+  updatedAt: number;
+  price: number;
+  regime: "TRENDING" | "RANGING" | "HIGH_VOL" | string;
+  adx: number;
+  trendDir: "UP" | "DOWN" | "FLAT" | string;
+  verdict: "GO" | "GO_SMALLER" | "NO_GO";
+  confidence: number;
+  entry: number;
+  stopLoss: number;
+  target1: number;
+  target2: number;
+  rrRatio: number;
+  bullPoints: string[];
+  bearPoints: string[];
+  judgeNote: string;
+}
+
+export interface DeskResponse {
+  ok: boolean;
+  updatedAt: number;
+  reports: DeskReport[];
 }
 
 export interface PriceAlert {
@@ -200,6 +248,16 @@ export interface BacktestResponse {
     tradeCount: number;
     winRatePct: number;
     profitFactor: number;
+    sortinoRatio?: number;
+    sharpeRatio?: number;
+    calmarRatio?: number;
+    expectancyR?: number;
+    qualityChecklist?: Array<{
+      id: string;
+      label: string;
+      status: "pass" | "warn" | "fail";
+      detail: string;
+    }>;
     buyAndHoldReturnPct?: number;
   };
   equityCurve: Array<{ timestamp: number; equity: number; drawdownPct: number }>;

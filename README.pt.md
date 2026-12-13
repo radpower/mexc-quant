@@ -53,27 +53,33 @@
 
 ## Funcionalidades
 
-### 1. Terminal Windows Nativo em Rust + Tauri v2 (~4.3 MB)
-- **Interface Obsidian OLED, Temas & Idiomas:** Alterna entre os temas `OBSIDIAN`, `GRAPHITE` e `FROST`, muda instantaneamente entre **English** (por defeito) e **Português (PT-PT)**, usa o Modo Privacidade (tecla `H` ou ícone de olho para desfocar saldos) e atalhos rápidos (`1`–`7` separadores, `M` ordem manual, `R` atualizar, `Esc`).
+### 1. Terminal Windows Nativo em Rust + Tauri v2 (~4.5 MB)
+- **Interface Obsidian OLED, Temas, Atalhos & Dicionário:** Alterna entre os temas `OBSIDIAN`, `GRAPHITE` e `FROST`, muda instantaneamente entre **English** (por defeito) e **Português (PT-PT)**, usa o Modo Privacidade (tecla `H` ou ícone de olho para desfocar saldos), atalhos rápidos (`1`–`8` separadores, `M` ordem manual, `R` atualizar, `Esc`) e o separador interativo **Dicionário / Glossary** com todos os termos técnicos, leis de trading, métricas e as 11 estratégias do bot.
 - **Isolamento de Contas & Segurança:** Cada utilizador tem conta própria (`scrypt` + token Bearer + base de dados SQLite isolada). **Criar Conta** aparece na primeira configuração do dispositivo; nos acessos seguintes entra com as tuas credenciais.
 - **Auto-Updater Verificado por SHA-256:** Verifica novas releases no GitHub, valida tamanho e checksum `SHA256SUMS.txt`, instala silenciosamente na tua pasta (`/D=<caminho>`) e reabre a app automaticamente.
 
-### 2. Radar de Notícias Relevantes & Estratégias Multi-Ativo
+### 2. Comité Quant Desk, Regimes de Mercado & 11 Estratégias Causais
+- **Comité Quant Desk & Deteção de Regime:** Classifica o regime em direto de cada ativo (`TRENDING` / `RANGING` / `HIGH_VOL` via ADX14, EMA 50/200 e ATR% vs mediana de 100 velas) e sintetiza argumentos Bull vs Bear + Juiz de Risco (`GO`, `GO SMALLER`, `NO-GO`) com confiança %, Entrada, Stop Loss, T1, T2 e R:R (`GET /api/v1/desk`).
 - **Notícias Relevantes ao Plano:** Recolhe notícias de cripto, metais, índices dos EUA e catalisadores macro em tempo real via RSS públicos (sem chaves pagas) e classifica cada notícia consoante os ativos e posições abertas do teu plano (`ALTO IMPACTO`, `RELEVANTE`, `MERCADO`).
-- **6 Mercados em Direto (Dados Públicos MEXC Futures):** `BTC_USDT`, `ETH_USDT`, `SOL_USDT`, `XAU_USDT`, `NAS100_USDT` e `SPX500_USDT` — sem assinaturas pagas nem chaves obrigatórias em Paper Trading.
-- **6 Estratégias Estritamente Causais (Zero Lookahead Bias):**
-  - `intraday_15m_momentum` (EMA 20/50 15m + RSI + breakout de 8 velas)
-  - `trend_pullback` (EMA 50/200 1h + ADX + pullback RSI)
-  - `trend_atr_breakout` (Donchian 24h 1h + filtro ATR + TP 2.5R)
-  - `donchian_trend_wide` (Breakout Donchian 48h 1h + TP 3.0R)
+- **6 Mercados em Direto (Dados Públicos MEXC Futures):** `BTC_USDT`, `ETH_USDT`, `SOL_USDT`, `XAU_USDT`, `NAS100_USDT` e `SPX500_USDT` — sincronizados com as taxas reais por contrato da MEXC (`mexc_auto`: `0.00%–0.02%`) sem assinaturas pagas.
+- **11 Estratégias Estritamente Causais (Zero Lookahead Bias):**
+  - `scalp_1m_active` (1m EMA 5/15 + RSI 10 + breakout 3 velas + filtro ADX)
+  - `scalp_5m_momentum` (5m EMA 9/21 + RSI + breakout 5 velas + filtro ADX)
+  - `intraday_15m_momentum` (15m EMA 20/50 + RSI + breakout de 8 velas)
+  - `mean_reversion_rsi` (15m reversão à média por RSI extremo em mercado lateral `ADX < 20`)
+  - `trend_atr_breakout` (1h EMA 50/200 + filtro ADX/ATR + Donchian 24h + TP 2.5R)
+  - `trend_pullback` (1h EMA 50/200 + ADX + pullback RSI)
+  - `donchian_trend_wide` (1h breakout Donchian 48h + TP 3.0R)
   - `cta_trailing_trend` (Donchian 4 dias + trailing stop Chandelier 3.5x ATR)
   - `turtle_4h_trend` (Breakout Turtle 55 velas 4h + trailing stop 4h)
-- **Ordens Manuais & Checklist Pre-Flight Live:** Abre ordens manuais `LONG` ou `SHORT` dimensionadas pelo risco diretamente no Dashboard e testa a prontidão Live das tuas chaves MEXC nas Definições (em modo só de leitura, sem gravar segredos no servidor Cloud).
+  - `crypto_vol_trend` (1h EMA 20/100 + ADX >= 22 + breakout de tendência 24 velas)
+  - `dual_momentum` (1h ROC 24h + inclinação EMA 50 + confirmação RSI)
+- **Saídas Parciais T1/T2 & Ordens Manuais:** Realiza automaticamente 50% em `T1` (movendo o Stop Loss para breakeven + buffer de taxas) e deixa os restantes 50% correr até `T2` com trailing stop desbloqueado apenas após `>= 0.8R` de lucro. Abre ordens manuais `LONG` ou `SHORT` no Dashboard e corre a checklist Live nas Definições.
 
-### 3. Backtester ao Vivo, Análise, Alertas & Espelho Telegram
-- **Backtest Histórico na App & Simulador What-If:** Descarrega velas reais da MEXC (`30D` / `90D`), analisa retorno, win rate, profit factor e drawdown para qualquer estratégia/ativo e aplica-a na Cloud num clique.
+### 3. Quality Gate de Backtest, Análise & Bot Telegram Visual
+- **Backtest Histórico, Métricas de Risco & Simulador What-If:** Descarrega velas reais da MEXC (`30D` / `90D`), analisa retorno, win rate, **Sortino**, **Sharpe**, **Calmar**, **Expectância (R)**, profit factor, drawdown e uma **Quality Checklist** de 6 pontos, aplicando parâmetros na Cloud num clique.
 - **Análise por Ativo, Calendário 90D & Diário de Trades:** PnL desagregado por símbolo, melhor hora UTC, sequências máximas de ganhos/perdas, mapa de calor diário, exportação CSV e notas editáveis por trade em SQLite.
-- **Alertas de Preço & Espelho Telegram Dark Mode:** Cria alertas de preço acima/abaixo com notificação no Windows e no Telegram, consulta o histórico exato de mensagens do bot com botões interativos e recebe relatórios automáticos ao domingo.
+- **Gráficos PNG Obsidian & Espelho Telegram Interativo:** Gera gráficos PNG em modo escuro `#080A0D` de curva de equity e velas 1H com níveis Entry/SL/T1/TP diretamente no Telegram (`/chart`), usa menus interativos (`/desk`, `/news`, `/strategy`, `/risk`, `/trade`), fecha posições individuais por botão, recebe resumos semanais ao domingo e alertas automáticos de novas releases do GitHub (`ReleaseWatcher`).
 
 ---
 
@@ -142,13 +148,13 @@ curl http://<IP-DO-SERVIDOR>:8787/api/v1/health
 
 | Regra | Valor por Defeito | Objetivo |
 | :--- | :--- | :--- |
-| **Risco Fixo / Trade** | `1.0%` do capital (`10 USDT` em `1,000 USDT`) | Tamanho calculado pela distância exata até ao Stop Loss |
 | **Throttle de Drawdown** | `-15%` desde o pico | Reduz automaticamente o risco por trade para metade (`0.5%`) |
 | **Kill-Switch de Emergência** | `-20%` desde o pico | Fecha todas as posições ao mercado, pausa entradas e avisa no Telegram |
 | **Limite de Perda Diária** | Configurável (`% / dia UTC`) | Bloqueia novas entradas até às `00:00 UTC` caso o limite seja atingido |
-| **Alavancagem & Exposição** | Máx `3x` isolada · Máx `3` posições · `1`/cluster | Evita duplicar risco em pares correlacionados |
+| **Dimensionamento & Exposição** | `Fixed` (`1.0%`), `Vol-Scaled` ou `Quarter-Kelly` (`<= 1.0x`) · `3x` defeito (`1x–50x`), máx `3` pos (`1–12`), `1`/cluster (`1–6`) | Calcula tamanho pela distância ao SL evitando sobre-exposição |
+| **Leis de Trading** | Cool-off 3 perdas (`45m`), cooldown pós-SL (`15m`), Don't Chase (`<= 1 ATR`), Stop mín (`>= 0.5 ATR`), R:R mín (`>= 1.5`), Gate EV (`>= 4x` custos) | Bloqueia revenge trading, stops curtos e setups com expectativa negativa |
 | **Sessão TradFi & Spread** | Bloqueio ao fim de semana (`Sex 21:00` → `Dom 23:00 UTC`) · Spread máx `0.15%` | Evita gaps ilíquidos e spreads largos em Ouro e Índices |
-| **Custos Realistas** | `0.06%` taxa taker/lado + `0.03%` slippage/lado + funding `8h` | Elimina inflação artificial nos testes históricos |
+| **Custos Reais MEXC** | `mexc_auto` (`0.00%–0.02%` taxa taker real + `0.01%` slippage + funding `8h`) ou `Stress-Test (0.06%)` | Reflete as taxas reais por contrato da MEXC com opção conservadora |
 
 ---
 
@@ -161,9 +167,14 @@ curl http://<IP-DO-SERVIDOR>:8787/api/v1/health
 | Comando | Ação |
 | :--- | :--- |
 | `/status` | Equity atual, drawdown (`X% / 20%`), posições abertas, estratégia e dias ativos |
+| `/chart` | Gráficos PNG Obsidian `#080A0D` da curva de equity e velas 1H com Entry/SL/T1/TP |
+| `/desk` | Parecer do Comité Quant Desk (`GO` / `GO SMALLER` / `NO-GO`) e análise Bull/Bear |
+| `/news` | Radar de notícias ligado ao plano (`ALTO IMPACTO` / `RELEVANTE` / `MERCADO`) |
+| `/strategy` / `/risk` | Menus interativos para alterar estratégia, risco %, alavancagem, taxas e sizing |
+| `/trade` | Menu rápido de trading para abrir ordens manuais ou fechar posições |
 | `/markets` | Preços bid/ask, spread e funding rates de 8h dos ativos seguidos |
 | `/pnl` | Lucro líquido, ROI %, Win Rate, Profit Factor, taxas e funding |
-| `/positions` | Posições abertas com mark price atual, uPnL, Stop Loss e Take Profit |
+| `/positions` | Posições abertas com mark price, uPnL, SL/TP e botões de fecho/gráfico |
 | `/history` | Trades fechados recentemente |
 | `/export` | Gera e envia o histórico completo em `.csv` |
 | `/pause` / `/resume` | Pausa novas entradas (mantém SL/TP ativos) ou retoma o bot |

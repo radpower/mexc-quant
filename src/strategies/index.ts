@@ -708,6 +708,7 @@ function generateScalpSignals(params: {
   const eSlow = ema(closes, params.slowEma);
   const rArr = rsi(closes, params.rsiPeriod);
   const a14 = atr(candles, 14);
+  const adx14 = adx(candles, 14);
   const dHigh = prevDonchianHigh(candles, params.donchianBars);
   const dLow = prevDonchianLow(candles, params.donchianBars);
 
@@ -731,8 +732,10 @@ function generateScalpSignals(params: {
       continue;
     }
     if (!isEntrySessionAllowed(params.symbol, c.timestamp, risk.tradfiWeekendFilter)) continue;
+    const adxV = adx14[i];
+    if (adxV === null || adxV === undefined || adxV < 20) continue; // anti-chop filter
 
-    const slDist = Math.max(params.slAtrMult * av, c.close * params.minSlPct);
+    const slDist = Math.max(params.slAtrMult * av, c.close * params.minSlPct, 0.5 * av);
     const tpDist = slDist * 2.0;
 
     if (c.close > fast && fast > slow && rv >= params.rsiLongMin && rv <= 80 && c.close > hi) {
@@ -831,7 +834,139 @@ export const scalp1mActiveStrategy: Strategy = {
   },
 };
 
+/** Shared builder for the new causal strategies. */
+function mkSignal(
+  symbol: string,
+  name: string,
+  side: "LONG" | "SHORT",
+  reason: string,
+  c: Candle,
+  av: number,
+  slMult: number,
+  rr: number,
+  trailMult: number
+): Signal {
+  const slDist = Math.max(slMult * av, 0.5 * av);
+  const tpDist = slDist * rr;
+  const dir = side === "LONG" ? 1 : -1;
+  return {
+    symbol,
+    side,
+    strategy: name,
+    reason,
+    signalPrice: c.close,
+    slDistance: slDist,
+    tpDistance: tpDist,
+    stopLoss: c.close - dir * slDist,
+    takeProfit: c.close + dir * tpDist,
+    trailingAtrMult: trailMult,
+    atr: av,
+    timestamp: c.timestamp,
+  };
+}
+
+/** Crypto volatility-trend (1h): EMA 20/100 trend + ADX + Donchian 24 breakout with ATR expansion. */
+export const cryptoVolTrendStrategy: Strategy = {
+  name: "crypto_vol_trend",
+  description: "Tendência com volatilidade 1h: EMA 20/100 + ADX>=22 + rompimento 24 velas, SL 2 ATR, RR 2.0",
+  minBarsRequired: 130,
+  timeframe: "Min60",
+  generateSignals(symbol, candles, risk) {
+    const n = candles.length;
+    const out: Array<Signal | null> = new Array(n).fill(null);
+    if (n < this.minBarsRequired) return out;
+    const closes = candles.map((c) => c.close);
+    const e20 = ema(closes, 20);
+    const e100 = ema(closes, 100);
+    const a = atr(candles, 14);
+    const ad = adx(candles, 14);
+    const hi = prevDonchianHigh(candles, 24);
+    const lo = prevDonchianLow(candles, 24);
+    for (let i = 101; i < n; i++) {
+      const c = candles[i]!;
+      const f = e20[i], s = e100[i], av = a[i], adv = ad[i], h = hi[i], l = lo[i];
+      if (f == null || s == null || av == null || av <= 0 || adv == null || h == null || l == null) continue;
+      if (!isEntrySessionAllowed(symbol, c.timestamp, risk.tradfiWeekendFilter)) continue;
+      if (adv < 22) continue;
+      if (c.close > f && f > s && c.close > h) {
+        out[i] = mkSignal(symbol, this.name, "LONG", `Vol-Trend breakout (ADX=${adv.toFixed(0)})`, c, av, 2.0, 2.0, 2.5);
+      } else if (c.close < f && f < s && c.close < l) {
+        out[i] = mkSignal(symbol, this.name, "SHORT", `Vol-Trend breakdown (ADX=${adv.toFixed(0)})`, c, av, 2.0, 2.0, 2.5);
+      }
+    }
+    return out;
+  },
+};
+
+/** Dual momentum (1h): absolute (24h ROC sign) + relative (EMA50 slope agreement), RSI confirmation. */
+export const dualMomentumStrategy: Strategy = {
+  name: "dual_momentum",
+  description: "Momentum duplo 1h: ROC 24h + inclinação EMA50 + RSI, SL 2 ATR, RR 2.0",
+  minBarsRequired: 80,
+  timeframe: "Min60",
+  generateSignals(symbol, candles, risk) {
+    const n = candles.length;
+    const out: Array<Signal | null> = new Array(n).fill(null);
+    if (n < this.minBarsRequired) return out;
+    const closes = candles.map((c) => c.close);
+    const e50 = ema(closes, 50);
+    const r = rsi(closes, 14);
+    const a = atr(candles, 14);
+    const ad = adx(candles, 14);
+    for (let i = 55; i < n; i++) {
+      const c = candles[i]!;
+      const e = e50[i], ePrev = e50[i - 5], rv = r[i], av = a[i], adv = ad[i];
+      if (e == null || ePrev == null || rv == null || av == null || av <= 0 || adv == null) continue;
+      if (!isEntrySessionAllowed(symbol, c.timestamp, risk.tradfiWeekendFilter)) continue;
+      if (adv < 20) continue;
+      const prev = closes[i - 24];
+      if (prev === undefined || prev <= 0) continue;
+      const roc = (c.close - prev) / prev;
+      if (roc > 0.01 && e > ePrev && c.close > e && rv >= 55 && rv <= 75) {
+        out[i] = mkSignal(symbol, this.name, "LONG", `Dual momentum (ROC24=${(roc * 100).toFixed(1)}%)`, c, av, 2.0, 2.0, 2.5);
+      } else if (roc < -0.01 && e < ePrev && c.close < e && rv <= 45 && rv >= 25) {
+        out[i] = mkSignal(symbol, this.name, "SHORT", `Dual momentum (ROC24=${(roc * 100).toFixed(1)}%)`, c, av, 2.0, 2.0, 2.5);
+      }
+    }
+    return out;
+  },
+};
+
+/** Mean reversion (15m): RSI(14) extremes in a low-ADX range, fade toward the 20-bar mean. */
+export const meanReversionRsiStrategy: Strategy = {
+  name: "mean_reversion_rsi",
+  description: "Reversão à média 15m: RSI extremo em mercado lateral (ADX<20), SL 1.5 ATR, RR 1.6",
+  minBarsRequired: 60,
+  timeframe: "Min15",
+  generateSignals(symbol, candles, risk) {
+    const n = candles.length;
+    const out: Array<Signal | null> = new Array(n).fill(null);
+    if (n < this.minBarsRequired) return out;
+    const closes = candles.map((c) => c.close);
+    const r = rsi(closes, 14);
+    const a = atr(candles, 14);
+    const ad = adx(candles, 14);
+    const mid = sma(closes, 20);
+    for (let i = 30; i < n; i++) {
+      const c = candles[i]!;
+      const rv = r[i], av = a[i], adv = ad[i], m = mid[i];
+      if (rv == null || av == null || av <= 0 || adv == null || m == null) continue;
+      if (!isEntrySessionAllowed(symbol, c.timestamp, risk.tradfiWeekendFilter)) continue;
+      if (adv >= 20) continue;
+      if (rv <= 25 && c.close < m) {
+        out[i] = mkSignal(symbol, this.name, "LONG", `Reversão RSI=${rv.toFixed(0)} (lateral)`, c, av, 1.5, 1.6, 0);
+      } else if (rv >= 75 && c.close > m) {
+        out[i] = mkSignal(symbol, this.name, "SHORT", `Reversão RSI=${rv.toFixed(0)} (lateral)`, c, av, 1.5, 1.6, 0);
+      }
+    }
+    return out;
+  },
+};
+
 export const STRATEGIES: Record<string, Strategy> = {
+  crypto_vol_trend: cryptoVolTrendStrategy,
+  dual_momentum: dualMomentumStrategy,
+  mean_reversion_rsi: meanReversionRsiStrategy,
   scalp_1m_active: scalp1mActiveStrategy,
   scalp_5m_momentum: scalp5mMomentumStrategy,
   intraday_15m_momentum: intraday15mMomentumStrategy,
@@ -864,5 +999,8 @@ export function listPrimaryStrategies(): Strategy[] {
     donchianTrendWideStrategy,
     ctaTrailingTrendStrategy,
     turtle4hTrendStrategy,
+    cryptoVolTrendStrategy,
+    dualMomentumStrategy,
+    meanReversionRsiStrategy,
   ];
 }

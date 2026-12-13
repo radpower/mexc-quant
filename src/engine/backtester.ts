@@ -393,6 +393,37 @@ export function runPortfolioBacktest(
   }
 
   const calmarRatio = maxDdPct > 0 ? cagrPct / maxDdPct : 0;
+
+  let sortinoRatio = 0;
+  if (returns.length > 10) {
+    const mean = returns.reduce((a, b) => a + b, 0) / returns.length;
+    const downVar = returns.reduce((a, r) => a + (r < 0 ? r * r : 0), 0) / returns.length;
+    const downStd = Math.sqrt(downVar);
+    const periodsPerYear = YEAR_MS / (6 * 3_600_000);
+    sortinoRatio = downStd > 0 ? (mean / downStd) * Math.sqrt(periodsPerYear) : mean > 0 ? 99 : 0;
+  }
+
+  type Check = { id: string; label: string; status: "pass" | "warn" | "fail"; detail: string };
+  const grade = (id: string, label: string, pass: boolean, warn: boolean, detail: string): Check => ({
+    id,
+    label,
+    status: pass ? "pass" : warn ? "warn" : "fail",
+    detail,
+  });
+  const qualityChecklist: Check[] = [
+    grade("sample", "Amostra de trades", trades.length >= 100, trades.length >= 30, `${trades.length} trades (ideal >= 100)`),
+    grade("expectancy", "Expectancy positiva", expectancyR > 0.1, expectancyR > 0, `${expectancyR.toFixed(2)}R por trade`),
+    grade("pf", "Profit Factor", profitFactor >= 1.3, profitFactor >= 1.0, `PF ${profitFactor.toFixed(2)}`),
+    grade("dd", "Drawdown máximo", maxDdPct <= 15, maxDdPct <= 25, `${maxDdPct.toFixed(1)}%`),
+    grade("sortino", "Sortino", sortinoRatio >= 1.0, sortinoRatio > 0, `Sortino ${sortinoRatio.toFixed(2)}`),
+    grade(
+      "costs",
+      "Custos vs lucro bruto",
+      grossWin > 0 && (grossWin - grossLoss > 0) && (trades.reduce((s, t) => s + t.feesUsdt, 0) / Math.max(1e-9, grossWin)) < 0.25,
+      grossWin > 0 && (trades.reduce((s, t) => s + t.feesUsdt, 0) / Math.max(1e-9, grossWin)) < 0.5,
+      `Taxas = ${(grossWin > 0 ? (trades.reduce((s, t) => s + t.feesUsdt, 0) / grossWin) * 100 : 0).toFixed(0)}% do ganho bruto`
+    ),
+  ];
   const totalFeesUsdt = trades.reduce((s, t) => s + t.feesUsdt, 0);
   const totalFundingUsdt = trades.reduce((s, t) => s + t.fundingUsdt, 0);
 
@@ -428,6 +459,8 @@ export function runPortfolioBacktest(
       avgLossR,
       sharpeRatio,
       calmarRatio,
+      sortinoRatio,
+      qualityChecklist,
       totalFeesUsdt,
       totalFundingUsdt,
       killSwitchTriggered,

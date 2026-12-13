@@ -15,7 +15,12 @@ import {
 import { animateNumber, flashCard } from "../extras.ts";
 import { t } from "../i18n.ts";
 import { state } from "../state.ts";
-import type { CloudSnapshot, MarketCardSnapshot, OpenPositionWithMark } from "../types.ts";
+import type {
+  CloudSnapshot,
+  DeskReport,
+  MarketCardSnapshot,
+  OpenPositionWithMark,
+} from "../types.ts";
 
 function buildClusterPillsHtml(snap: CloudSnapshot): string {
   const counts: Record<"CRYPTO" | "METALS" | "INDICES", number> = {
@@ -97,14 +102,161 @@ function buildMarketPosHtml(hasPos: OpenPositionWithMark | undefined): string {
   if (!hasPos) {
     return `<span class="text-faint" style="font-size:11px;">${esc(t("dash.noPosition"))}</span>`;
   }
+  const t1Badge = hasPos.t1Hit
+    ? `<span class="badge badge-ok" style="font-size:10px;padding:1px 6px;">${esc(t("dash.t1Hit"))}</span>`
+    : hasPos.t1Price && hasPos.t1Price > 0
+    ? `<span class="mono text-muted" style="font-size:10px;">T1 ${fmtPrice(hasPos.t1Price)}</span>`
+    : "";
   return `
-    <div style="display:flex;align-items:center;justify-content:space-between;width:100%;">
-      <span class="badge ${hasPos.side === "LONG" ? "badge-ok" : "badge-bad"}">${hasPos.side} ${hasPos.leverage}x</span>
+    <div style="display:flex;align-items:center;justify-content:space-between;width:100%;gap:6px;">
+      <div style="display:flex;align-items:center;gap:5px;min-width:0;">
+        <span class="badge ${hasPos.side === "LONG" ? "badge-ok" : "badge-bad"}">${hasPos.side} ${hasPos.leverage}x</span>
+        ${t1Badge}
+      </div>
       <span class="mono money-val ${hasPos.unrealizedPnl >= 0 ? "text-ok" : "text-bad"}" style="font-weight:600;font-size:11.5px;">
         ${fmtMoney(hasPos.unrealizedPnl, true)} USDT
       </span>
     </div>
   `;
+}
+
+function buildRegimePillHtml(snap: CloudSnapshot, symbol: string): string {
+  const reg = snap.regimes?.[symbol];
+  if (!reg) return "";
+  const r = String(reg.regime || "").toUpperCase();
+  const cls =
+    r === "TRENDING" ? "badge badge-ok" : r === "HIGH_VOL" ? "badge badge-bad" : "badge badge-warn";
+  const label =
+    r === "TRENDING"
+      ? t("dash.regime.trending")
+      : r === "HIGH_VOL"
+      ? t("dash.regime.highVol")
+      : t("dash.regime.ranging");
+  const arrow = reg.trendDir === "UP" ? "↑" : reg.trendDir === "DOWN" ? "↓" : "→";
+  const adxTxt = Number.isFinite(reg.adx) ? ` · ADX ${Math.round(reg.adx)}` : "";
+  return `<span class="${cls} regime-pill mono" title="${esc(reg.summary || "")}">${arrow} ${esc(label)}${adxTxt}</span>`;
+}
+
+function buildLawsBannerHtml(snap: CloudSnapshot): string {
+  const law = snap.lawsStatus;
+  if (!law) return "";
+  if (!law.allowed) {
+    const reasons = (law.reasons || []).slice(0, 2).join(" · ");
+    return `
+      <div class="card laws-banner laws-veto">
+        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+          <span class="badge badge-bad">${esc(law.verdict)}</span>
+          <span class="card-title text-bad" style="font-size:12.5px;">${esc(
+            t("dash.lawsVeto", { sym: shortSym(law.symbol), verdict: law.verdict })
+          )}</span>
+        </div>
+        <div class="mono text-muted" style="font-size:11.5px;">${esc(reasons)}</div>
+      </div>`;
+  }
+  if (law.sizeMultiplier > 0 && law.sizeMultiplier < 0.99) {
+    const reasons = (law.reasons || []).slice(0, 2).join(" · ");
+    return `
+      <div class="card laws-banner laws-scaled">
+        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+          <span class="badge badge-warn">${esc(law.verdict)}</span>
+          <span class="card-title text-warn" style="font-size:12.5px;">${esc(
+            t("dash.lawsScaled", {
+              sym: shortSym(law.symbol),
+              pct: Math.round(law.sizeMultiplier * 100),
+            })
+          )}</span>
+        </div>
+        <div class="mono text-muted" style="font-size:11.5px;">${esc(reasons)}</div>
+      </div>`;
+  }
+  return "";
+}
+
+function verdictMeta(v: DeskReport["verdict"]): { cls: string; label: string } {
+  if (v === "GO") return { cls: "badge badge-ok", label: "GO" };
+  if (v === "GO_SMALLER") return { cls: "badge badge-warn", label: "GO SMALLER" };
+  return { cls: "badge badge-bad", label: "NO-GO" };
+}
+
+function buildDeskCardInnerHtml(): string {
+  const updatedStr = state.deskUpdatedAt
+    ? new Date(state.deskUpdatedAt).toISOString().slice(11, 16) + " UTC"
+    : "";
+
+  let bodyHtml = `<div class="text-muted" style="font-size:12.5px;padding:10px 0;">${esc(t("dash.deskEmpty"))}</div>`;
+  if (state.deskLoading) {
+    bodyHtml = `<div class="candle-loading" style="min-height:110px;"><span class="spinner"></span> ${esc(t("dash.deskRefreshing"))}</div>`;
+  } else if (state.deskError) {
+    bodyHtml = `<div class="text-bad mono" style="font-size:12px;padding:10px 0;">${esc(state.deskError)}</div>`;
+  } else if (state.deskReports.length > 0) {
+    bodyHtml = `
+      <div class="desk-grid">
+        ${state.deskReports
+          .map((r) => {
+            const vm = verdictMeta(r.verdict);
+            const arrow = r.trendDir === "UP" ? "↑" : r.trendDir === "DOWN" ? "↓" : "→";
+            const bulls = r.bullPoints
+              .slice(0, 3)
+              .map((p) => `<li>${esc(p)}</li>`)
+              .join("");
+            const bears = r.bearPoints
+              .slice(0, 3)
+              .map((p) => `<li>${esc(p)}</li>`)
+              .join("");
+            return `
+              <div class="desk-item">
+                <div class="desk-item-head">
+                  <div style="display:flex;align-items:center;gap:7px;flex-wrap:wrap;">
+                    <span class="brand" style="font-weight:700;font-size:14px;">${esc(shortSym(r.symbol))}</span>
+                    <span class="badge mono">${arrow} ${esc(r.regime)} · ADX ${Math.round(r.adx)}</span>
+                  </div>
+                  <div style="display:flex;align-items:center;gap:6px;">
+                    <span class="mono text-muted" style="font-size:11px;">${esc(t("dash.deskConf", { pct: Math.round(r.confidence) }))}</span>
+                    <span class="${vm.cls}">${vm.label}</span>
+                  </div>
+                </div>
+                <div class="desk-levels mono">
+                  <span><b>${esc(t("dash.deskEntry"))}</b> ${fmtPrice(r.entry)}</span>
+                  <span class="text-bad"><b>${esc(t("dash.deskSl"))}</b> ${fmtPrice(r.stopLoss)}</span>
+                  <span class="text-ok"><b>${esc(t("dash.deskT1"))}</b> ${fmtPrice(r.target1)}</span>
+                  <span class="text-ok"><b>${esc(t("dash.deskT2"))}</b> ${fmtPrice(r.target2)}</span>
+                  <span><b>${esc(t("dash.deskRr"))}</b> ${r.rrRatio.toFixed(1)}x</span>
+                </div>
+                <div class="desk-debate">
+                  <div class="desk-side bull">
+                    <div class="desk-side-title text-ok">${esc(t("dash.deskBull"))}</div>
+                    <ul>${bulls || `<li class="text-faint">—</li>`}</ul>
+                  </div>
+                  <div class="desk-side bear">
+                    <div class="desk-side-title text-bad">${esc(t("dash.deskBear"))}</div>
+                    <ul>${bears || `<li class="text-faint">—</li>`}</ul>
+                  </div>
+                </div>
+                <div class="desk-judge text-muted">${esc(r.judgeNote)}</div>
+              </div>`;
+          })
+          .join("")}
+      </div>`;
+  }
+
+  return `
+    <div class="card-header" style="margin-bottom:10px;">
+      <div>
+        <div class="card-title">${esc(t("dash.deskTitle"))}</div>
+        <div class="text-muted" style="font-size:11.5px;margin-top:2px;">${esc(t("dash.deskSubtitle"))}${updatedStr ? ` · ${esc(updatedStr)}` : ""}</div>
+      </div>
+      <button class="btn btn-sm btn-primary" data-action="refreshDesk" ${state.deskLoading ? "disabled" : ""}>
+        ${state.deskLoading ? `<span class="spinner"></span> ${esc(t("dash.deskRefreshing"))}` : esc(t("dash.deskRefresh"))}
+      </button>
+    </div>
+    ${bodyHtml}
+  `;
+}
+
+export function patchDeskCard(): void {
+  const el = document.getElementById("liveDeskCard");
+  if (!el) return;
+  el.innerHTML = buildDeskCardInnerHtml();
 }
 
 function getSessionPillMeta(m: MarketCardSnapshot): { cls: string; text: string } {
@@ -128,6 +280,7 @@ function buildMarketsHtml(snap: CloudSnapshot): string {
             <span id="liveSession-${esc(m.symbol)}" class="${badge.cls}">${badge.text}</span>
           </div>
           <div id="livePrice-${esc(m.symbol)}" class="mono market-price">${fmtPrice(m.lastPrice)}</div>
+          <div id="liveRegime-${esc(m.symbol)}" class="market-regime-row">${buildRegimePillHtml(snap, m.symbol)}</div>
           <div id="liveSpark-${esc(m.symbol)}" class="market-spark">
             ${buildSparklineSvg(m.sparkline ?? [], m.symbol)}
           </div>
@@ -183,6 +336,7 @@ export function renderDashboardHtml(snap: CloudSnapshot, cloudErr: string): stri
   return `
     ${errBanner}
     ${killBanner}
+    <div id="liveLawsSlot">${buildLawsBannerHtml(snap)}</div>
 
     <div class="hero-grid">
       <div class="card hero-chart-card">
@@ -214,6 +368,10 @@ export function renderDashboardHtml(snap: CloudSnapshot, cloudErr: string): stri
 
     <div id="liveMarketsGrid" class="grid-markets">
       ${buildMarketsHtml(snap)}
+    </div>
+
+    <div id="liveDeskCard" class="card" style="margin-bottom:14px;">
+      ${buildDeskCardInnerHtml()}
     </div>
 
     <div class="card activity-card">
@@ -272,6 +430,9 @@ export function patchDashboardInPlace(snap: CloudSnapshot, cloudErr: string): bo
     }
   }
 
+  const lawsSlot = document.getElementById("liveLawsSlot");
+  if (lawsSlot) lawsSlot.innerHTML = buildLawsBannerHtml(snap);
+
   const { stats, config, markets, openPositionsWithMark } = snap;
   animateNumber(eq, stats.equity, (v) => fmtMoney(v));
 
@@ -323,6 +484,8 @@ export function patchDashboardInPlace(snap: CloudSnapshot, cloudErr: string): bo
           sessEl.className = b.cls;
           sessEl.textContent = b.text;
         }
+        const regEl = document.getElementById(`liveRegime-${m.symbol}`);
+        if (regEl) regEl.innerHTML = buildRegimePillHtml(snap, m.symbol);
         const sparkEl = document.getElementById(`liveSpark-${m.symbol}`);
         if (sparkEl) sparkEl.innerHTML = buildSparklineSvg(m.sparkline ?? [], m.symbol);
 
