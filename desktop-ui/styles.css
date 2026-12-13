@@ -2193,3 +2193,199 @@ body.privacy-mode .money-val:hover {
   background: var(--color-panel);
   border: 1px solid var(--color-line);
 }
+
+/* ═════ v3.4 Drag SL/TP, AI Quant, Autopsy, Monte Carlo, Correlation & Matrix ═════ */
+.bot-lw-host {
+  position: relative;
+  flex: 1;
+  min-height: 290px;
+}
+.lw-drag-pill {
+  position: absolute;
+  left: 12px;
+  z-index: 25;
+  pointer-events: none;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  background: var(--color-raised);
+  color: var(--color-fg);
+  box-shadow: 0 0 0 1px var(--color-line-strong), 0 8px 20px -4px rgb(0 0 0 / 0.5);
+}
+.lw-drag-pill.ok { border: 1px solid rgb(var(--ok-rgb) / 0.55); color: var(--color-ok); }
+.lw-drag-pill.bad { border: 1px solid rgb(var(--bad-rgb) / 0.55); color: var(--color-bad); }
+
+.ai-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--color-ok);
+  background: rgb(var(--ok-rgb) / 0.12);
+  border: 1px solid rgb(var(--ok-rgb) / 0.35);
+  transition: transform 0.18s var(--ease-spring), background-color 0.2s ease;
+}
+.ai-pill:hover {
+  background: rgb(var(--ok-rgb) / 0.22);
+  transform: translateY(-1px);
+}
+
+.ai-shell-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: calc(100vh - 190px);
+}
+.ai-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.ai-starters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.ai-messages {
+  flex: 1;
+  min-height: 240px;
+  max-height: 460px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border-radius: 12px;
+  background: var(--color-panel);
+  border: 1px solid var(--color-line);
+}
+.ai-empty {
+  text-align: center;
+  padding: 40px 16px;
+}
+.ai-msg {
+  display: flex;
+}
+.ai-msg.user { justify-content: flex-end; }
+.ai-msg.assistant { justify-content: flex-start; }
+.ai-bubble {
+  max-width: min(760px, 90%);
+  padding: 10px 13px;
+  border-radius: 13px;
+  background: var(--color-surface);
+  border: 1px solid var(--color-line);
+}
+.ai-msg.user .ai-bubble {
+  background: rgb(var(--ok-rgb) / 0.12);
+  border-color: rgb(var(--ok-rgb) / 0.3);
+}
+.ai-bubble-meta {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 10px;
+  color: var(--color-faint);
+  margin-bottom: 4px;
+}
+.ai-bubble-body {
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--color-fg);
+}
+.ai-actions-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 9px;
+  padding-top: 8px;
+  border-top: 1px solid var(--color-line);
+}
+.ai-composer {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+}
+.ai-input {
+  flex: 1;
+  height: auto;
+  min-height: 44px;
+  padding: 9px 12px;
+  resize: none;
+}
+
+.autopsy-insights {
+  margin: 12px 0 0;
+  padding: 10px 12px 10px 26px;
+  border-radius: 10px;
+  background: var(--color-panel);
+  border: 1px solid var(--color-line);
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--color-muted);
+}
+.autopsy-insights li { margin-bottom: 3px; }
+
+.opt-box {
+  padding: 11px 12px;
+  border-radius: 12px;
+  background: var(--color-panel);
+  border: 1px solid var(--color-line);
+  margin-bottom: 12px;
+}
+.opt-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 8px;
+}
+.opt-chip {
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--color-surface);
+  border: 1px solid var(--color-line);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.wf-box {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--color-line);
+}
+
+.corr-table th,
+.corr-table td {
+  text-align: center;
+  padding: 7px 8px;
+  font-size: 11.5px;
+}
+.corr-cell {
+  border-radius: 6px;
+  font-weight: 600;
+}
+
+.sym-matrix-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(165px, 1fr));
+  gap: 8px;
+}
+.sym-matrix-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 7px 9px;
+  border-radius: 10px;
+  background: var(--color-panel);
+  border: 1px solid var(--color-line);
+}
+.sym-matrix-item label {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--color-muted);
+}

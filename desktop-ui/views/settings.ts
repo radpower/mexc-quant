@@ -120,7 +120,18 @@ export function renderSettingsHtml(snap: CloudSnapshot): string {
   const macroGuard = config.risk.macroBlackoutGuard ?? true;
   const macroMin = config.risk.macroBlackoutMinutes ?? 30;
   const dailyReport = config.risk.dailyReportEnabled ?? true;
+  const timeStopHours = config.risk.timeStopHours ?? 0;
+  const extremeFundingPct = config.risk.extremeFundingAlertPct ?? 0.05;
   const levWarn = buildLevWarnHtml(config.risk.maxLeverage);
+  const symStratMap = snap.symbolStrategies ?? {};
+  const aiCfg = snap.aiConfig ?? {
+    provider: "gemini",
+    mode: "analyst",
+    model: "gemini-2.5-flash",
+    baseUrl: "",
+    hasApiKey: false,
+    apiKeyMasked: "",
+  };
 
   const contractEntries = Object.entries(snap.contractFees ?? {});
   const liveFeeBadges = contractEntries.length
@@ -229,6 +240,16 @@ export function renderSettingsHtml(snap: CloudSnapshot): string {
             <input id="cfgLiveCap" type="number" min="10" max="5000" step="10" class="input mono" value="${liveCap}" />
           </div>
         </div>
+        <div class="field-row">
+          <div class="field">
+            <label for="cfgTimeStop">${esc(t("set.timeStop"))}</label>
+            <input id="cfgTimeStop" type="number" min="0" max="168" step="1" class="input mono" value="${timeStopHours}" />
+          </div>
+          <div class="field">
+            <label for="cfgFundingAlert">${esc(t("set.fundingAlert"))}</label>
+            <input id="cfgFundingAlert" type="number" min="0" max="2" step="0.01" class="input mono" value="${extremeFundingPct}" />
+          </div>
+        </div>
         <label class="check-row">
           <input id="cfgMacroGuard" type="checkbox" ${macroGuard ? "checked" : ""} />
           <span>${esc(t("set.macroGuard"))}</span>
@@ -241,12 +262,35 @@ export function renderSettingsHtml(snap: CloudSnapshot): string {
           <label>${esc(t("set.activeAssets"))}</label>
           <div style="display:flex;gap:8px;flex-wrap:wrap;">${symChecks}</div>
         </div>
+        <div class="field" style="margin-top:6px;">
+          <label>${esc(t("set.symMatrixTitle"))} <span class="text-faint">(${esc(t("set.symMatrixDesc"))})</span></label>
+          <div class="sym-matrix-grid">
+            ${SETTINGS_SYMBOLS.map((sym) => {
+              const curOv = symStratMap[sym] || "";
+              const opts = [
+                `<option value="">${esc(t("set.inheritGlobal"))}</option>`,
+                ...strategies.map(
+                  (s) =>
+                    `<option value="${esc(s.name)}" ${s.name === curOv ? "selected" : ""}>${esc(s.name)}</option>`
+                ),
+              ].join("");
+              return `
+                <div class="sym-matrix-item">
+                  <label for="cfgSymStrat-${esc(sym)}" class="mono">${esc(shortSym(sym))}</label>
+                  <select id="cfgSymStrat-${esc(sym)}" class="select select-sm mono">${opts}</select>
+                </div>`;
+            }).join("")}
+          </div>
+        </div>
         <label class="check-row">
           <input id="cfgTradfiFilter" type="checkbox" ${config.risk.tradfiWeekendFilter ? "checked" : ""} />
           <span>${esc(t("set.tradfiFilter"))}</span>
         </label>
-        <div class="btn-row" style="margin-top:14px;">
+        <div class="btn-row" style="margin-top:14px;flex-wrap:wrap;">
           <button class="btn btn-primary" data-action="saveSettings">${esc(t("set.saveCloud"))}</button>
+          <button type="button" class="btn" data-action="exportPreset">${esc(t("set.presetExport"))}</button>
+          <button type="button" class="btn" data-action="triggerImportPreset">${esc(t("set.presetImport"))}</button>
+          <input id="presetFileInput" type="file" accept=".json,application/json" hidden />
         </div>
       </div>
 
@@ -308,6 +352,56 @@ export function renderSettingsHtml(snap: CloudSnapshot): string {
         <div style="margin-top:18px;padding-top:14px;border-top:1px solid var(--color-line);" class="btn-row">
           <button class="btn btn-danger" data-action="askResetPaper">${esc(t("set.resetPaper"))}</button>
           <button class="btn" data-action="logout">${esc(t("pop.logout"))}</button>
+        </div>
+      </div>
+
+      <div class="card" style="grid-column:1 / -1;">
+        <div class="card-header">
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            <div class="card-title">${esc(t("set.aiTitle"))}</div>
+            ${
+              aiCfg.hasApiKey
+                ? `<span class="badge badge-ok mono">${esc(t("ai.ready"))} · ${esc(aiCfg.apiKeyMasked)}</span>`
+                : `<span class="badge mono">${esc(aiCfg.mode)}</span>`
+            }
+          </div>
+          <button type="button" class="btn btn-sm" data-open-url="https://aistudio.google.com/apikey">${esc(t("set.aiGetKey"))}</button>
+        </div>
+        <div class="field-row">
+          <div class="field">
+            <label for="cfgAiProvider">${esc(t("set.aiProvider"))}</label>
+            <select id="cfgAiProvider" class="select">
+              <option value="gemini" ${aiCfg.provider === "gemini" ? "selected" : ""}>${esc(t("set.aiProvGemini"))}</option>
+              <option value="openai_compat" ${aiCfg.provider === "openai_compat" ? "selected" : ""}>${esc(t("set.aiProvOpenAi"))}</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="cfgAiMode">${esc(t("set.aiMode"))}</label>
+            <select id="cfgAiMode" class="select">
+              <option value="off" ${aiCfg.mode === "off" ? "selected" : ""}>${esc(t("set.aiModeOff"))}</option>
+              <option value="analyst" ${aiCfg.mode === "analyst" ? "selected" : ""}>${esc(t("set.aiModeAnalyst"))}</option>
+              <option value="veto_and_size" ${aiCfg.mode === "veto_and_size" ? "selected" : ""}>${esc(t("set.aiModeVeto"))}</option>
+              <option value="autopilot" ${aiCfg.mode === "autopilot" ? "selected" : ""}>${esc(t("set.aiModeAuto"))}</option>
+            </select>
+          </div>
+        </div>
+        <div class="field-row">
+          <div class="field">
+            <label for="cfgAiKey">${esc(t("set.aiKey"))}</label>
+            <input id="cfgAiKey" type="password" class="input mono" placeholder="${esc(t("set.aiKeyPh"))}" autocomplete="off" />
+          </div>
+          <div class="field">
+            <label for="cfgAiModel">${esc(t("set.aiModel"))}</label>
+            <input id="cfgAiModel" class="input mono" value="${esc(aiCfg.model || "gemini-2.5-flash")}" />
+          </div>
+        </div>
+        <div class="field">
+          <label for="cfgAiBaseUrl">${esc(t("set.aiBaseUrl"))}</label>
+          <input id="cfgAiBaseUrl" class="input mono" placeholder="https://api.openai.com/v1" value="${esc(aiCfg.baseUrl || "")}" />
+        </div>
+        <div class="btn-row" style="margin-top:10px;">
+          <button type="button" class="btn btn-primary" data-action="saveAiConfig">${esc(t("set.aiSave"))}</button>
+          ${aiCfg.hasApiKey ? `<button type="button" class="btn btn-danger" data-action="clearAiKey">${esc(t("set.aiClearKey"))}</button>` : ""}
         </div>
       </div>
 
@@ -389,12 +483,19 @@ export function collectSettingsPatch(): {
     return { ok: false, error: t("set.badThrottle") };
   }
 
+  const symbolStrategies: Record<string, string> = {};
+  for (const sym of SETTINGS_SYMBOLS) {
+    const ov = val(`cfgSymStrat-${sym}`).trim();
+    if (ov) symbolStrategies[sym] = ov;
+  }
+
   return {
     ok: true,
     patch: {
       instanceName: val("cfgInstance"),
       strategyName: val("cfgStrategy"),
       symbols: checkedSymbols.length > 0 ? checkedSymbols : ["BTC_USDT"],
+      symbolStrategies,
       risk: {
         initialCapital: Math.min(1_000_000, Math.max(100, numVal("cfgCapital", 1000))),
         riskPerTradePct: Math.min(5, Math.max(0.1, numVal("cfgRiskPct", 1.0))),
@@ -419,7 +520,65 @@ export function collectSettingsPatch(): {
         macroBlackoutGuard: checked("cfgMacroGuard"),
         macroBlackoutMinutes: Math.min(120, Math.max(5, Math.floor(numVal("cfgMacroMin", 30)))),
         dailyReportEnabled: checked("cfgDailyReport"),
+        timeStopHours: Math.min(168, Math.max(0, Math.floor(numVal("cfgTimeStop", 0)))),
+        extremeFundingAlertPct: Math.min(2, Math.max(0, numVal("cfgFundingAlert", 0.05))),
       },
     },
   };
+}
+
+export function applyPresetToSettingsForm(raw: unknown): boolean {
+  if (!raw || typeof raw !== "object") return false;
+  const obj = raw as Record<string, unknown>;
+  const risk = (obj.risk && typeof obj.risk === "object" ? obj.risk : obj) as Record<string, unknown>;
+  const setVal = (id: string, v: unknown): void => {
+    const el = document.getElementById(id) as HTMLInputElement | HTMLSelectElement | null;
+    if (el && v !== undefined && v !== null) el.value = String(v);
+  };
+  const setChk = (id: string, v: unknown): void => {
+    const el = document.getElementById(id) as HTMLInputElement | null;
+    if (el && typeof v === "boolean") el.checked = v;
+  };
+  if (typeof obj.strategyName === "string") setVal("cfgStrategy", obj.strategyName);
+  if (Array.isArray(obj.symbols)) {
+    const set = new Set(obj.symbols.map(String));
+    document.querySelectorAll<HTMLInputElement>(".sym-check").forEach((el) => {
+      el.checked = set.has(el.value);
+    });
+  }
+  if (obj.symbolStrategies && typeof obj.symbolStrategies === "object") {
+    const ss = obj.symbolStrategies as Record<string, string>;
+    for (const sym of SETTINGS_SYMBOLS) setVal(`cfgSymStrat-${sym}`, ss[sym] ?? "");
+  }
+  if (risk.riskPerTradePct !== undefined) setVal("cfgRiskPct", risk.riskPerTradePct);
+  if (risk.maxLeverage !== undefined) setVal("cfgMaxLev", risk.maxLeverage);
+  if (risk.maxConcurrentPositions !== undefined) setVal("cfgMaxPos", risk.maxConcurrentPositions);
+  if (risk.maxPositionsPerCluster !== undefined) setVal("cfgMaxCluster", risk.maxPositionsPerCluster);
+  if (risk.drawdownThrottlePct !== undefined) setVal("cfgThrottle", risk.drawdownThrottlePct);
+  if (risk.maxDrawdownKillPct !== undefined) setVal("cfgKillDd", risk.maxDrawdownKillPct);
+  if (risk.dailyMaxLossPct !== undefined) setVal("cfgDailyMaxLoss", risk.dailyMaxLossPct);
+  if (risk.maxAllowedSpreadPct !== undefined) setVal("cfgSpreadPct", risk.maxAllowedSpreadPct);
+  if (typeof risk.sizingMode === "string") setVal("cfgSizingMode", risk.sizingMode);
+  if (typeof risk.feeMode === "string") {
+    applyFeePresetUi(
+      (risk.feeMode as "mexc_auto" | "conservative" | "manual") || "mexc_auto",
+      state.app?.snapshot
+    );
+  }
+  if (typeof risk.orderExecutionMode === "string") {
+    applyExecModeUi(
+      risk.orderExecutionMode === "maker_post_only" ? "maker_post_only" : "taker_market"
+    );
+  }
+  setChk("cfgTradfiFilter", risk.tradfiWeekendFilter);
+  setChk("cfgLossCoolOff", risk.lossStreakCoolOff);
+  setChk("cfgMacroGuard", risk.macroBlackoutGuard);
+  setChk("cfgDailyReport", risk.dailyReportEnabled);
+  if (risk.coolOffMinutes !== undefined) setVal("cfgCoolOffMin", risk.coolOffMinutes);
+  if (risk.symbolCooldownMinutes !== undefined) setVal("cfgSymCooldownMin", risk.symbolCooldownMinutes);
+  if (risk.macroBlackoutMinutes !== undefined) setVal("cfgMacroMin", risk.macroBlackoutMinutes);
+  if (risk.timeStopHours !== undefined) setVal("cfgTimeStop", risk.timeStopHours);
+  if (risk.extremeFundingAlertPct !== undefined) setVal("cfgFundingAlert", risk.extremeFundingAlertPct);
+  syncLeverageWarningUi();
+  return true;
 }

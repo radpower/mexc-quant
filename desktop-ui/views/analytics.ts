@@ -1,7 +1,12 @@
 import { esc, fmtMoney, fmtPct, shortSym } from "../format.ts";
 import { t } from "../i18n.ts";
 import { state } from "../state.ts";
-import type { BacktestResponse, ClosedTrade, CloudSnapshot } from "../types.ts";
+import type {
+  BacktestResponse,
+  ClosedTrade,
+  CloudSnapshot,
+  MonteCarloResult,
+} from "../types.ts";
 
 /* ───────────── Daily PnL calendar ───────────── */
 interface Day {
@@ -410,10 +415,218 @@ function buildCompareCardHtml(snap: CloudSnapshot): string {
           <button class="btn btn-primary btn-sm" data-action="runCompareStrategies" ${state.compareLoading ? "disabled" : ""}>
             ${state.compareLoading ? `<span class="spinner"></span> ${esc(t("cmp.running"))}` : esc(t("cmp.run"))}
           </button>
+          <button class="btn btn-sm" data-action="autoOptimizeSymbols" ${state.optLoading ? "disabled" : ""}>
+            ${state.optLoading ? `<span class="spinner"></span> ${esc(t("cmp.autoOptRunning"))}` : esc(t("cmp.autoOpt"))}
+          </button>
         </div>
+      </div>
+      ${buildAutoOptimizeBoxHtml()}
+      ${bodyHtml}
+    </div>`;
+}
+
+function buildAutoOptimizeBoxHtml(): string {
+  if (state.optLoading) {
+    return `<div class="candle-loading" style="min-height:60px;margin-bottom:10px;"><span class="spinner"></span> ${esc(t("cmp.autoOptRunning"))}</div>`;
+  }
+  if (state.optError) {
+    return `<div class="text-bad mono" style="font-size:11.5px;margin-bottom:10px;">${esc(state.optError)}</div>`;
+  }
+  const opt = state.optResult;
+  if (!opt || opt.recommendations.length === 0) return "";
+  const cards = opt.recommendations
+    .map(
+      (r) => `
+      <div class="opt-chip">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
+          <span class="brand" style="font-weight:700;">${esc(shortSym(r.symbol))}</span>
+          <span class="mono ${r.netReturnPct >= 0 ? "text-ok" : "text-bad"}" style="font-weight:600;font-size:11.5px;">${fmtPct(r.netReturnPct)}</span>
+        </div>
+        <div class="mono" style="font-size:11px;color:var(--color-fg);">${esc(r.bestStrategy)}</div>
+        <div class="mono text-faint" style="font-size:10px;">Sortino ${r.sortinoRatio.toFixed(2)} · WR ${r.winRatePct.toFixed(0)}%</div>
+      </div>`
+    )
+    .join("");
+  return `
+    <div class="opt-box">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:8px;">
+        <span class="label-sm">${esc(t("cmp.autoOpt"))} (${opt.days}D)</span>
+        <button class="btn btn-ok btn-sm" data-action="applyAutoOptimize" ${state.optLoading ? "disabled" : ""}>
+          ${esc(t("cmp.applyAll", { count: opt.recommendations.length }))}
+        </button>
+      </div>
+      <div class="opt-grid">${cards}</div>
+    </div>`;
+}
+
+function mcFanSvg(mc: MonteCarloResult): string {
+  const { p5, median, p95 } = mc.percentileCurves;
+  const n = Math.min(p5.length, median.length, p95.length);
+  if (n < 2) return "";
+  const W = 680;
+  const H = 200;
+  const all = [...p5, ...p95];
+  const lo = Math.min(...all);
+  const hi = Math.max(...all);
+  const span = hi - lo || 1;
+  const x = (i: number): number => 12 + (i / (n - 1)) * (W - 24);
+  const y = (v: number): number => 12 + (1 - (v - lo) / span) * (H - 24);
+  const line = (arr: number[]): string =>
+    arr
+      .slice(0, n)
+      .map((v, i) => `${i === 0 ? "M" : "L"}${x(i).toFixed(1)},${y(v).toFixed(1)}`)
+      .join(" ");
+  const bandPts =
+    p95
+      .slice(0, n)
+      .map((v, i) => `${i === 0 ? "M" : "L"}${x(i).toFixed(1)},${y(v).toFixed(1)}`)
+      .join(" ") +
+    " " +
+    p5
+      .slice(0, n)
+      .map((v, i) => `L${x(n - 1 - i).toFixed(1)},${y(p5[n - 1 - i]!).toFixed(1)}`)
+      .reverse()
+      .join(" ") +
+    " Z";
+  const capY = y(mc.initialCapital);
+  return `
+    <svg viewBox="0 0 ${W} ${H}" class="sim-svg">
+      <line x1="12" x2="${W - 12}" y1="${Math.min(H - 12, Math.max(12, capY)).toFixed(1)}" y2="${Math.min(H - 12, Math.max(12, capY)).toFixed(1)}" class="cg-grid" stroke-dasharray="3 4"/>
+      <path d="${bandPts}" fill="rgba(122, 162, 255, 0.16)"/>
+      <path d="${line(p5)}" fill="none" stroke="#f08a8f" stroke-width="1.5" stroke-dasharray="4 3"/>
+      <path d="${line(p95)}" fill="none" stroke="#7fe3c4" stroke-width="1.5" stroke-dasharray="4 3"/>
+      <path d="${line(median)}" fill="none" stroke="#7aa2ff" stroke-width="2.4" class="sim-line"/>
+      <text x="14" y="13" class="cg-axis">${fmtMoney(hi)}</text>
+      <text x="14" y="${H - 3}" class="cg-axis">${fmtMoney(lo)}</text>
+    </svg>`;
+}
+
+function buildMonteCarloCardHtml(snap: CloudSnapshot): string {
+  const cell = (label: string, val: string, cls = ""): string =>
+    `<div class="sim-stat"><div class="label-sm">${esc(label)}</div><div class="mono sim-val ${cls}">${esc(val)}</div></div>`;
+  let bodyHtml = `<div class="candle-loading text-muted" style="min-height:95px;">${esc(t("mc.idle"))}</div>`;
+  if (state.mcLoading) {
+    bodyHtml = `<div class="candle-loading" style="min-height:95px;"><span class="spinner"></span> ${esc(t("mc.running"))}</div>`;
+  } else if (state.mcError) {
+    bodyHtml = `<div class="candle-loading text-bad" style="min-height:95px;">${esc(state.mcError)}</div>`;
+  } else if (state.mcResult) {
+    const { monteCarlo: mc, walkForward: wf, source } = state.mcResult;
+    const wfHtml = wf
+      ? `<div class="wf-box">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
+            <span class="label-sm">${esc(t("mc.wfTitle"))}</span>
+            <span class="badge ${wf.verdict === "PASS" ? "badge-ok" : wf.verdict === "WARN" ? "badge-warn" : "badge-bad"}">${wf.verdict} · ${esc(t("mc.wfRatio"))} ${(wf.robustnessRatio * 100).toFixed(0)}%</span>
+          </div>
+          <div class="sim-stats" style="margin-top:0;">
+            ${cell(t("mc.wfIs"), `${fmtPct(wf.inSample.netReturnPct)} · SR ${(wf.inSample.sharpeRatio ?? 0).toFixed(2)}`, wf.inSample.netReturnPct >= 0 ? "text-ok" : "text-bad")}
+            ${cell(t("mc.wfOos"), `${fmtPct(wf.outOfSample.netReturnPct)} · SR ${(wf.outOfSample.sharpeRatio ?? 0).toFixed(2)}`, wf.outOfSample.netReturnPct >= 0 ? "text-ok" : "text-bad")}
+          </div>
+        </div>`
+      : "";
+    bodyHtml = `
+      <div class="sim-chart">${mcFanSvg(mc)}</div>
+      <div class="sim-stats">
+        ${cell(t("mc.p5"), fmtPct(mc.p5ReturnPct), mc.p5ReturnPct >= 0 ? "text-ok" : "text-bad")}
+        ${cell(t("mc.median"), fmtPct(mc.medianReturnPct), mc.medianReturnPct >= 0 ? "text-ok" : "text-bad")}
+        ${cell(t("mc.p95"), fmtPct(mc.p95ReturnPct), "text-ok")}
+        ${cell(t("mc.p95Dd"), `-${mc.p95MaxDdPct.toFixed(1)}%`, mc.p95MaxDdPct >= snap.config.risk.maxDrawdownKillPct ? "text-bad" : "text-warn")}
+        ${cell(t("mc.probWin"), `${mc.probPositivePct.toFixed(1)}%`, mc.probPositivePct >= 55 ? "text-ok" : "")}
+        ${cell(t("mc.probKill"), `${mc.probKillSwitchPct.toFixed(1)}%`, mc.probKillSwitchPct >= 10 ? "text-bad" : "text-ok")}
+      </div>
+      <div class="mono text-faint" style="font-size:10.5px;margin-top:8px;">Source: ${esc(source.toUpperCase())} · ${mc.runs} runs · ${mc.sampleSize} trades</div>
+      ${wfHtml}`;
+  }
+
+  return `
+    <div class="card" id="monteCarloCard" style="margin-top:14px;">
+      <div class="card-header" style="margin-bottom:10px;">
+        <div class="card-title">${esc(t("mc.title"))}</div>
+        <button class="btn btn-primary btn-sm" data-action="runMonteCarlo" ${state.mcLoading ? "disabled" : ""}>
+          ${state.mcLoading ? `<span class="spinner"></span> ${esc(t("mc.running"))}` : esc(t("mc.run"))}
+        </button>
       </div>
       ${bodyHtml}
     </div>`;
+}
+
+function buildCorrelationCardHtml(): string {
+  let bodyHtml = `<div class="candle-loading text-muted" style="min-height:95px;">${esc(t("corr.idle"))}</div>`;
+  if (state.corrLoading) {
+    bodyHtml = `<div class="candle-loading" style="min-height:95px;"><span class="spinner"></span> ${esc(t("corr.idle"))}</div>`;
+  } else if (state.corrError) {
+    bodyHtml = `<div class="candle-loading text-bad" style="min-height:95px;">${esc(state.corrError)}</div>`;
+  } else if (state.corrResult && state.corrResult.symbols.length > 0) {
+    const { symbols, matrix, highPairs, barsUsed } = state.corrResult;
+    const headCols = symbols.map((s) => `<th>${esc(shortSym(s))}</th>`).join("");
+    const rows = symbols
+      .map((rowSym, i) => {
+        const cells = symbols
+          .map((_, j) => {
+            const v = matrix[i]?.[j] ?? 0;
+            const abs = Math.abs(v);
+            const alpha = (0.12 + 0.55 * abs).toFixed(2);
+            const bg =
+              i === j
+                ? "rgb(var(--tint) / 0.1)"
+                : v >= 0
+                ? `rgb(46 204 150 / ${alpha})`
+                : `rgb(240 90 100 / ${alpha})`;
+            return `<td class="corr-cell mono" style="background:${bg}">${v.toFixed(2)}</td>`;
+          })
+          .join("");
+        return `<tr><th class="mono" style="text-align:left;">${esc(shortSym(rowSym))}</th>${cells}</tr>`;
+      })
+      .join("");
+
+    const pairBadges = highPairs.length
+      ? highPairs
+          .map(
+            (p) =>
+              `<span class="badge badge-warn mono">${esc(shortSym(p.a))} ↔ ${esc(shortSym(p.b))} (${p.corr.toFixed(2)})</span>`
+          )
+          .join("")
+      : `<span class="text-muted" style="font-size:11.5px;">${esc(t("corr.noHighPairs"))}</span>`;
+
+    bodyHtml = `
+      <div class="table-wrap">
+        <table class="data-table corr-table">
+          <thead><tr><th></th>${headCols}</tr></thead>
+          <tbody>${rows}</tbody>
+        </table>
+      </div>
+      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:10px;">
+        <span class="label-sm">${esc(t("corr.highPairs"))}</span>
+        ${pairBadges}
+        <span class="mono text-faint" style="margin-left:auto;font-size:10.5px;">${barsUsed} bars (1h)</span>
+      </div>`;
+  }
+
+  return `
+    <div class="card" id="correlationCard" style="margin-top:14px;">
+      <div class="card-header" style="margin-bottom:10px;">
+        <div class="card-title">${esc(t("corr.title"))}</div>
+        <button class="btn btn-sm" data-action="loadCorrelation" ${state.corrLoading ? "disabled" : ""}>
+          ${state.corrLoading ? `<span class="spinner"></span>` : `↻ ${esc(t("corr.refresh"))}`}
+        </button>
+      </div>
+      ${bodyHtml}
+    </div>`;
+}
+
+export function patchMonteCarloCard(snap: CloudSnapshot): void {
+  const card = document.getElementById("monteCarloCard");
+  if (!card) return;
+  const tmp = document.createElement("div");
+  tmp.innerHTML = buildMonteCarloCardHtml(snap);
+  if (tmp.firstElementChild) card.replaceWith(tmp.firstElementChild);
+}
+
+export function patchCorrelationCard(): void {
+  const card = document.getElementById("correlationCard");
+  if (!card) return;
+  const tmp = document.createElement("div");
+  tmp.innerHTML = buildCorrelationCardHtml();
+  if (tmp.firstElementChild) card.replaceWith(tmp.firstElementChild);
 }
 
 export function patchCompareCard(snap: CloudSnapshot): void {
@@ -456,7 +669,9 @@ export function renderSimulatorHtml(snap: CloudSnapshot): string {
       </div>
     </div>
     ${buildBacktestCardHtml(snap)}
-    ${buildCompareCardHtml(snap)}`;
+    ${buildCompareCardHtml(snap)}
+    ${buildMonteCarloCardHtml(snap)}
+    ${buildCorrelationCardHtml()}`;
 }
 
 export function patchSimulator(snap: CloudSnapshot): boolean {

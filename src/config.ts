@@ -35,6 +35,8 @@ export const DEFAULT_RISK_CONFIG = {
   orderExecutionMode: "taker_market" as "taker_market" | "maker_post_only",
   liveMaxOrderUsdt: 50,
   dailyReportEnabled: true,
+  timeStopHours: 0,
+  extremeFundingAlertPct: 0.05,
 };
 
 const TRADFI_PREFIXES = ["XAU", "XAG", "NAS100", "SPX500", "US30", "UK100", "OIL", "EUR", "GBP", "JPY"];
@@ -155,6 +157,11 @@ export function loadConfig(envFilePath = ".env"): BotConfig {
         num(get("LIVE_MAX_ORDER_USDT"), DEFAULT_RISK_CONFIG.liveMaxOrderUsdt)
       ),
       dailyReportEnabled: bool(get("DAILY_REPORT_ENABLED"), DEFAULT_RISK_CONFIG.dailyReportEnabled),
+      timeStopHours: Math.max(0, num(get("TIME_STOP_HOURS"), DEFAULT_RISK_CONFIG.timeStopHours)),
+      extremeFundingAlertPct: Math.max(
+        0,
+        num(get("EXTREME_FUNDING_ALERT_PCT"), DEFAULT_RISK_CONFIG.extremeFundingAlertPct)
+      ),
     },
     telegramBotToken: get("TELEGRAM_BOT_TOKEN") || "",
     telegramChatId: get("TELEGRAM_CHAT_ID") || "",

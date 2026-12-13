@@ -144,9 +144,24 @@ export class PaperStorage {
       "original_quantity REAL DEFAULT 0",
       "partial_realized_pnl_usdt REAL DEFAULT 0",
       "effective_taker_fee_rate REAL DEFAULT 0",
+      "mfe_price REAL DEFAULT 0",
+      "mae_price REAL DEFAULT 0",
+      "mfe_r REAL DEFAULT 0",
+      "mae_r REAL DEFAULT 0",
     ]) {
       try {
         this.db.exec(`ALTER TABLE open_positions ADD COLUMN ${col}`);
+      } catch {
+        // column already exists
+      }
+    }
+
+    for (const col of [
+      "mfe_r REAL DEFAULT 0",
+      "mae_r REAL DEFAULT 0",
+    ]) {
+      try {
+        this.db.exec(`ALTER TABLE closed_trades ADD COLUMN ${col}`);
       } catch {
         // column already exists
       }
@@ -307,6 +322,10 @@ export class PaperStorage {
       originalQuantity: Number(r.original_quantity ?? 0) || Number(r.quantity),
       partialRealizedPnlUsdt: Number(r.partial_realized_pnl_usdt ?? 0),
       effectiveTakerFeeRate: Number(r.effective_taker_fee_rate ?? 0),
+      mfePrice: Number(r.mfe_price ?? 0) || Number(r.entry_price),
+      maePrice: Number(r.mae_price ?? 0) || Number(r.entry_price),
+      mfeR: Number(r.mfe_r ?? 0),
+      maeR: Number(r.mae_r ?? 0),
     }));
   }
 
@@ -317,8 +336,9 @@ export class PaperStorage {
           id, symbol, side, strategy, entry_time, entry_price, quantity, notional,
           margin_used, leverage, stop_loss, take_profit, trailing_dist, best_price, initial_risk_usdt,
           entry_fee_usdt, funding_paid_usdt, last_funding_time, reason,
-          t1_price, t1_hit, original_quantity, partial_realized_pnl_usdt, effective_taker_fee_rate
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          t1_price, t1_hit, original_quantity, partial_realized_pnl_usdt, effective_taker_fee_rate,
+          mfe_price, mae_price, mfe_r, mae_r
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(symbol) DO UPDATE SET
           quantity = excluded.quantity,
           notional = excluded.notional,
@@ -330,6 +350,10 @@ export class PaperStorage {
           original_quantity = excluded.original_quantity,
           partial_realized_pnl_usdt = excluded.partial_realized_pnl_usdt,
           effective_taker_fee_rate = excluded.effective_taker_fee_rate,
+          mfe_price = excluded.mfe_price,
+          mae_price = excluded.mae_price,
+          mfe_r = excluded.mfe_r,
+          mae_r = excluded.mae_r,
           funding_paid_usdt = excluded.funding_paid_usdt,
           last_funding_time = excluded.last_funding_time,
           stop_loss = excluded.stop_loss,
@@ -361,7 +385,11 @@ export class PaperStorage {
         pos.t1Hit ? 1 : 0,
         pos.originalQuantity ?? pos.quantity,
         pos.partialRealizedPnlUsdt ?? 0,
-        pos.effectiveTakerFeeRate ?? 0
+        pos.effectiveTakerFeeRate ?? 0,
+        pos.mfePrice ?? pos.entryPrice,
+        pos.maePrice ?? pos.entryPrice,
+        pos.mfeR ?? 0,
+        pos.maeR ?? 0
       );
   }
 
@@ -376,8 +404,8 @@ export class PaperStorage {
           id, symbol, side, strategy, entry_time, exit_time, entry_price, exit_price,
           quantity, notional, margin_used, leverage, stop_loss, take_profit,
           exit_reason, gross_pnl_usdt, fees_usdt, funding_usdt, net_pnl_usdt,
-          r_multiple, return_on_equity_pct
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          r_multiple, return_on_equity_pct, mfe_r, mae_r
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .run(
         trade.id,
@@ -400,7 +428,9 @@ export class PaperStorage {
         trade.fundingUsdt,
         trade.netPnlUsdt,
         trade.rMultiple,
-        trade.returnOnEquityPct
+        trade.returnOnEquityPct,
+        trade.mfeR ?? 0,
+        trade.maeR ?? 0
       );
   }
 
@@ -433,6 +463,8 @@ export class PaperStorage {
       netPnlUsdt: Number(r.net_pnl_usdt),
       rMultiple: Number(r.r_multiple),
       returnOnEquityPct: Number(r.return_on_equity_pct),
+      mfeR: Number(r.mfe_r ?? 0),
+      maeR: Number(r.mae_r ?? 0),
     }));
   }
 

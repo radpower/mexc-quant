@@ -3,11 +3,17 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { t, type I18nKey } from "./i18n.ts";
 import type {
+  AiChatMessage,
+  AiPublicConfig,
+  AiSuggestedAction,
+  AutoOptimizeResponse,
   BacktestResponse,
+  CorrelationMatrixResult,
   DeskReport,
   DeskResponse,
   FrontendAppState,
   MacroStatus,
+  MonteCarloResponse,
   NewsResponse,
   PreflightResponse,
   PublicSessionInfo,
@@ -84,7 +90,7 @@ export const state = {
   botChartError: "",
   dashSubTab: "overview" as "overview" | "positions",
   termSubTab: "chart" as "chart" | "desk",
-  researchSubTab: "news" as "news" | "simulator" | "glossary",
+  researchSubTab: "news" as "news" | "simulator" | "ai" | "glossary",
   newsLoading: false,
   newsError: "",
   newsData: null as NewsResponse | null,
@@ -110,6 +116,18 @@ export const state = {
   deskError: null as string | null,
   glossaryQuery: "",
   glossaryCat: "all" as "all" | "basics" | "risk" | "indicators" | "metrics" | "strategies",
+  aiLoading: false,
+  aiError: "",
+  aiDraftMessages: null as AiChatMessage[] | null,
+  mcLoading: false,
+  mcError: "",
+  mcResult: null as MonteCarloResponse | null,
+  corrLoading: false,
+  corrError: "",
+  corrResult: null as CorrelationMatrixResult | null,
+  optLoading: false,
+  optError: "",
+  optResult: null as AutoOptimizeResponse | null,
 };
 
 export function resetSessionState(): void {
@@ -143,6 +161,18 @@ export function resetSessionState(): void {
   state.deskUpdatedAt = 0;
   state.deskLoading = false;
   state.deskError = null;
+  state.aiLoading = false;
+  state.aiError = "";
+  state.aiDraftMessages = null;
+  state.mcLoading = false;
+  state.mcError = "";
+  state.mcResult = null;
+  state.corrLoading = false;
+  state.corrError = "";
+  state.corrResult = null;
+  state.optLoading = false;
+  state.optError = "";
+  state.optResult = null;
 }
 
 const win = getCurrentWindow();
@@ -185,6 +215,30 @@ export const backend = {
     invoke<MacroStatus & { ok?: boolean }>("bot_get_macro", { refresh }),
   compareStrategies: (days: 30 | 90) =>
     invoke<StrategyCompareResponse>("bot_compare_strategies", { days }),
+  aiChat: (message: string, lang?: string) =>
+    invoke<{
+      ok: boolean;
+      reply: string;
+      suggestedActions?: AiSuggestedAction[];
+      history: AiChatMessage[];
+    }>("bot_ai_chat", { message, lang }),
+  aiReview: (lang?: string) =>
+    invoke<{
+      ok: boolean;
+      reply: string;
+      suggestedActions?: AiSuggestedAction[];
+      history: AiChatMessage[];
+    }>("bot_ai_review", { lang }),
+  aiClear: () =>
+    invoke<{ ok: boolean; history: AiChatMessage[] }>("bot_ai_clear"),
+  aiConfig: (payload: Record<string, unknown>) =>
+    invoke<{ ok: boolean; aiConfig: AiPublicConfig }>("bot_ai_config", { payload }),
+  runMonteCarlo: (payload?: Record<string, unknown>) =>
+    invoke<MonteCarloResponse>("bot_monte_carlo", { payload }),
+  getCorrelation: () =>
+    invoke<CorrelationMatrixResult & { ok?: boolean }>("bot_get_correlation"),
+  autoOptimizeSymbols: (days: 30 | 90, apply: boolean) =>
+    invoke<AutoOptimizeResponse>("bot_auto_optimize_symbols", { days, apply }),
   desk: async (symbol?: string): Promise<DeskResponse> => {
     try {
       return await invoke<DeskResponse>("bot_get_desk", symbol ? { symbol } : {});

@@ -646,6 +646,222 @@ async fn bot_get_macro(
 }
 
 #[tauri::command]
+async fn bot_ai_chat(
+    shared: State<'_, SharedState>,
+    message: String,
+    lang: Option<String>,
+) -> Result<Value, String> {
+    let (server_url, token) = {
+        let rt = shared.runtime.lock().await;
+        let t = rt
+            .active_token
+            .clone()
+            .ok_or_else(|| "Session not authenticated.".to_string())?;
+        (rt.session.server_url.clone(), t)
+    };
+    shared
+        .cloud
+        .post_action(
+            &server_url,
+            &token,
+            "/api/v1/ai/chat",
+            Some(serde_json::json!({
+                "message": message,
+                "lang": lang,
+            })),
+        )
+        .await
+        .map_err(|e| match e {
+            CloudRequestError::Unauthorized(m) | CloudRequestError::Domain(m) | CloudRequestError::Other(m) => m,
+        })
+}
+
+#[tauri::command]
+async fn bot_ai_review(
+    shared: State<'_, SharedState>,
+    lang: Option<String>,
+) -> Result<Value, String> {
+    let (server_url, token) = {
+        let rt = shared.runtime.lock().await;
+        let t = rt
+            .active_token
+            .clone()
+            .ok_or_else(|| "Session not authenticated.".to_string())?;
+        (rt.session.server_url.clone(), t)
+    };
+    shared
+        .cloud
+        .post_action(
+            &server_url,
+            &token,
+            "/api/v1/ai/review",
+            Some(serde_json::json!({
+                "lang": lang,
+            })),
+        )
+        .await
+        .map_err(|e| match e {
+            CloudRequestError::Unauthorized(m) | CloudRequestError::Domain(m) | CloudRequestError::Other(m) => m,
+        })
+}
+
+#[tauri::command]
+async fn bot_ai_clear(shared: State<'_, SharedState>) -> Result<Value, String> {
+    let (server_url, token) = {
+        let rt = shared.runtime.lock().await;
+        let t = rt
+            .active_token
+            .clone()
+            .ok_or_else(|| "Session not authenticated.".to_string())?;
+        (rt.session.server_url.clone(), t)
+    };
+    shared
+        .cloud
+        .post_action(
+            &server_url,
+            &token,
+            "/api/v1/ai/clear",
+            Some(serde_json::json!({})),
+        )
+        .await
+        .map_err(|e| match e {
+            CloudRequestError::Unauthorized(m) | CloudRequestError::Domain(m) | CloudRequestError::Other(m) => m,
+        })
+}
+
+#[tauri::command]
+async fn bot_ai_config(
+    app: AppHandle,
+    shared: State<'_, SharedState>,
+    payload: Value,
+) -> Result<Value, String> {
+    let (server_url, token) = {
+        let rt = shared.runtime.lock().await;
+        let t = rt
+            .active_token
+            .clone()
+            .ok_or_else(|| "Session not authenticated.".to_string())?;
+        (rt.session.server_url.clone(), t)
+    };
+    let resp = shared
+        .cloud
+        .post_action(&server_url, &token, "/api/v1/ai/config", Some(payload))
+        .await
+        .map_err(|e| match e {
+            CloudRequestError::Unauthorized(m) | CloudRequestError::Domain(m) | CloudRequestError::Other(m) => m,
+        })?;
+    let snap_opt = resp
+        .get("snapshot")
+        .filter(|v| v.is_object())
+        .cloned()
+        .or_else(|| {
+            if resp.get("profile").is_some() || resp.get("equity").is_some() {
+                Some(resp.clone())
+            } else {
+                None
+            }
+        });
+    if let Some(snap) = snap_opt {
+        {
+            let mut rt = shared.runtime.lock().await;
+            rt.last_snapshot = Some(snap);
+            rt.cloud_connected = true;
+            rt.cloud_error.clear();
+        }
+        emit_snapshot_state(&app, &shared.runtime).await;
+    }
+    Ok(resp)
+}
+
+#[tauri::command]
+async fn bot_monte_carlo(
+    shared: State<'_, SharedState>,
+    payload: Option<Value>,
+) -> Result<Value, String> {
+    let (server_url, token) = {
+        let rt = shared.runtime.lock().await;
+        let t = rt
+            .active_token
+            .clone()
+            .ok_or_else(|| "Session not authenticated.".to_string())?;
+        (rt.session.server_url.clone(), t)
+    };
+    shared
+        .cloud
+        .post_action(
+            &server_url,
+            &token,
+            "/api/v1/monte-carlo",
+            Some(payload.unwrap_or_else(|| serde_json::json!({}))),
+        )
+        .await
+        .map_err(|e| match e {
+            CloudRequestError::Unauthorized(m) | CloudRequestError::Domain(m) | CloudRequestError::Other(m) => m,
+        })
+}
+
+#[tauri::command]
+async fn bot_get_correlation(shared: State<'_, SharedState>) -> Result<Value, String> {
+    let (server_url, token) = {
+        let rt = shared.runtime.lock().await;
+        let t = rt
+            .active_token
+            .clone()
+            .ok_or_else(|| "Session not authenticated.".to_string())?;
+        (rt.session.server_url.clone(), t)
+    };
+    shared
+        .cloud
+        .get_json(&server_url, &token, "/api/v1/correlation")
+        .await
+        .map_err(|e| match e {
+            CloudRequestError::Unauthorized(m) | CloudRequestError::Domain(m) | CloudRequestError::Other(m) => m,
+        })
+}
+
+#[tauri::command]
+async fn bot_auto_optimize_symbols(
+    app: AppHandle,
+    shared: State<'_, SharedState>,
+    days: Option<u32>,
+    apply: Option<bool>,
+) -> Result<Value, String> {
+    let (server_url, token) = {
+        let rt = shared.runtime.lock().await;
+        let t = rt
+            .active_token
+            .clone()
+            .ok_or_else(|| "Session not authenticated.".to_string())?;
+        (rt.session.server_url.clone(), t)
+    };
+    let resp = shared
+        .cloud
+        .post_action(
+            &server_url,
+            &token,
+            "/api/v1/auto-optimize-symbols",
+            Some(serde_json::json!({
+                "days": days.unwrap_or(30),
+                "apply": apply.unwrap_or(false),
+            })),
+        )
+        .await
+        .map_err(|e| match e {
+            CloudRequestError::Unauthorized(m) | CloudRequestError::Domain(m) | CloudRequestError::Other(m) => m,
+        })?;
+    if let Some(snap) = resp.get("snapshot").filter(|v| v.is_object()).cloned() {
+        {
+            let mut rt = shared.runtime.lock().await;
+            rt.last_snapshot = Some(snap);
+            rt.cloud_connected = true;
+            rt.cloud_error.clear();
+        }
+        emit_snapshot_state(&app, &shared.runtime).await;
+    }
+    Ok(resp)
+}
+
+#[tauri::command]
 async fn bot_preflight_live(
     shared: State<'_, SharedState>,
     api_key: String,
@@ -859,6 +1075,13 @@ pub fn run() {
             bot_get_news,
             bot_get_desk,
             bot_get_macro,
+            bot_ai_chat,
+            bot_ai_review,
+            bot_ai_clear,
+            bot_ai_config,
+            bot_monte_carlo,
+            bot_get_correlation,
+            bot_auto_optimize_symbols,
             bot_run_backtest,
             bot_compare_strategies,
             bot_preflight_live,

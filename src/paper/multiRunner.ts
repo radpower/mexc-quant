@@ -3,7 +3,16 @@ import fs from "node:fs";
 import path from "node:path";
 import { ALLOWED_SYMBOLS, classifyAsset } from "../config.ts";
 import { runPortfolioBacktest } from "../engine/backtester.ts";
-import { calculateUnrealizedPnl } from "../engine/riskManager.ts";
+import { computeTradeAutopsy } from "../engine/autopsy.ts";
+import { computeCorrelationMatrix } from "../engine/correlation.ts";
+import { runMonteCarloSimulation, runWalkForwardSplit } from "../engine/monteCarlo.ts";
+import { calculateUnrealizedPnl, computeLiquidationPrice } from "../engine/riskManager.ts";
+import {
+  chatWithQuantAi,
+  DEFAULT_AI_CONFIG,
+  evaluateSignalWithAi,
+  maskAiConfig,
+} from "../ai/geminiAssistant.ts";
 import { checkMexcFuturesReadiness } from "../exchange/mexcLive.ts";
 import {
   fetchLiveTicker,
@@ -37,6 +46,10 @@ import {
   type TelegramView,
 } from "../telegram/bot.ts";
 import type {
+  AiChatMessage,
+  AiCopilotMode,
+  AiProviderConfig,
+  AiProviderType,
   BotConfig,
   Candle,
   DeskReport,
@@ -80,8 +93,10 @@ import {
   buildTradeMenuView,
   fmtMoney,
   fmtPrice,
+  formatAiVetoAlert,
   formatBreakevenAlert,
   formatCloseAlert,
+  formatExtremeFundingAlert,
   formatOpenAlert,
   shortSym,
   type TelegramProfileViewContext,
@@ -99,6 +114,8 @@ export interface UserProfileSpec {
   dbPath: string;
   symbols: string[];
   strategyName: string;
+  symbolStrategies?: Record<string, string>;
+  aiConfig?: AiProviderConfig;
   risk: RiskConfig;
 }
 
@@ -135,6 +152,8 @@ interface ActiveProfileRuntime {
   breakevenNotified: Set<string>;
   logs: ProfileLogEntry[];
   telegramMessages: TelegramChatRecord[];
+  aiChatHistory: AiChatMessage[];
+  lastExtremeFundingAlertAt: Map<string, number>;
 }
 
 const ALLOWED_SYMBOL_SET = new Set<string>(ALLOWED_SYMBOLS);
@@ -364,6 +383,8 @@ export class MultiProfileRunner {
       breakevenNotified: new Set<string>(),
       logs: seededLogs.slice(0, 100),
       telegramMessages: [],
+      aiChatHistory: [],
+      lastExtremeFundingAlertAt: new Map<string, number>(),
     };
     if (spec.chatId) this.profilesByChat.set(spec.chatId, runtime);
     this.profilesById.set(spec.id, runtime);
@@ -557,6 +578,12 @@ export class MultiProfileRunner {
         trailingDist: p.trailingDist ?? 0,
         t1Price: p.t1Price ?? 0,
         t1Hit: Boolean(p.t1Hit),
+        mfeR: p.mfeR ?? 0,
+        maeR: p.maeR ?? 0,
+        liquidationPrice:
+          p.liquidationPrice && p.liquidationPrice > 0
+            ? p.liquidationPrice
+            : computeLiquidationPrice(p.side, p.entryPrice, p.leverage),
         unrealizedPnl,
         fundingPaidUsdt: p.fundingPaidUsdt,
         reason: p.reason,
@@ -667,6 +694,10 @@ export class MultiProfileRunner {
       contractFees: Object.fromEntries(this.contractFees),
       regimes: Object.fromEntries(this.latestRegimes),
       lawsStatus: this.lawsStatus.get(rt.spec.id) ?? null,
+      symbolStrategies: rt.spec.symbolStrategies ?? {},
+      aiConfig: maskAiConfig(rt.spec.aiConfig ?? DEFAULT_AI_CONFIG),
+      aiChatHistory: rt.aiChatHistory.slice(-24),
+      autopsy: computeTradeAutopsy(allClosed),
       macroStatus: evaluateMacroBlackout(
         this.latestMacroEvents,
         now,
@@ -710,6 +741,18 @@ export class MultiProfileRunner {
       if (validSymbols.length > 0) {
         rt.spec.symbols = validSymbols;
       }
+    }
+    if (patch.symbolStrategies && typeof patch.symbolStrategies === "object" && !Array.isArray(patch.symbolStrategies)) {
+      const nextMap: Record<string, string> = {};
+      for (const [rawSym, rawStrat] of Object.entries(patch.symbolStrategies as Record<string, unknown>)) {
+        const sym = rawSym.trim().toUpperCase();
+        if (!ALLOWED_SYMBOL_SET.has(sym)) continue;
+        const stratName = typeof rawStrat === "string" ? rawStrat.trim() : "";
+        if (!stratName) continue;
+        getStrategy(stratName);
+        nextMap[sym] = stratName;
+      }
+      rt.spec.symbolStrategies = nextMap;
     }
     const clamp = (val: number, min: number, max: number) => Math.min(max, Math.max(min, val));
     if (patch.risk && typeof patch.risk === "object") {
@@ -794,6 +837,12 @@ export class MultiProfileRunner {
           typeof r.dailyReportEnabled === "boolean"
             ? r.dailyReportEnabled
             : rt.spec.risk.dailyReportEnabled,
+        timeStopHours: Number.isFinite(Number(r.timeStopHours))
+          ? clamp(Number(r.timeStopHours), 0, 720)
+          : rt.spec.risk.timeStopHours,
+        extremeFundingAlertPct: Number.isFinite(Number(r.extremeFundingAlertPct))
+          ? clamp(Number(r.extremeFundingAlertPct), 0, 1)
+          : rt.spec.risk.extremeFundingAlertPct,
       };
     }
 
@@ -912,6 +961,14 @@ export class MultiProfileRunner {
         updateSlTpForProfile: (id, symbol, patch) => this.updateSlTpForProfile(id, symbol, patch),
         runLivePreflightForProfile: (id, params) =>
           this.runLivePreflightForProfile(id, params),
+        aiChatForProfile: (id, message, lang) => this.aiChatForProfile(id, message, lang),
+        aiReviewForProfile: (id, lang) => this.aiReviewForProfile(id, lang),
+        aiClearForProfile: (id) => this.aiClearForProfile(id),
+        aiConfigForProfile: (id, patch) => this.aiConfigForProfile(id, patch),
+        monteCarloForProfile: (id, params) => this.monteCarloForProfile(id, params),
+        getCorrelationForProfile: (id) => this.getCorrelationForProfile(id),
+        autoOptimizeSymbolsForProfile: (id, params) =>
+          this.autoOptimizeSymbolsForProfile(id, params),
       },
       this.cloudApiPort
     );
@@ -1160,6 +1217,329 @@ export class MultiProfileRunner {
       rt.spec.risk.macroBlackoutMinutes ?? 30
     );
     return { ok: true, ...status };
+  }
+
+  private buildAiTradingContext(rt: ActiveProfileRuntime): Record<string, unknown> {
+    const stats = rt.broker.getStats();
+    const closed = rt.broker.storage.getClosedTrades();
+    return {
+      profileName: rt.spec.name,
+      strategyName: rt.spec.strategyName,
+      symbolStrategies: rt.spec.symbolStrategies ?? {},
+      symbols: rt.spec.symbols,
+      risk: rt.spec.risk,
+      stats: {
+        equity: stats.equity,
+        cash: stats.cash,
+        drawdownPct: stats.drawdownPct,
+        closedCount: stats.closedCount,
+        winRatePct: stats.winRatePct,
+        profitFactor: stats.profitFactor,
+        netReturnPct: stats.netReturnPct,
+        paused: stats.paused,
+        killSwitch: stats.killSwitch,
+      },
+      openPositions: stats.openPositions.map((p) => ({
+        symbol: p.symbol,
+        side: p.side,
+        strategy: p.strategy,
+        entryPrice: p.entryPrice,
+        markPrice: rt.broker.getLatestPrice(p.symbol) ?? p.entryPrice,
+        stopLoss: p.stopLoss,
+        takeProfit: p.takeProfit,
+        t1Hit: p.t1Hit,
+        leverage: p.leverage,
+        mfeR: p.mfeR ?? 0,
+        maeR: p.maeR ?? 0,
+      })),
+      recentClosedTrades: closed.slice(-15).map((t) => ({
+        symbol: t.symbol,
+        side: t.side,
+        strategy: t.strategy,
+        exitReason: t.exitReason,
+        netPnlUsdt: t.netPnlUsdt,
+        rMultiple: t.rMultiple,
+        mfeR: t.mfeR ?? 0,
+        maeR: t.maeR ?? 0,
+      })),
+      autopsy: computeTradeAutopsy(closed),
+      regimes: Object.fromEntries(this.latestRegimes),
+      macroStatus: evaluateMacroBlackout(
+        this.latestMacroEvents,
+        Date.now(),
+        rt.spec.risk.macroBlackoutMinutes ?? 30
+      ),
+    };
+  }
+
+  private async aiChatForProfile(
+    profileId: string,
+    message: string,
+    lang = "en"
+  ): Promise<Record<string, unknown>> {
+    const rt = this.getProfileById(profileId);
+    const cfg = rt.spec.aiConfig ?? DEFAULT_AI_CONFIG;
+    const userMsg: AiChatMessage = {
+      id: `u-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      role: "user",
+      text: message,
+      timestamp: Date.now(),
+    };
+    const res = await chatWithQuantAi(
+      cfg,
+      message,
+      rt.aiChatHistory,
+      this.buildAiTradingContext(rt),
+      lang
+    );
+    const assistantMsg: AiChatMessage = {
+      id: `a-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      role: "assistant",
+      text: res.reply,
+      timestamp: Date.now(),
+      suggestedActions: res.suggestedActions,
+    };
+    rt.aiChatHistory.push(userMsg, assistantMsg);
+    if (rt.aiChatHistory.length > 24) {
+      rt.aiChatHistory.splice(0, rt.aiChatHistory.length - 24);
+    }
+    return {
+      ok: true,
+      reply: res.reply,
+      suggestedActions: res.suggestedActions,
+      history: rt.aiChatHistory,
+      aiChatHistory: rt.aiChatHistory,
+    };
+  }
+
+  private async aiReviewForProfile(
+    profileId: string,
+    lang = "en"
+  ): Promise<Record<string, unknown>> {
+    const isPt = lang.toLowerCase().startsWith("pt");
+    const prompt = isPt
+      ? "Faz uma autópsia quantitativa completa à minha conta, posições abertas, MFE/MAE, taxas e regime atual. Dá 3 recomendações acionáveis."
+      : "Run a complete quantitative autopsy of my account, open positions, MFE/MAE capture, fees, and current market regimes. Give 3 actionable recommendations.";
+    return this.aiChatForProfile(profileId, prompt, lang);
+  }
+
+  private aiClearForProfile(profileId: string): Record<string, unknown> {
+    const rt = this.getProfileById(profileId);
+    rt.aiChatHistory = [];
+    return { ok: true, history: [], aiChatHistory: [] };
+  }
+
+  private aiConfigForProfile(
+    profileId: string,
+    patch: Record<string, unknown>
+  ): Record<string, unknown> {
+    const rt = this.getProfileById(profileId);
+    const prev = rt.spec.aiConfig ?? { ...DEFAULT_AI_CONFIG };
+    const provider: AiProviderType =
+      patch.provider === "openai_compat" || patch.provider === "gemini"
+        ? patch.provider
+        : prev.provider;
+    const mode: AiCopilotMode =
+      patch.mode === "off" ||
+      patch.mode === "analyst" ||
+      patch.mode === "veto_and_size" ||
+      patch.mode === "autopilot"
+        ? patch.mode
+        : prev.mode;
+    const model =
+      typeof patch.model === "string" && patch.model.trim()
+        ? patch.model.trim().slice(0, 80)
+        : prev.model;
+    const baseUrl =
+      typeof patch.baseUrl === "string" ? patch.baseUrl.trim().slice(0, 200) : prev.baseUrl ?? "";
+    let apiKey = prev.apiKey;
+    if (patch.clearKey === true || patch.clearApiKey === true) {
+      apiKey = "";
+    } else if (typeof patch.apiKey === "string") {
+      const trimmed = patch.apiKey.trim();
+      if (trimmed === "__CLEAR__") apiKey = "";
+      else if (trimmed.length > 0) apiKey = trimmed.slice(0, 300);
+    }
+
+    rt.spec.aiConfig = { provider, mode, model, baseUrl, apiKey };
+    this.persistProfiles();
+    this.logFor(rt, "info", `IA Co-Pilot configurado (${provider} · ${mode}).`);
+    const snapshot = this.getSnapshotForProfile(profileId);
+    return {
+      ok: true,
+      aiConfig: maskAiConfig(rt.spec.aiConfig),
+      snapshot,
+    };
+  }
+
+  private async monteCarloForProfile(
+    profileId: string,
+    params: Record<string, unknown>
+  ): Promise<Record<string, unknown>> {
+    const rt = this.getProfileById(profileId);
+    const runs = Math.max(50, Math.min(2000, Math.floor(Number(params.runs) || 1000)));
+    const symbol = typeof params.symbol === "string" ? params.symbol.trim().toUpperCase() : "";
+    const strategyName = typeof params.strategyName === "string" ? params.strategyName.trim() : "";
+    const days = Number(params.days) === 90 ? 90 : 30;
+    const useBacktest =
+      params.source === "backtest" || (Boolean(symbol) && Boolean(strategyName));
+
+    if (useBacktest) {
+      const targetSym = symbol && ALLOWED_SYMBOL_SET.has(symbol) ? symbol : rt.spec.symbols[0] || "BTC_USDT";
+      const strat = getStrategy(strategyName || rt.spec.strategyName);
+      const tf = strat.timeframe ?? "Min60";
+      const limitBars = tf === "Min1" ? 900 : tf === "Min5" ? 1200 : tf === "Min15" ? 1500 : days === 90 ? 2380 : 940;
+      const candles = await fetchRecentKlines(targetSym, tf, limitBars);
+      if (candles.length < strat.minBarsRequired) {
+        throw new Error(`Candles insuficientes (${candles.length}/${strat.minBarsRequired}) para ${targetSym}.`);
+      }
+      const datasets = [{ symbol: targetSym, candles, funding: [] }];
+      const bt = runPortfolioBacktest(datasets, strat, rt.spec.risk, targetSym);
+      const walkForward = runWalkForwardSplit(datasets, strat, rt.spec.risk);
+      const monteCarlo = runMonteCarloSimulation(
+        bt.trades,
+        rt.spec.risk.initialCapital,
+        runs,
+        42,
+        rt.spec.risk.maxDrawdownKillPct
+      );
+      return {
+        ok: true,
+        source: "backtest",
+        symbol: targetSym,
+        strategyName: strat.name,
+        days,
+        monteCarlo,
+        walkForward,
+      };
+    }
+
+    const closed = rt.broker.storage.getClosedTrades();
+    const monteCarlo = runMonteCarloSimulation(
+      closed,
+      rt.spec.risk.initialCapital,
+      runs,
+      42,
+      rt.spec.risk.maxDrawdownKillPct
+    );
+    return {
+      ok: true,
+      source: "live",
+      monteCarlo,
+      walkForward: null,
+    };
+  }
+
+  private async getCorrelationForProfile(profileId: string): Promise<Record<string, unknown>> {
+    const rt = this.getProfileById(profileId);
+    const map = new Map<string, Candle[]>();
+    await Promise.allSettled(
+      rt.spec.symbols.map(async (sym) => {
+        const raw = await fetchRecentKlines(sym, "Min60", 240);
+        const closed = getClosedCandles(raw);
+        if (closed.length > 0) map.set(sym, closed);
+      })
+    );
+    return { ok: true, ...computeCorrelationMatrix(map), updatedAt: Date.now() };
+  }
+
+  private async autoOptimizeSymbolsForProfile(
+    profileId: string,
+    params: { days?: number; apply?: boolean }
+  ): Promise<Record<string, unknown>> {
+    const rt = this.getProfileById(profileId);
+    const lookbackDays = params.days === 90 ? 90 : 30;
+    const strategies = listPrimaryStrategies();
+    const timeframes = Array.from(new Set(strategies.map((s) => s.timeframe ?? "Min60")));
+    const klineCache = new Map<string, Map<string, Candle[]>>();
+
+    await Promise.all(
+      timeframes.map(async (tf) => {
+        const tfMap = new Map<string, Candle[]>();
+        klineCache.set(tf, tfMap);
+        const limitBars =
+          tf === "Min1"
+            ? 900
+            : tf === "Min5"
+              ? 1200
+              : tf === "Min15"
+                ? lookbackDays === 90
+                  ? 1500
+                  : 1000
+                : lookbackDays === 90
+                  ? 2380
+                  : 940;
+        await Promise.allSettled(
+          rt.spec.symbols.map(async (sym) => {
+            const candles = await fetchRecentKlines(sym, tf, limitBars);
+            if (candles.length > 0) tfMap.set(sym, candles);
+          })
+        );
+      })
+    );
+
+    const recommendations: Array<{
+      symbol: string;
+      bestStrategy: string;
+      timeframe: string;
+      netReturnPct: number;
+      winRatePct: number;
+      sortinoRatio: number;
+      maxDrawdownPct: number;
+      tradeCount: number;
+    }> = [];
+    const nextMap: Record<string, string> = { ...(rt.spec.symbolStrategies ?? {}) };
+
+    for (const sym of rt.spec.symbols) {
+      let best: (typeof recommendations)[number] | null = null;
+      let bestScore = -Infinity;
+      for (const strat of strategies) {
+        const tf = strat.timeframe ?? "Min60";
+        const candles = klineCache.get(tf)?.get(sym) ?? [];
+        if (candles.length < strat.minBarsRequired) continue;
+        const out = runPortfolioBacktest(
+          [{ symbol: sym, candles, funding: [] }],
+          strat,
+          rt.spec.risk,
+          sym
+        );
+        const m = out.metrics;
+        const score = m.netReturnPct + m.sortinoRatio * 2 + (m.tradeCount >= 3 ? 5 : -20);
+        if (score > bestScore) {
+          bestScore = score;
+          best = {
+            symbol: sym,
+            bestStrategy: strat.name,
+            timeframe: tf,
+            netReturnPct: m.netReturnPct,
+            winRatePct: m.winRatePct,
+            sortinoRatio: m.sortinoRatio,
+            maxDrawdownPct: m.maxDrawdownPct,
+            tradeCount: m.tradeCount,
+          };
+        }
+      }
+      if (best) {
+        recommendations.push(best);
+        nextMap[sym] = best.bestStrategy;
+      }
+    }
+
+    const applied = Boolean(params.apply);
+    if (applied) {
+      rt.spec.symbolStrategies = nextMap;
+      this.persistProfiles();
+      this.logFor(rt, "ok", `Auto-Optimize aplicado em ${recommendations.length} símbolos.`);
+    }
+
+    return {
+      ok: true,
+      days: lookbackDays,
+      applied,
+      recommendations,
+      symbolStrategies: applied ? rt.spec.symbolStrategies ?? {} : nextMap,
+      ...(applied ? { snapshot: this.getSnapshotForProfile(profileId) } : {}),
+    };
   }
 
   private async updateSlTpForProfile(
@@ -1768,11 +2148,14 @@ export class MultiProfileRunner {
     if (!skipKlines) {
       const neededExtra = new Map<string, Set<string>>();
       for (const rt of targets) {
-        const tf = getStrategy(rt.spec.strategyName).timeframe ?? "Min60";
-        if (tf !== "Min60") {
-          const set = neededExtra.get(tf) ?? new Set<string>();
-          for (const s of rt.spec.symbols) set.add(s);
-          neededExtra.set(tf, set);
+        for (const s of rt.spec.symbols) {
+          const stratName = rt.spec.symbolStrategies?.[s] || rt.spec.strategyName;
+          const tf = getStrategy(stratName).timeframe ?? "Min60";
+          if (tf !== "Min60") {
+            const set = neededExtra.get(tf) ?? new Set<string>();
+            set.add(s);
+            neededExtra.set(tf, set);
+          }
         }
       }
 
@@ -1892,6 +2275,29 @@ export class MultiProfileRunner {
         if (skipKlines) continue;
 
         const cycleNow = Date.now();
+        const extremePct = rt.spec.risk.extremeFundingAlertPct ?? 0.05;
+        if (extremePct > 0) {
+          for (const sym of rt.spec.symbols) {
+            const tkr = this.latestTickers.get(sym);
+            if (!tkr) continue;
+            const frPct = tkr.fundingRate * 100;
+            if (Math.abs(frPct) >= extremePct) {
+              const lastAt = rt.lastExtremeFundingAlertAt.get(sym) ?? 0;
+              if (cycleNow - lastAt >= 8 * 3_600_000) {
+                rt.lastExtremeFundingAlertAt.set(sym, cycleNow);
+                const alertView = formatExtremeFundingAlert(sym, frPct, rt.spec.name);
+                this.logFor(
+                  rt,
+                  "warn",
+                  `Funding extremo em ${shortSym(sym)}: ${frPct >= 0 ? "+" : ""}${frPct.toFixed(4)}%`,
+                  { kind: "risk", symbol: sym }
+                );
+                await this.notifyProfile(rt, alertView.text, alertView.keyboard);
+              }
+            }
+          }
+        }
+
         const macroStatus = evaluateMacroBlackout(
           this.latestMacroEvents,
           cycleNow,
@@ -1915,12 +2321,13 @@ export class MultiProfileRunner {
           }
         }
 
-        const strat = getStrategy(rt.spec.strategyName);
         const state = rt.broker.storage.getState();
         const lastMap = { ...state.lastCandleTsJson };
         let stateDirty = false;
 
         for (const sym of rt.spec.symbols) {
+          const stratName = rt.spec.symbolStrategies?.[sym] || rt.spec.strategyName;
+          const strat = getStrategy(stratName);
           const tf = strat.timeframe ?? "Min60";
           const closedCandles =
             tf === "Min60"
@@ -1974,7 +2381,42 @@ export class MultiProfileRunner {
             this.logFor(rt, "info", `Sinal ${sym} bloqueado (leis): ${laws.reasons.join(" ")}`);
             continue;
           }
-          const res = rt.broker.openFromSignal(latestSig, ticker, laws.sizeMultiplier);
+          let sizeMult = laws.sizeMultiplier;
+          const aiCfg = rt.spec.aiConfig;
+          if (aiCfg?.apiKey?.trim() && (aiCfg.mode === "veto_and_size" || aiCfg.mode === "autopilot")) {
+            const regimeInfo = this.latestRegimes.get(sym);
+            const statsNow = rt.broker.getStats();
+            const verdict = await evaluateSignalWithAi(aiCfg, {
+              symbol: sym,
+              side: latestSig.side,
+              strategy: strat.name,
+              signalPrice: latestSig.signalPrice,
+              stopLoss: latestSig.stopLoss,
+              takeProfit: latestSig.takeProfit,
+              reason: latestSig.reason,
+              regime: regimeInfo?.regime,
+              adx: regimeInfo?.adx,
+              fundingRate: ticker.fundingRate,
+              macroInBlackout: macroStatus.inBlackout,
+              equity: statsNow.equity,
+              drawdownPct: statsNow.drawdownPct,
+            });
+            if (verdict.decision === "VETO") {
+              this.logFor(rt, "warn", `Sinal ${sym} vetado pela IA (${verdict.provider}): ${verdict.reason}`, {
+                kind: "risk",
+                symbol: sym,
+                side: latestSig.side,
+              });
+              const vetoView = formatAiVetoAlert(sym, latestSig.side, verdict, rt.spec.name);
+              await this.notifyProfile(rt, vetoView.text, vetoView.keyboard);
+              continue;
+            }
+            if (verdict.decision === "REDUCE_50") {
+              sizeMult *= 0.5;
+              this.logFor(rt, "info", `IA reduziu tamanho ${sym} em 50%: ${verdict.reason}`);
+            }
+          }
+          const res = rt.broker.openFromSignal(latestSig, ticker, sizeMult);
           if (res.opened && res.position) {
             const alert = formatOpenAlert(res.position, rt.spec.name);
             this.logFor(
@@ -2161,6 +2603,23 @@ export class MultiProfileRunner {
       },
       onRisk: (chatId) => buildRiskMenuView(this.viewContextFor(this.getProfile(chatId))),
       onTradeMenu: (chatId) => buildTradeMenuView(this.viewContextFor(this.getProfile(chatId))),
+      onAiChat: async (chatId, prompt) => {
+        const rt = this.getProfile(chatId);
+        const isReview = prompt === "__AUTO_REVIEW__";
+        const res = isReview
+          ? await this.aiReviewForProfile(rt.spec.id, "pt")
+          : await this.aiChatForProfile(rt.spec.id, prompt, "pt");
+        const reply = String(res.reply || "");
+        return {
+          text: `<b>🤖 IA Quant Analista · ${escapeHtml(rt.spec.name)}</b>\n\n${escapeHtml(reply.slice(0, 3500))}`,
+          keyboard: [
+            [
+              { text: "🧠 Nova Autópsia IA", callback_data: "ai_review" },
+              { text: "⬅️ Menu", callback_data: "status" },
+            ],
+          ],
+        };
+      },
       onExport: (chatId) => {
         const rt = this.getProfile(chatId);
         const filePath = rt.broker.storage.exportTradesCsv(`reports/${rt.spec.id}_trades.csv`);

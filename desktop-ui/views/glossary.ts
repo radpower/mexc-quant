@@ -161,10 +161,10 @@ const ENTRIES: GlossaryEntry[] = [
         "Forced exchange closure when unrealized loss consumes isolated margin. Keeping Stop Loss inside liquidation distance prevents liquidation events.",
     },
     pt: {
-      term: "Liquidação",
+      term: "Liquidação & Preço de Liquidação",
       tag: "Perda de Margem",
       summary:
-        "Fecho forçado pela corretora quando a perda não realizada consome a margem isolada. Manter o Stop Loss antes do preço de liquidação evita este evento.",
+        "Fecho forçado pela corretora quando a perda não realizada consome a margem isolada (calculado via entrada ± 1/alavancagem ajustado pela margem de manutenção 0.5%). Manter o Stop Loss antes do Preço de Liquidação evita este evento.",
     },
   },
 
@@ -391,6 +391,38 @@ const ENTRIES: GlossaryEntry[] = [
       tag: "Risco de Evento",
       summary:
         "Suspende novas entradas ±30 minutos (configurável) antes e depois de dados macro de alto impacto dos EUA (FOMC, CPI, PPI, NFP, PCE) para evitar picos e spreads extremos.",
+    },
+  },
+  {
+    id: "time-stop",
+    cat: "risk",
+    en: {
+      term: "Time-Stop (Stale Trade Exit)",
+      tag: "Capital Velocity",
+      summary:
+        "Closes an open trade automatically (TIME_STOP) if it exceeds Time-Stop Hours without hitting T1 and remains stuck near flat (|R| < 0.35), freeing margin for cleaner setups.",
+    },
+    pt: {
+      term: "Time-Stop (Saída por Estagnação)",
+      tag: "Rotação de Capital",
+      summary:
+        "Fecha automaticamente uma posição estagnada (TIME_STOP) se ultrapassar as horas configuradas sem atingir T1 e com |R| < 0.35, libertando margem para melhores oportunidades.",
+    },
+  },
+  {
+    id: "gemini-ai-copilot",
+    cat: "indicators",
+    en: {
+      term: "Gemini AI Co-Pilot",
+      tag: "AI Risk & Chat",
+      summary:
+        "Connects Google Gemini Free Tier (or OpenAI-compatible endpoints) for portfolio Q&A, MFE/MAE deep autopsy, 1-click suggested actions, and optional Veto/Size Guard pre-trade checks.",
+    },
+    pt: {
+      term: "Gemini AI Co-Pilot",
+      tag: "IA de Risco & Chat",
+      summary:
+        "Integra a API gratuita do Google Gemini (ou endpoints OpenAI) para chat sobre o portfólio, autópsia MFE/MAE, ações sugeridas em 1 clique e filtro opcional de veto pré-entrada.",
     },
   },
   {
@@ -635,6 +667,70 @@ const ENTRIES: GlossaryEntry[] = [
       tag: "Retorno / DD Máx",
       summary:
         "Retorno anualizado (CAGR) dividido pelo Drawdown Máximo %. Mede quanto ganhas por cada ponto percentual de queda máxima.",
+    },
+  },
+  {
+    id: "mfe-mae",
+    cat: "metrics",
+    en: {
+      term: "MFE / MAE (Excursion Autopsy)",
+      tag: "Execution Quality",
+      summary:
+        "Max Favorable Excursion (peak unrealized +R) vs Max Adverse Excursion (worst unrealized -R) during a trade. Reveals if winning trades are left on the table or stops are too loose.",
+    },
+    pt: {
+      term: "MFE / MAE (Autópsia de Execução)",
+      tag: "Qualidade de Saída",
+      summary:
+        "Excursão Máxima Favorável (pico positivo em R) vs Adversa (pior recuo em R) durante o trade. Mostra se trades positivos viram perdas antes de fechar ou se os stops estão desajustados.",
+    },
+  },
+  {
+    id: "monte-carlo",
+    cat: "metrics",
+    en: {
+      term: "Monte Carlo Simulation (1,000 Runs)",
+      tag: "Stress Test",
+      summary:
+        "Randomly resamples trade sequences 1,000 times to estimate P5 (worst-case), Median, and P95 equity paths, P95 Max Drawdown, and probability of hitting Kill-Switch.",
+    },
+    pt: {
+      term: "Simulação Monte Carlo (1.000 Corridas)",
+      tag: "Teste de Stress",
+      summary:
+        "Reamostra aleatoriamente a ordem dos trades 1.000 vezes para estimar retornos P5 (pior cenário), Mediana e P95, além da probabilidade de acionar o Kill-Switch.",
+    },
+  },
+  {
+    id: "walk-forward",
+    cat: "metrics",
+    en: {
+      term: "Walk-Forward Validation (67% IS / 33% OOS)",
+      tag: "Anti-Overfit",
+      summary:
+        "Splits historical bars into 67% In-Sample and 33% unseen Out-of-Sample windows to verify a strategy's Sharpe/return holds up out of sample (PASS / WARN / FAIL).",
+    },
+    pt: {
+      term: "Validação Walk-Forward (67% IS / 33% OOS)",
+      tag: "Anti-Overfit",
+      summary:
+        "Divide o histórico em 67% In-Sample e 33% Out-of-Sample para confirmar que a estratégia mantém performance em dados nunca vistos (PASS / WARN / FAIL).",
+    },
+  },
+  {
+    id: "correlation-matrix",
+    cat: "metrics",
+    en: {
+      term: "Correlation Matrix (6×6)",
+      tag: "Diversification",
+      summary:
+        "Computes Pearson correlation of 1h log-returns across all 6 markets. Pairs ≥ 0.70 move together and are guarded by your Max Positions per Cluster limit.",
+    },
+    pt: {
+      term: "Matriz de Correlação (6×6)",
+      tag: "Diversificação",
+      summary:
+        "Calcula a correlação de Pearson dos retornos horários entre os 6 mercados. Pares ≥ 0.70 movem-se em conjunto e são protegidos pelo limite por Cluster.",
     },
   },
 

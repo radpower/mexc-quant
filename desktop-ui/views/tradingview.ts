@@ -1,4 +1,10 @@
-import { mountOrUpdateBotLwChart, destroyBotLwChart, type BotLwCandle, type BotLwTradeMark } from "../botLwChart.ts";
+import {
+  mountOrUpdateBotLwChart,
+  destroyBotLwChart,
+  type BotLwCandle,
+  type BotLwDragCommit,
+  type BotLwTradeMark,
+} from "../botLwChart.ts";
 import { esc, fmtMoney, fmtPrice, ICONS, shortSym } from "../format.ts";
 import { getLang, t } from "../i18n.ts";
 import { state } from "../state.ts";
@@ -193,6 +199,11 @@ function buildBotChartInnerHtml(snap: CloudSnapshot): string {
   return `${headerBar}<div id="botLwChartHost" class="bot-lw-host"></div>`;
 }
 
+let dragHandler: ((ev: BotLwDragCommit) => void) | null = null;
+export function setBotChartDragHandler(fn: (ev: BotLwDragCommit) => void): void {
+  dragHandler = fn;
+}
+
 function renderBotChartSeries(snap: CloudSnapshot): void {
   const host = document.getElementById("botLwChartHost");
   if (!host) return;
@@ -233,6 +244,7 @@ function renderBotChartSeries(snap: CloudSnapshot): void {
     openPosition: snapPos,
     recentTrades,
     deskReport: deskRep,
+    onDragSlTpCommit: dragHandler,
   });
 }
 
@@ -383,6 +395,8 @@ function buildDockPositionHtml(sym: string, pos?: OpenPositionWithMark): string 
           <div><span>T1</span><b class="${pos.t1Hit ? "text-ok" : ""}">${pos.t1Price ? fmtPrice(pos.t1Price) : "—"} ${pos.t1Hit ? "✓" : ""}</b></div>
           <div><span>TP</span><b class="text-ok">${pos.takeProfit > 0 ? fmtPrice(pos.takeProfit) : "Trailing"}</b></div>
           <div><span>Notional</span><b class="money-val">${fmtMoney(pos.notional)}</b></div>
+          <div><span>${esc(t("term.liqPrice"))}</span><b class="text-bad">${pos.liquidationPrice && pos.liquidationPrice > 0 ? fmtPrice(pos.liquidationPrice) : "—"}</b></div>
+          <div><span>${esc(t("term.mfeMae"))}</span><b><span class="text-ok">+${(pos.mfeR ?? 0).toFixed(2)}R</span> / <span class="text-bad">-${Math.abs(pos.maeR ?? 0).toFixed(2)}R</span></b></div>
         </div>
         <div class="term-sltp-edit">
           <div class="label-sm" style="margin-bottom:5px;">${esc(t("term.editSlTp"))}</div>

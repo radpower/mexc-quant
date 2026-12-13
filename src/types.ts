@@ -78,6 +78,11 @@ export interface Position {
   originalQuantity?: number;
   partialRealizedPnlUsdt?: number;
   effectiveTakerFeeRate?: number;
+  mfePrice?: number;
+  maePrice?: number;
+  mfeR?: number;
+  maeR?: number;
+  liquidationPrice?: number;
   /** Best favorable price seen since entry (for trailing stop) */
   bestPrice?: number;
   initialRiskUsdt: number;
@@ -102,13 +107,15 @@ export interface ClosedTrade {
   leverage: number;
   stopLoss: number;
   takeProfit: number;
-  exitReason: "STOP_LOSS" | "TAKE_PROFIT" | "SIGNAL_EXIT" | "KILL_SWITCH" | "MANUAL_CLOSE" | "END_OF_DATA";
+  exitReason: "STOP_LOSS" | "TAKE_PROFIT" | "SIGNAL_EXIT" | "KILL_SWITCH" | "MANUAL_CLOSE" | "TIME_STOP" | "END_OF_DATA";
   grossPnlUsdt: number;
   feesUsdt: number;
   fundingUsdt: number;
   netPnlUsdt: number;
   rMultiple: number;
   returnOnEquityPct: number;
+  mfeR?: number;
+  maeR?: number;
 }
 
 export interface RiskConfig {
@@ -138,6 +145,96 @@ export interface RiskConfig {
   orderExecutionMode?: "taker_market" | "maker_post_only";
   liveMaxOrderUsdt?: number;
   dailyReportEnabled?: boolean;
+  timeStopHours?: number;
+  extremeFundingAlertPct?: number;
+}
+
+export type AiProviderType = "gemini" | "openai_compat";
+export type AiCopilotMode = "off" | "analyst" | "veto_and_size" | "autopilot";
+
+export interface AiProviderConfig {
+  provider: AiProviderType;
+  mode: AiCopilotMode;
+  model: string;
+  baseUrl?: string;
+  apiKey: string;
+}
+
+export interface AiPublicConfig {
+  provider: AiProviderType;
+  mode: AiCopilotMode;
+  model: string;
+  baseUrl?: string;
+  hasApiKey: boolean;
+  apiKeyMasked: string;
+}
+
+export interface AiSuggestedAction {
+  id: string;
+  label: string;
+  kind: "set_strategy" | "set_risk" | "open_trade" | "close_position" | "pause" | "resume" | "update_sl_tp";
+  payload: Record<string, unknown>;
+}
+
+export interface AiChatMessage {
+  id: string;
+  role: "user" | "assistant";
+  text: string;
+  timestamp: number;
+  suggestedActions?: AiSuggestedAction[];
+}
+
+export interface AiCopilotVerdict {
+  decision: "APPROVE" | "REDUCE_50" | "VETO";
+  confidence: number;
+  reason: string;
+  provider: string;
+  fallback?: boolean;
+}
+
+export interface TradeAutopsySummary {
+  sampleSize: number;
+  avgMfeR: number;
+  avgMaeR: number;
+  captureEfficiencyPct: number;
+  lossesThatWereGreenPct: number;
+  avgHoldHours: number;
+  insights: {
+    en: string[];
+    pt: string[];
+  };
+}
+
+export interface MonteCarloResult {
+  runs: number;
+  sampleSize: number;
+  initialCapital: number;
+  p5ReturnPct: number;
+  medianReturnPct: number;
+  p95ReturnPct: number;
+  p95MaxDdPct: number;
+  probPositivePct: number;
+  probKillSwitchPct: number;
+  percentileCurves: {
+    p5: number[];
+    median: number[];
+    p95: number[];
+  };
+}
+
+export interface WalkForwardResult {
+  splitRatio: number;
+  inSample: BacktestMetrics;
+  outOfSample: BacktestMetrics;
+  robustnessRatio: number;
+  verdict: "PASS" | "WARN" | "FAIL";
+}
+
+export interface CorrelationMatrixResult {
+  symbols: string[];
+  matrix: number[][];
+  highPairs: Array<{ a: string; b: string; corr: number }>;
+  barsUsed: number;
 }
 
 export interface MacroEvent {

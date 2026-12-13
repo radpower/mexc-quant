@@ -1,5 +1,5 @@
 import { esc, exitLabel, fmtDate, fmtMoney, fmtPrice, shortSym } from "../format.ts";
-import { t } from "../i18n.ts";
+import { getLang, t } from "../i18n.ts";
 import { state } from "../state.ts";
 import { buildPnlCalendarHtml, patchPnlCalendar } from "./analytics.ts";
 import type { CloudSnapshot } from "../types.ts";
@@ -9,6 +9,41 @@ const ALL_SYMBOLS = ["BTC_USDT", "ETH_USDT", "SOL_USDT", "XAU_USDT", "NAS100_USD
 function fmtFunding(v: number): string {
   const val = Math.abs(v) < 0.005 ? 0 : -v;
   return `${val > 0 ? "+" : ""}${val.toFixed(2)}`;
+}
+
+function buildAutopsyCardHtml(snap: CloudSnapshot): string {
+  const au = snap.autopsy;
+  if (!au || au.sampleSize === 0) {
+    return `
+      <div class="card" id="tradeAutopsyCard" style="margin-bottom:14px;">
+        <div class="card-header">
+          <div class="card-title">${esc(t("autopsy.title"))}</div>
+          <span class="badge mono">0 trades</span>
+        </div>
+        <div class="feed-empty" style="padding:14px 8px;">${esc(t("autopsy.empty"))}</div>
+      </div>`;
+  }
+  const lang = getLang();
+  const insights = (lang === "pt" ? au.insights.pt : au.insights.en) ?? [];
+  const kpi = (label: string, val: string, cls = ""): string =>
+    `<div class="sim-stat"><div class="label-sm">${esc(label)}</div><div class="mono sim-val ${cls}">${esc(val)}</div></div>`;
+  const bullets = insights.map((s) => `<li>${esc(s)}</li>`).join("");
+
+  return `
+    <div class="card" id="tradeAutopsyCard" style="margin-bottom:14px;">
+      <div class="card-header">
+        <div class="card-title">${esc(t("autopsy.title"))}</div>
+        <span class="badge badge-ok mono">${au.sampleSize} trades</span>
+      </div>
+      <div class="sim-stats" style="margin-top:0;">
+        ${kpi(t("autopsy.avgMfe"), `+${au.avgMfeR.toFixed(2)}R`, "text-ok")}
+        ${kpi(t("autopsy.avgMae"), `-${Math.abs(au.avgMaeR).toFixed(2)}R`, "text-bad")}
+        ${kpi(t("autopsy.capture"), `${au.captureEfficiencyPct.toFixed(0)}%`, au.captureEfficiencyPct >= 50 ? "text-ok" : "text-warn")}
+        ${kpi(t("autopsy.greenLosses"), `${au.lossesThatWereGreenPct.toFixed(0)}%`, au.lossesThatWereGreenPct >= 30 ? "text-bad" : "")}
+        ${kpi(t("autopsy.hold"), `${au.avgHoldHours.toFixed(1)}h`)}
+      </div>
+      ${bullets ? `<ul class="autopsy-insights">${bullets}</ul>` : ""}
+    </div>`;
 }
 
 function buildAssetAnalyticsHtml(snap: CloudSnapshot): string {
@@ -198,11 +233,17 @@ function buildPriceAlertsHtml(snap: CloudSnapshot): string {
 function buildOpenRows(snap: CloudSnapshot): string {
   const list = snap.openPositionsWithMark;
   if (list.length === 0) {
-    return `<tr><td colspan="9" style="text-align:center;color:var(--color-faint);padding:24px;">${esc(t("pos.noneOpen"))}</td></tr>`;
+    return `<tr><td colspan="10" style="text-align:center;color:var(--color-faint);padding:24px;">${esc(t("pos.noneOpen"))}</td></tr>`;
   }
   return list
-    .map(
-      (p) => `
+    .map((p) => {
+      const liq =
+        p.liquidationPrice && p.liquidationPrice > 0
+          ? fmtPrice(p.liquidationPrice)
+          : "—";
+      const mfe = (p.mfeR ?? 0).toFixed(2);
+      const mae = Math.abs(p.maeR ?? 0).toFixed(2);
+      return `
       <tr>
         <td class="brand" style="font-weight:600;">${esc(p.symbol)}</td>
         <td><span class="badge ${p.side === "LONG" ? "badge-ok" : "badge-bad"}">${p.side} ${p.leverage}x</span></td>
@@ -210,14 +251,18 @@ function buildOpenRows(snap: CloudSnapshot): string {
         <td class="mono">${fmtPrice(p.markPrice)}</td>
         <td class="mono">${fmtPrice(p.stopLoss)}</td>
         <td class="mono">${p.takeProfit > 0 ? fmtPrice(p.takeProfit) : "Trailing"}</td>
+        <td class="mono text-bad">
+          <div>${liq}</div>
+          <div class="text-faint" style="font-size:10px;">+${mfe}R / -${mae}R</div>
+        </td>
         <td class="mono money-val"><div>${fmtMoney(p.marginUsed)} USDT</div><div class="text-faint" style="font-size:10.5px;">Exp. ${fmtMoney(p.notional)}</div></td>
         <td class="mono money-val ${p.unrealizedPnl >= 0 ? "text-ok" : "text-bad"}" style="font-weight:600;">${fmtMoney(p.unrealizedPnl, true)}</td>
         <td style="display:flex;gap:6px;align-items:center;">
           <button class="btn btn-sm" data-open-terminal-pos="${esc(p.symbol)}">${esc(t("term.openChart"))}</button>
           <button class="btn btn-danger btn-sm" data-close-symbol="${esc(p.symbol)}">${esc(t("pos.closeBtn"))}</button>
         </td>
-      </tr>`
-    )
+      </tr>`;
+    })
     .join("");
 }
 
@@ -251,6 +296,7 @@ function buildClosedRows(snap: CloudSnapshot): string {
 
 function renderPositionsInner(snap: CloudSnapshot): string {
   return `
+    ${buildAutopsyCardHtml(snap)}
     ${buildAssetAnalyticsHtml(snap)}
     ${buildPriceAlertsHtml(snap)}
 
@@ -262,7 +308,7 @@ function renderPositionsInner(snap: CloudSnapshot): string {
       <div class="table-wrap">
         <table class="data-table">
           <thead>
-            <tr><th>${esc(t("pos.col.asset"))}</th><th>${esc(t("pos.col.side"))}</th><th>${esc(t("pos.col.entry"))}</th><th>${esc(t("pos.col.mark"))}</th><th>${esc(t("pos.col.sl"))}</th><th>${esc(t("pos.col.tp"))}</th><th>${esc(t("pos.col.notional"))}</th><th>${esc(t("pos.col.upnl"))}</th><th>${esc(t("pos.col.action"))}</th></tr>
+            <tr><th>${esc(t("pos.col.asset"))}</th><th>${esc(t("pos.col.side"))}</th><th>${esc(t("pos.col.entry"))}</th><th>${esc(t("pos.col.mark"))}</th><th>${esc(t("pos.col.sl"))}</th><th>${esc(t("pos.col.tp"))}</th><th>${esc(t("pos.col.liq"))}</th><th>${esc(t("pos.col.notional"))}</th><th>${esc(t("pos.col.upnl"))}</th><th>${esc(t("pos.col.action"))}</th></tr>
           </thead>
           <tbody id="openPositionsBody">${buildOpenRows(snap)}</tbody>
         </table>
@@ -308,6 +354,12 @@ export function patchPositionsInPlace(snap: CloudSnapshot): boolean {
     const tmp = document.createElement("div");
     tmp.innerHTML = buildAssetAnalyticsHtml(snap);
     if (tmp.firstElementChild) assetCard.replaceWith(tmp.firstElementChild);
+  }
+  const autopsyCard = document.getElementById("tradeAutopsyCard");
+  if (autopsyCard) {
+    const tmp = document.createElement("div");
+    tmp.innerHTML = buildAutopsyCardHtml(snap);
+    if (tmp.firstElementChild) autopsyCard.replaceWith(tmp.firstElementChild);
   }
   if (alertsListEl) {
     const tmp = document.createElement("div");

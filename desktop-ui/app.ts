@@ -10,7 +10,7 @@ import {
   showToast,
   tickCountdown,
 } from "./extras.ts";
-import { buildCompactFeedHtml, esc, fmtMoney, ICONS } from "./format.ts";
+import { buildCompactFeedHtml, esc, fmtMoney, fmtPrice, ICONS } from "./format.ts";
 import { getLang, setLang, t, type LangId } from "./i18n.ts";
 import {
   backend,
@@ -33,8 +33,15 @@ import {
 import { patchDashboardInPlace, renderDashboardHtml } from "./views/dashboard.ts";
 import { patchPositionsInPlace, renderPositionsHtml } from "./views/positions.ts";
 import {
+  lookupAiAction,
+  patchAiChatInPlace,
+  renderAiChatHtml,
+} from "./views/aiChat.ts";
+import {
   patchBacktestCard,
   patchCompareCard,
+  patchCorrelationCard,
+  patchMonteCarloCard,
   patchSimulator,
   renderSimulatorHtml,
   resetSimSliders,
@@ -49,6 +56,7 @@ import { patchNewsInPlace, renderNewsHtml } from "./views/news.ts";
 import {
   applyExecModeUi,
   applyFeePresetUi,
+  applyPresetToSettingsForm,
   collectSettingsPatch,
   patchPreflightBox,
   renderSettingsHtml,
@@ -63,6 +71,7 @@ import {
   patchTerminalInPlace,
   renderTerminalHtml,
   resolveTvSymbol,
+  setBotChartDragHandler,
   TV_TO_MEXC_TF,
 } from "./views/tradingview.ts";
 
@@ -148,6 +157,7 @@ function mountAppShell(snap: CloudSnapshot): void {
 
           <div class="topbar-right">
             <div id="topbarUpdateSlot"></div>
+            <button type="button" class="ai-pill" data-nav="ai" title="${esc(t("ai.title"))}">${esc(t("ai.pill"))}</button>
             <div id="topbarScan" class="scan-pill" title="${esc(t("topbar.scanTitle"))}">
               <svg width="18" height="18" viewBox="0 0 20 20"><circle cx="10" cy="10" r="8" fill="none" stroke="currentColor" stroke-opacity=".18" stroke-width="2"/><circle id="topbarScanRing" cx="10" cy="10" r="8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-dasharray="50.27" stroke-dashoffset="50.27" transform="rotate(-90 10 10)"/></svg>
               <span id="topbarScanLabel" class="mono">Scan --:--</span>
@@ -319,6 +329,9 @@ function buildResearchSubBar(): string {
       <button class="subtab-btn ${state.researchSubTab === "simulator" ? "active" : ""}" data-subtab="research:simulator">
         ${esc(t("sub.simulator"))}
       </button>
+      <button class="subtab-btn ${state.researchSubTab === "ai" ? "active" : ""}" data-subtab="research:ai">
+        ${esc(t("sub.ai"))}
+      </button>
       <button class="subtab-btn ${state.researchSubTab === "glossary" ? "active" : ""}" data-subtab="research:glossary">
         ${esc(t("sub.glossary"))}
       </button>
@@ -344,6 +357,8 @@ function renderActiveTab(
     const body =
       state.researchSubTab === "simulator"
         ? renderSimulatorHtml(snap)
+        : state.researchSubTab === "ai"
+        ? renderAiChatHtml(snap)
         : state.researchSubTab === "glossary"
         ? renderGlossaryHtml()
         : renderNewsHtml(snap);
@@ -371,6 +386,9 @@ function renderActiveTab(
   }
   if (state.activeTab === "research" && state.researchSubTab === "simulator") {
     patchSimulator(snap);
+    if (!state.corrResult && !state.corrLoading) {
+      void loadCorrelationMatrix();
+    }
   }
   if (
     state.activeTab === "research" &&
@@ -479,6 +497,44 @@ async function loadBotChart(): Promise<void> {
   }
 }
 
+async function loadCorrelationMatrix(): Promise<void> {
+  if (state.corrLoading) return;
+  state.corrLoading = true;
+  state.corrError = "";
+  if (state.activeTab === "research" && state.researchSubTab === "simulator") patchCorrelationCard();
+  try {
+    state.corrResult = await backend.getCorrelation();
+  } catch (err) {
+    state.corrError = err instanceof Error ? err.message : String(err);
+  } finally {
+    state.corrLoading = false;
+    if (state.activeTab === "research" && state.researchSubTab === "simulator") patchCorrelationCard();
+  }
+}
+
+async function sendAiPrompt(prompt: string): Promise<void> {
+  const clean = prompt.trim();
+  if (!clean || state.aiLoading || !state.app?.snapshot) return;
+  state.aiLoading = true;
+  state.aiError = "";
+  const curHistory = state.aiDraftMessages ?? state.app.snapshot.aiChatHistory ?? [];
+  state.aiDraftMessages = [
+    ...curHistory,
+    { id: `u-${Date.now()}`, role: "user", text: clean, timestamp: Date.now() },
+  ];
+  patchAiChatInPlace(state.app.snapshot);
+  try {
+    const res = await backend.aiChat(clean, getLang());
+    state.aiDraftMessages = res.history;
+    if (state.app.snapshot) state.app.snapshot.aiChatHistory = res.history;
+  } catch (err) {
+    state.aiError = err instanceof Error ? err.message : String(err);
+  } finally {
+    state.aiLoading = false;
+    if (state.app?.snapshot) patchAiChatInPlace(state.app.snapshot);
+  }
+}
+
 async function loadDeskReports(): Promise<void> {
   if (state.deskLoading) return;
   state.deskLoading = true;
@@ -539,7 +595,9 @@ function renderAll(forceTabRemount = false): void {
         ? patchSimulator(snap)
         : state.researchSubTab === "news"
         ? patchNewsInPlace(snap)
-        : Boolean(document.getElementById("glossaryGrid"));
+        : state.researchSubTab === "ai"
+        ? patchAiChatInPlace(snap)
+        : Boolean(document.getElementById("glossaryList"));
     if (!ok) renderActiveTab(snap, "none");
   } else if (state.activeTab === "telegram") {
     if (!patchTelegramInPlace(snap)) renderActiveTab(snap, "none");
@@ -657,7 +715,7 @@ function navigateTo(target: string): void {
     switchTab("terminal");
     return;
   }
-  if (target === "news" || target === "simulator" || target === "glossary") {
+  if (target === "news" || target === "simulator" || target === "ai" || target === "glossary") {
     state.researchSubTab = target;
     if (state.activeTab === "research") {
       renderAll(true);
@@ -716,6 +774,28 @@ installChartCrosshair();
 installTooltips();
 window.setInterval(tickCountdown, 1000);
 
+setBotChartDragHandler((ev) => {
+  const fieldLabel = ev.field === "stopLoss" ? t("term.slLabel") : t("term.tpLabel");
+  const estStr = `${fmtMoney(ev.estPnlUsdt, true)} USDT`;
+  state.confirmModal = {
+    title: t("term.dragConfirmTitle", { field: fieldLabel, sym: ev.symbol }),
+    body: t("term.dragConfirmBody", {
+      field: fieldLabel,
+      price: fmtPrice(ev.price),
+      est: estStr,
+    }),
+    confirmLabel: t("common.save"),
+    onConfirm: async () => {
+      state.app = await backend.botAction("update-sl-tp", {
+        symbol: ev.symbol,
+        [ev.field]: ev.price,
+      });
+      showToast(t("term.slTpSaved", { sym: ev.symbol }));
+    },
+  };
+  syncModal();
+});
+
 // Hide broken remote cover images gracefully (CSP-safe, no inline onerror)
 document.addEventListener(
   "error",
@@ -765,7 +845,38 @@ document.addEventListener("input", (e) => {
   }
 });
 
+document.addEventListener("change", (e) => {
+  const inp = e.target as HTMLInputElement | null;
+  if (!inp || inp.id !== "presetFileInput") return;
+  const file = inp.files?.[0];
+  inp.value = "";
+  if (!file) return;
+  void file.text().then((txt) => {
+    try {
+      const parsed = JSON.parse(txt) as unknown;
+      if (applyPresetToSettingsForm(parsed)) {
+        state.settingsDirty = true;
+        showToast(t("set.presetImported"));
+      } else {
+        showToast(t("set.presetBad"));
+      }
+    } catch {
+      showToast(t("set.presetBad"));
+    }
+  });
+});
+
 document.addEventListener("keydown", (e) => {
+  const tgt = e.target as HTMLElement | null;
+  if (tgt && tgt.id === "aiChatInput" && e.key === "Enter" && !e.shiftKey) {
+    e.preventDefault();
+    const val = (tgt as HTMLTextAreaElement).value;
+    if (val.trim()) {
+      (tgt as HTMLTextAreaElement).value = "";
+      void sendAiPrompt(val);
+    }
+    return;
+  }
   if (e.key === "Escape") {
     if (isCandleModalOpen()) {
       closeCandleModal();
@@ -873,6 +984,9 @@ document.addEventListener("click", async (e) => {
   if (state.confirmModal && rawTarget.id === "modalBackdrop") {
     state.confirmModal = null;
     syncModal();
+    if (state.activeTab === "terminal" && state.termSubTab === "chart" && state.tvChartMode === "bot" && state.app?.snapshot) {
+      patchBotChartBox(state.app.snapshot);
+    }
     return;
   }
 
@@ -886,7 +1000,7 @@ document.addEventListener("click", async (e) => {
   }
 
   const el = rawTarget.closest<HTMLElement>(
-    "[data-tab],[data-subtab],[data-open-terminal],[data-open-terminal-pos],[data-quick-trade],[data-action],[data-win],[data-close-symbol],[data-auth-mode],[data-copy],[data-chart-symbol],[data-chart-mode],[data-tv-symbol],[data-tv-interval],[data-tg-cb],[data-feed-filter],[data-news-filter],[data-open-url],[data-bt-days],[data-compare-days],[data-apply-strategy],[data-delete-alert],[data-edit-note],[data-set-lang],[data-fee-preset],[data-exec-mode],[data-glossary-cat]"
+    "[data-tab],[data-subtab],[data-nav],[data-ai-prompt],[data-ai-action-id],[data-open-terminal],[data-open-terminal-pos],[data-quick-trade],[data-action],[data-win],[data-close-symbol],[data-auth-mode],[data-copy],[data-chart-symbol],[data-chart-mode],[data-tv-symbol],[data-tv-interval],[data-tg-cb],[data-feed-filter],[data-news-filter],[data-open-url],[data-bt-days],[data-compare-days],[data-apply-strategy],[data-delete-alert],[data-edit-note],[data-set-lang],[data-fee-preset],[data-exec-mode],[data-glossary-cat]"
   );
   if (!el) return;
 
@@ -895,6 +1009,67 @@ document.addEventListener("click", async (e) => {
     if (copyText) {
       await navigator.clipboard.writeText(copyText);
       showToast(t("common.copied", { text: copyText }));
+      return;
+    }
+
+    const navTarget = el.dataset.nav;
+    if (navTarget) {
+      navigateTo(navTarget);
+      return;
+    }
+
+    const aiPrompt = el.dataset.aiPrompt;
+    if (aiPrompt) {
+      void sendAiPrompt(aiPrompt);
+      return;
+    }
+
+    const aiActionId = el.dataset.aiActionId;
+    if (aiActionId && state.app?.snapshot) {
+      const act = lookupAiAction(aiActionId);
+      if (!act) return;
+      const cur = state.app.snapshot;
+      state.confirmModal = {
+        title: t("ai.confirmAction"),
+        body: act.label,
+        confirmLabel: t("common.apply"),
+        danger: act.kind === "close_position",
+        onConfirm: async () => {
+          if (act.kind === "set_strategy") {
+            const strat = String(act.payload.strategyName || cur.config.strategyName);
+            const sym = act.payload.symbol ? String(act.payload.symbol) : "";
+            const nextMap = sym
+              ? { ...(cur.symbolStrategies ?? {}), [sym]: strat }
+              : cur.symbolStrategies;
+            state.app = await backend.botAction("settings", {
+              instanceName: cur.profileName,
+              strategyName: sym ? cur.config.strategyName : strat,
+              symbols: cur.config.symbols,
+              symbolStrategies: nextMap,
+              risk: cur.config.risk,
+            });
+          } else if (act.kind === "set_risk") {
+            state.app = await backend.botAction("settings", {
+              instanceName: cur.profileName,
+              strategyName: cur.config.strategyName,
+              symbols: cur.config.symbols,
+              risk: { ...cur.config.risk, ...act.payload },
+            });
+          } else if (act.kind === "open_trade") {
+            state.app = await backend.botAction("open-manual", act.payload);
+          } else if (act.kind === "close_position") {
+            state.app = await backend.botAction("close-position", act.payload);
+          } else if (act.kind === "pause") {
+            state.app = await backend.botAction("pause");
+          } else if (act.kind === "resume") {
+            state.app = await backend.botAction("resume");
+          } else if (act.kind === "update_sl_tp") {
+            state.app = await backend.botAction("update-sl-tp", act.payload);
+          }
+          showToast(t("ai.actionDone", { label: act.label }));
+        },
+      };
+      syncModal();
       return;
     }
 
@@ -1062,7 +1237,7 @@ document.addEventListener("click", async (e) => {
         if (sub === "desk" && state.deskReports.length === 0 && !state.deskLoading) {
           void loadDeskReports();
         }
-      } else if (group === "research" && (sub === "news" || sub === "simulator" || sub === "glossary")) {
+      } else if (group === "research" && (sub === "news" || sub === "simulator" || sub === "ai" || sub === "glossary")) {
         state.researchSubTab = sub;
         renderActiveTab(state.app.snapshot, "enter");
       }
@@ -1326,6 +1501,45 @@ document.addEventListener("click", async (e) => {
     if (action === "cancelModal") {
       state.confirmModal = null;
       syncModal();
+      if (state.activeTab === "terminal" && state.termSubTab === "chart" && state.tvChartMode === "bot" && state.app?.snapshot) {
+        patchBotChartBox(state.app.snapshot);
+      }
+      return;
+    }
+    if (action === "sendAiChat") {
+      const inp = document.getElementById("aiChatInput") as HTMLTextAreaElement | null;
+      const msg = inp?.value ?? "";
+      if (inp) inp.value = "";
+      void sendAiPrompt(msg);
+      return;
+    }
+    if (action === "triggerImportPreset") {
+      (document.getElementById("presetFileInput") as HTMLInputElement | null)?.click();
+      return;
+    }
+    if (action === "exportPreset") {
+      const collected = collectSettingsPatch();
+      if (!collected.ok || !collected.patch) {
+        showToast(collected.error || "Check inputs.");
+        return;
+      }
+      const preset = {
+        version: "3.4.0",
+        strategyName: collected.patch.strategyName,
+        symbols: collected.patch.symbols,
+        symbolStrategies: collected.patch.symbolStrategies,
+        risk: collected.patch.risk,
+      };
+      const blob = new Blob([JSON.stringify(preset, null, 2)], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "mexc-quant-preset.json";
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      showToast(t("set.presetExported"));
       return;
     }
 
@@ -1469,6 +1683,94 @@ document.addEventListener("click", async (e) => {
           state.compareLoading = false;
           if (state.app?.snapshot) patchCompareCard(state.app.snapshot);
         }
+      } else if (action === "autoOptimizeSymbols" && state.app?.snapshot) {
+        state.optLoading = true;
+        state.optError = "";
+        patchCompareCard(state.app.snapshot);
+        try {
+          state.optResult = await backend.autoOptimizeSymbols(state.compareDays, false);
+        } catch (err) {
+          state.optError = err instanceof Error ? err.message : String(err);
+        } finally {
+          state.optLoading = false;
+          if (state.app?.snapshot) patchCompareCard(state.app.snapshot);
+        }
+      } else if (action === "applyAutoOptimize" && state.optResult && state.app?.snapshot) {
+        const count = state.optResult.recommendations.length;
+        state.confirmModal = {
+          title: t("cmp.autoOpt"),
+          body: `${t("cmp.applyAll", { count })} (${state.optResult.days}D)`,
+          confirmLabel: t("common.apply"),
+          onConfirm: async () => {
+            await backend.autoOptimizeSymbols(state.compareDays, true);
+            state.app = await backend.getAppState();
+            showToast(t("cmp.appliedAll"));
+          },
+        };
+        syncModal();
+      } else if (action === "runMonteCarlo" && state.app?.snapshot) {
+        state.mcLoading = true;
+        state.mcError = "";
+        patchMonteCarloCard(state.app.snapshot);
+        try {
+          const payload = state.btResult
+            ? {
+                symbol: state.btResult.symbol,
+                strategyName: state.btResult.strategyName,
+                days: state.btResult.days,
+              }
+            : {};
+          state.mcResult = await backend.runMonteCarlo(payload);
+        } catch (err) {
+          state.mcError = err instanceof Error ? err.message : String(err);
+        } finally {
+          state.mcLoading = false;
+          if (state.app?.snapshot) patchMonteCarloCard(state.app.snapshot);
+        }
+      } else if (action === "loadCorrelation") {
+        await loadCorrelationMatrix();
+      } else if (action === "runAiReview" && state.app?.snapshot) {
+        state.aiLoading = true;
+        state.aiError = "";
+        patchAiChatInPlace(state.app.snapshot);
+        try {
+          const res = await backend.aiReview(getLang());
+          state.aiDraftMessages = res.history;
+          if (state.app.snapshot) state.app.snapshot.aiChatHistory = res.history;
+        } catch (err) {
+          state.aiError = err instanceof Error ? err.message : String(err);
+        } finally {
+          state.aiLoading = false;
+          if (state.app?.snapshot) patchAiChatInPlace(state.app.snapshot);
+        }
+      } else if (action === "clearAiChat" && state.app?.snapshot) {
+        const res = await backend.aiClear();
+        state.aiDraftMessages = res.history;
+        state.aiError = "";
+        if (state.app.snapshot) state.app.snapshot.aiChatHistory = res.history;
+        patchAiChatInPlace(state.app.snapshot);
+      } else if ((action === "saveAiConfig" || action === "clearAiKey") && state.app?.snapshot) {
+        const provider =
+          (document.getElementById("cfgAiProvider") as HTMLSelectElement | null)?.value || "gemini";
+        const mode =
+          (document.getElementById("cfgAiMode") as HTMLSelectElement | null)?.value || "analyst";
+        const model =
+          (document.getElementById("cfgAiModel") as HTMLInputElement | null)?.value.trim() ||
+          "gemini-2.5-flash";
+        const baseUrl =
+          (document.getElementById("cfgAiBaseUrl") as HTMLInputElement | null)?.value.trim() || "";
+        const apiKeyInput =
+          (document.getElementById("cfgAiKey") as HTMLInputElement | null)?.value.trim() || "";
+        const payload: Record<string, unknown> = { provider, mode, model, baseUrl };
+        if (action === "clearAiKey") {
+          payload.clearKey = true;
+          payload.apiKey = "__CLEAR__";
+        } else if (apiKeyInput) payload.apiKey = apiKeyInput;
+        const res = await backend.aiConfig(payload);
+        if (state.app.snapshot) state.app.snapshot.aiConfig = res.aiConfig;
+        state.app = await backend.getAppState();
+        showToast(t("set.aiSaved"));
+        renderAll(true);
       } else if (action === "runBacktest" && state.app?.snapshot) {
         const stratEl = document.getElementById("btStrategy") as HTMLSelectElement | null;
         const symEl = document.getElementById("btSymbol") as HTMLSelectElement | null;

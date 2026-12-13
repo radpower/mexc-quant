@@ -42,6 +42,9 @@ export interface OpenPositionWithMark {
   trailingDist: number;
   t1Price?: number;
   t1Hit?: boolean;
+  liquidationPrice?: number;
+  mfeR?: number;
+  maeR?: number;
   unrealizedPnl: number;
   fundingPaidUsdt: number;
   reason: string;
@@ -71,6 +74,8 @@ export interface ClosedTrade {
   netPnlUsdt: number;
   rMultiple: number;
   returnOnEquityPct: number;
+  mfeR?: number;
+  maeR?: number;
 }
 
 export interface PaperStats {
@@ -138,6 +143,8 @@ export interface CloudSnapshot {
       orderExecutionMode?: "taker_market" | "maker_post_only";
       liveMaxOrderUsdt?: number;
       dailyReportEnabled?: boolean;
+      timeStopHours?: number;
+      extremeFundingAlertPct?: number;
     };
   };
   stats: PaperStats;
@@ -168,6 +175,115 @@ export interface CloudSnapshot {
     at: number;
   } | null;
   macroStatus?: MacroStatus | null;
+  symbolStrategies?: Record<string, string>;
+  aiConfig?: AiPublicConfig;
+  aiChatHistory?: AiChatMessage[];
+  autopsy?: TradeAutopsySummary;
+}
+
+export type AiProviderType = "gemini" | "openai_compat";
+export type AiCopilotMode = "off" | "analyst" | "veto_and_size" | "autopilot";
+
+export interface AiPublicConfig {
+  provider: AiProviderType;
+  mode: AiCopilotMode;
+  model: string;
+  baseUrl?: string;
+  hasApiKey: boolean;
+  apiKeyMasked: string;
+}
+
+export interface AiSuggestedAction {
+  id: string;
+  label: string;
+  kind:
+    | "set_strategy"
+    | "set_risk"
+    | "open_trade"
+    | "close_position"
+    | "pause"
+    | "resume"
+    | "update_sl_tp";
+  payload: Record<string, unknown>;
+}
+
+export interface AiChatMessage {
+  id: string;
+  role: "user" | "assistant";
+  text: string;
+  timestamp: number;
+  suggestedActions?: AiSuggestedAction[];
+}
+
+export interface TradeAutopsySummary {
+  sampleSize: number;
+  avgMfeR: number;
+  avgMaeR: number;
+  captureEfficiencyPct: number;
+  lossesThatWereGreenPct: number;
+  avgHoldHours: number;
+  insights: {
+    en: string[];
+    pt: string[];
+  };
+}
+
+export interface MonteCarloResult {
+  runs: number;
+  sampleSize: number;
+  initialCapital: number;
+  p5ReturnPct: number;
+  medianReturnPct: number;
+  p95ReturnPct: number;
+  p95MaxDdPct: number;
+  probPositivePct: number;
+  probKillSwitchPct: number;
+  percentileCurves: {
+    p5: number[];
+    median: number[];
+    p95: number[];
+  };
+}
+
+export interface WalkForwardResult {
+  splitRatio: number;
+  inSample: BacktestResponse["metrics"];
+  outOfSample: BacktestResponse["metrics"];
+  robustnessRatio: number;
+  verdict: "PASS" | "WARN" | "FAIL";
+}
+
+export interface MonteCarloResponse {
+  ok: boolean;
+  source: "live" | "backtest";
+  monteCarlo: MonteCarloResult;
+  walkForward: WalkForwardResult | null;
+}
+
+export interface CorrelationMatrixResult {
+  symbols: string[];
+  matrix: number[][];
+  highPairs: Array<{ a: string; b: string; corr: number }>;
+  barsUsed: number;
+}
+
+export interface AutoOptimizeRecommendation {
+  symbol: string;
+  bestStrategy: string;
+  timeframe: string;
+  netReturnPct: number;
+  winRatePct: number;
+  sortinoRatio: number;
+  maxDrawdownPct: number;
+  tradeCount: number;
+}
+
+export interface AutoOptimizeResponse {
+  ok: boolean;
+  days: number;
+  applied: boolean;
+  recommendations: AutoOptimizeRecommendation[];
+  symbolStrategies: Record<string, string>;
 }
 
 export interface MacroEvent {

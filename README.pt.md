@@ -54,7 +54,7 @@
 ## Funcionalidades
 
 ### 1. Terminal Windows Nativo em Rust + Tauri v2 (~4.3 MB)
-- **5 Áreas de Trabalho & Terminal Pro Integrado (`v3.3.0`):** Barra lateral limpa com 5 áreas (**Visão Geral**, **Terminal**, **Análise & Guia**, **Telegram Bot**, **Definições**) e sub-separadores segmentados — **Visão Geral** junta-se a **Posições & Histórico**; o **Terminal** alterna entre **TradingView** e **Gráfico Bot (SL/TP)** (velas SVG Obsidian interativas, volume, EMA20, linhas Entry/SL/T1/TP, marcadores históricos e edição ao vivo de SL/TP + **`SL → BE`** num clique) além da visão **Quant Desk (6)**; e **Análise & Guia** agrupa **Notícias + Calendário Macro**, **Simulador & Comparador de 12 Estratégias** e **Dicionário & Estratégias**.
+- **5 Áreas de Trabalho & Terminal Pro Integrado (`v3.4.0`):** Barra lateral limpa com 5 áreas (**Visão Geral**, **Terminal**, **Análise & Guia**, **Telegram Bot**, **Definições**) e sub-separadores segmentados — **Visão Geral** junta-se a **Posições & Histórico (Autópsia MFE/MAE & Preço de Liquidação)**; o **Terminal** alterna entre **TradingView** e **Gráfico Bot (SL/TP)** (velas Lightweight interativas, volume, EMA20, linha `LIQ` e **arrasto direto de SL/TP no gráfico** + **`SL → BE`** num clique) além da visão **Quant Desk (6)**; e **Análise & Guia** agrupa **Notícias + Calendário Macro**, **Simulador, Comparador, Monte Carlo, Walk-Forward & Correlação 6×6**, **IA Quant ✨ (Gemini Free Co-Pilot)** e **Dicionário & Estratégias**.
 - **Interface Obsidian OLED, Temas & Atalhos:** Alterna entre os temas `OBSIDIAN`, `GRAPHITE` e `FROST`, muda instantaneamente entre **English** (por defeito) e **Português (PT-PT)**, usa o Modo Privacidade (tecla `H` ou ícone de olho para desfocar saldos) e atalhos rápidos (`1`–`5` áreas, `M` ordem manual, `R` atualizar, `Esc`).
 - **Isolamento de Contas & Segurança:** Cada utilizador tem conta própria (`scrypt` + token Bearer + base de dados SQLite isolada). **Criar Conta** aparece na primeira configuração do dispositivo; nos acessos seguintes entra com as tuas credenciais.
 - **Auto-Updater Verificado por SHA-256:** Verifica novas releases no GitHub, valida tamanho e checksum `SHA256SUMS.txt`, instala silenciosamente na tua pasta (`/D=<caminho>`) e reabre a app automaticamente.
@@ -77,10 +77,11 @@
   - `turtle_4h_trend` (Breakout Turtle 55 velas 4h + trailing stop 4h)
   - `crypto_vol_trend` (1h EMA 20/100 + ADX >= 22 + breakout de tendência 24 velas)
   - `dual_momentum` (1h ROC 24h + inclinação EMA 50 + confirmação RSI)
-- **Saídas Parciais T1/T2, Edição de SL/TP & Ordens Manuais:** Realiza automaticamente 50% em `T1` (movendo o Stop Loss para breakeven + buffer de taxas) e deixa os restantes 50% correr até `T2` com trailing stop desbloqueado apenas após `>= 0.8R` de lucro. Edita SL/TP ao vivo ou move `SL → BE` no Terminal e define o **Limite Máx por Ordem Live (USDT)** nas Definições.
+- **Saídas Parciais T1/T2, Arrasto SL/TP, Time-Stop & Estratégias por Símbolo:** Realiza automaticamente 50% em `T1` (movendo o SL para breakeven + taxas), regista `MFE`/`MAE` e `Preço de Liquidação`, aplica **Time-Stop** opcional (`timeStopHours`) para posições estagnadas, envia alerta Telegram de **Funding Extremo** (`>= 0.05%`), suporta **Estratégias por Símbolo** (`symbolStrategies`), permite arrastar linhas SL/TP no gráfico e inclui **Limite Máx Live (USDT)** + **Presets JSON** nas Definições.
+- **Assistente & Co-Pilot IA Gemini Gratuito (`✨ IA` / `/ai`):** Integração opcional BYOK com Google Gemini (`gemini-2.5-flash`) ou API OpenAI-compatível com chave mascarada, autópsia MFE/MAE profunda, botões de ação rápida confirmados e filtro fail-open (`analyst` / `veto_and_size` / `autopilot`).
 
-### 3. Comparador de 12 Estratégias, Análise & Telegram Executivo PNG
-- **Comparador de Portfólio (12 Estratégias) & Backtest:** Classifica todas as 12 estratégias em simultâneo no teu portfólio (`30D` / `90D`) por Retorno %, Drawdown Máx, Profit Factor, **Sharpe**, **Sortino**, **Calmar**, **Expectância (R)** e **Quality Checklist** de 6 pontos, aplicando a vencedora num clique.
+### 3. Monte Carlo, Walk-Forward, Correlação & Telegram Executivo PNG
+- **Comparador de 12 Estratégias, Auto-Otimização, Monte Carlo & Correlação 6×6:** Classifica todas as 12 estratégias (`30D` / `90D`), faz **Auto-Otimização por Ativo** num clique, corre simulações **Bootstrap Monte Carlo (1.000 runs)** (`P5`/`Mediana`/`P95`, `P95 Max DD`, prob. Kill-Switch) + validação **Walk-Forward (67/33)**, e mostra a **Matriz de Correlação 6×6** ao vivo e a **Autópsia MFE/MAE**.
 - **Análise por Ativo, Calendário 90D & Diário de Trades:** PnL desagregado por símbolo, melhor hora UTC, sequências máximas de ganhos/perdas, mapa de calor diário, exportação CSV e notas editáveis por trade em SQLite.
 - **Relatórios PNG Executivos (`1080×720`) & Espelho Telegram Interativo:** Gera relatórios Obsidian OLED de alta resolução (`/report` sob pedido, resumo diário às `21:00 UTC` e executivo ao domingo), gráficos de equity e velas 1H (`/chart`), `/desk`, `/news`, `/strategy`, `/risk`, `/trade`, botões `SL→BE` e fecho por posição, e alertas automáticos de novas releases do GitHub (`ReleaseWatcher`).
 
@@ -155,7 +156,7 @@ curl http://<IP-DO-SERVIDOR>:8787/api/v1/health
 | **Kill-Switch de Emergência** | `-20%` desde o pico | Fecha todas as posições ao mercado, pausa entradas e avisa no Telegram |
 | **Limite de Perda Diária** | Configurável (`% / dia UTC`) | Bloqueia novas entradas até às `00:00 UTC` caso o limite seja atingido |
 | **Dimensionamento & Exposição** | `Fixed` (`1.0%`), `Vol-Scaled` ou `Quarter-Kelly` (`<= 1.0x`) · `3x` defeito (`1x–50x`), máx `3` pos (`1–12`), `1`/cluster (`1–6`) | Calcula tamanho pela distância ao SL evitando sobre-exposição |
-| **Leis de Trading & Macro Guard** | Cool-off 3 perdas (`45m`), cooldown pós-SL (`15m`), Don't Chase (`<= 1 ATR`), Stop mín (`>= 0.5 ATR`), R:R mín (`>= 1.5`), Gate EV (`>= 4x` custos), Blackout FOMC/CPI/NFP (`±30m`) | Bloqueia revenge trading, picos macro e setups com expectativa negativa |
+| **Leis de Trading & Macro Guard** | Cool-off 3 perdas (`45m`), cooldown pós-SL (`15m`), Don't Chase (`<= 1 ATR`), Stop mín (`>= 0.5 ATR`), R:R mín (`>= 1.5`), Gate EV (`>= 4x` custos), Blackout FOMC/CPI/NFP (`±30m`), Time-Stop opcional & Alerta Funding Extremo (`>= 0.05%`) | Bloqueia revenge trading, picos macro, posições estagnadas e setups com expectativa negativa |
 | **Sessão TradFi & Spread** | Bloqueio ao fim de semana (`Sex 21:00` → `Dom 23:00 UTC`) · Spread máx `0.15%` | Evita gaps ilíquidos e spreads largos em Ouro e Índices |
 | **Custos Reais & Execução** | `mexc_auto` (`0.00%–0.02%` taker + `0.01%` slippage), `Maker Post-Only` (`0.00%` em entrada/T1/TP; taker em SL) ou `Stress-Test (0.06%)` · Cap Live `50 USDT` | Reflete taxas reais da MEXC e limita exposição em ordens Live |
 
@@ -170,6 +171,7 @@ curl http://<IP-DO-SERVIDOR>:8787/api/v1/health
 | Comando | Ação |
 | :--- | :--- |
 | `/status` | Equity atual, drawdown (`X% / 20%`), posições abertas, estratégia e dias ativos |
+| `/ai <pergunta>` | Pergunta ao Analista IA Gemini ou corre uma Autópsia Profunda (`ai_review`) |
 | `/report` | Relatório executivo PNG Obsidian `1080×720` (`daily` / `weekly` / live) |
 | `/chart` | Gráficos PNG Obsidian `#080A0D` da curva de equity e velas 1H com Entry/SL/T1/TP |
 | `/desk` | Parecer do Comité Quant Desk (`GO` / `GO SMALLER` / `NO-GO`) e análise Bull/Bear |

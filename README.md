@@ -54,7 +54,7 @@
 ## Features
 
 ### 1. Native Rust + Tauri v2 Desktop Terminal (~4.3 MB)
-- **5-Workspace Architecture & Integrated Pro Terminal (`v3.3.0`):** Clean 5-tab rail (**Overview**, **Terminal**, **Research**, **Telegram Bot**, **Settings**) with segmented sub-tabs inside each workspace — **Overview** pairs with **Positions & History**; **Terminal** offers a segmented **TradingView** | **Bot Chart (SL/TP)** toggle (interactive Obsidian SVG candlesticks, volume, EMA20, live Entry/SL/T1/TP lines, historical trade markers, plus inline **Edit SL/TP** & 1-click **`SL → BE`**) alongside the **All-6 Quant Desk** view; and **Research** houses **Related News + Macro Calendar**, **Simulator & 12-Strategy Comparator**, and **Glossary & Strategies**.
+- **5-Workspace Architecture & Integrated Pro Terminal (`v3.4.0`):** Clean 5-tab rail (**Overview**, **Terminal**, **Research**, **Telegram Bot**, **Settings**) with segmented sub-tabs inside each workspace — **Overview** pairs with **Positions & History (MFE/MAE Autopsy & Liq. Price)**; **Terminal** offers a segmented **TradingView** | **Bot Chart (SL/TP)** toggle (interactive Lightweight candlesticks, volume, EMA20, `LIQ` line, and **Drag-to-Edit SL/TP** directly on the chart + 1-click **`SL → BE`**) alongside the **All-6 Quant Desk** view; and **Research** houses **Related News + Macro Calendar**, **Simulator & 12-Strategy Comparator + Monte Carlo / Walk-Forward / 6×6 Correlation**, **AI Quant ✨ (Gemini Free Co-Pilot)**, and **Glossary & Strategies**.
 - **Obsidian OLED Interface, Themes & Hotkeys:** Switch between `OBSIDIAN`, `GRAPHITE`, and `FROST` themes and toggle instantaneously between **English** (default) and **Português (PT-PT)**, with animated numeric counters, directional transitions, Privacy Mode (`H` shortcut or eye button), and global hotkeys (`1`–`5` workspaces, `M` manual order, `R` refresh, `Esc`).
 - **Account Isolation & Security:** Each user gets an independent account (`scrypt` salted password hashing + Bearer token + isolated SQLite database). **Create Account** is shown on first device setup; subsequent launches remember or prompt according to your preference.
 - **SHA-256 Verified Auto-Updater:** Automatically checks GitHub Releases, verifies exact byte length and `SHA256SUMS.txt` checksums, silently installs to your chosen directory (`/D=<path>`), and relaunches the updated app.
@@ -77,10 +77,11 @@
   - `turtle_4h_trend` (4h resampled 55-bar Turtle breakout + 4h ATR trail)
   - `crypto_vol_trend` (1h EMA 20/100 + ADX >= 22 + 24-bar volatility trend breakout)
   - `dual_momentum` (1h 24h ROC + EMA 50 slope + RSI confirmation)
-- **T1/T2 Partial Exits, Live SL/TP Editing & Manual Paper Orders:** Automatically scales out 50% at `T1` (moving Stop Loss to breakeven + fee buffer) and lets the remaining 50% runner target `T2` with a profit-gated trailing stop (`>= 0.8R`). Edit open SL/TP or move `SL → BE` in 1 click directly from the Terminal dock, and configure a **Live Max Order Cap (USDT)** in Settings.
+- **T1/T2 Partial Exits, Drag SL/TP, Time-Stop & Per-Symbol Strategies:** Automatically scales out 50% at `T1` (moving Stop Loss to breakeven + fee buffer), tracks live `MFE`/`MAE` and `Liquidation Price`, enforces optional **Time-Stop** (`timeStopHours`) for stagnant trades, alerts Telegram on **Extreme Funding** (`>= 0.05%`), supports **Per-Symbol Strategy** overrides (`symbolStrategies`), and lets you drag SL/TP lines directly on the chart or configure a **Live Max Order Cap (USDT)** + **JSON Presets** in Settings.
+- **Gemini Free AI Co-Pilot & Quant Assistant (`✨ AI` / `/ai`):** Optional BYOK Google Gemini (`gemini-2.5-flash`) or OpenAI-compatible assistant with masked key storage, deep MFE/MAE trade autopsy, 1-click confirmed action chips, and fail-open signal gating (`analyst` / `veto_and_size` / `autopilot`).
 
-### 3. 12-Strategy Comparator, Analytics & Executive PNG Telegram
-- **12-Strategy Portfolio Comparator & Historical Backtester:** Rank all 12 strategies simultaneously across your active portfolio (`30D` / `90D`) by Net Return %, Max Drawdown, Profit Factor, **Sharpe**, **Sortino**, **Calmar**, and **Expectancy (R)** with a 6-item **Quality Checklist**, then apply any winner in 1 click.
+### 3. Monte Carlo, Walk-Forward, Correlation & Executive PNG Telegram
+- **12-Strategy Portfolio Comparator, Auto-Optimize, Monte Carlo & 6×6 Correlation:** Rank all 12 strategies across your portfolio (`30D` / `90D`), **Auto-Optimize Per Asset** in 1 click, run **1,000-run Bootstrap Monte Carlo** simulations (`P5`/`Median`/`P95`, `P95 Max DD`, Kill-Switch prob) + **67/33 Walk-Forward** robustness checks, and inspect the live **6×6 Log-Return Correlation Matrix** alongside **MFE/MAE Trade Autopsy** insights.
 - **Per-Asset Analytics, 90-Day Heatmap & Trade Journal:** Breakdown of net PnL per symbol, best UTC trading hour, win/loss streaks, daily calendar heatmap, CSV export, and editable per-trade journal notes stored in SQLite.
 - **Executive `1080×720` PNG Tearsheets & Interactive Telegram Mirror:** Generate high-resolution Obsidian OLED performance tearsheets (`/report` on demand, daily `21:00 UTC` brief, and Sunday weekly executive report), equity & 1H candlestick PNG charts (`/chart`), `/desk`, `/news`, `/strategy`, `/risk`, `/trade`, inline `SL→BE` & close buttons per position, and automated GitHub Release notifications (`ReleaseWatcher`).
 
@@ -157,7 +158,7 @@ Every Paper profile (and future Live execution gate) enforces strict capital-pro
 | **Emergency Kill-Switch** | `-20%` from peak equity | Liquidates all open paper positions, halts entries, alerts Telegram |
 | **Daily Max Loss Guard** | Configurable `% / UTC day` | Optional daily loss cap pausing new entries until `00:00 UTC` |
 | **Sizing & Exposure** | `Fixed` (`1.0%`), `Vol-Scaled`, or `Quarter-Kelly` (monotonic `<= 1.0x`) · `3x` default (`1x–50x`), max `3` pos (`1–12`), `1`/cluster (`1–6`) | Sizes from exact SL distance while preventing correlated overexposure |
-| **Trading Laws & Macro Guard** | 3-loss cool-off (`45m`), symbol post-SL cooldown (`15m`), Don't Chase (`<= 1 ATR`), Min Stop (`>= 0.5 ATR`), Min R:R (`>= 1.5`), Cost EV Gate (`>= 4x` cost), FOMC/CPI/NFP Blackout (`±30m`) | Blocks revenge trading, macro volatility spikes, and fee-negative setups |
+| **Trading Laws & Macro Guard** | 3-loss cool-off (`45m`), symbol post-SL cooldown (`15m`), Don't Chase (`<= 1 ATR`), Min Stop (`>= 0.5 ATR`), Min R:R (`>= 1.5`), Cost EV Gate (`>= 4x` cost), FOMC/CPI/NFP Blackout (`±30m`), optional Time-Stop & Extreme Funding (`>= 0.05%`) alert | Blocks revenge trading, macro volatility spikes, stagnant positions, and fee-negative setups |
 | **TradFi Session & Spread** | Weekend lock (`Fri 21:00` → `Sun 23:00 UTC`) · `0.15%` max spread | Blocks illiquid weekend gaps and wide quotes on Gold / Indices |
 | **Real MEXC Cost & Execution** | `mexc_auto` (`0.00%–0.02%` taker + `0.01%` slippage), `Maker Post-Only` (`0.00%` limit fee on entry/T1/TP; taker on SL), or `Stress-Test (0.06%)` · Live cap `50 USDT` | Matches live MEXC contract specs and limits live order exposure |
 
@@ -172,6 +173,7 @@ Every Paper profile (and future Live execution gate) enforces strict capital-pro
 | Command | Action |
 | :--- | :--- |
 | `/status` | Account equity, drawdown (`X% / 20%`), open positions, strategy & runtime days |
+| `/ai <question>` | Ask the Gemini Free AI Quant Analyst or trigger a 1-click Deep Autopsy (`ai_review`) |
 | `/report` | Executive `1080×720` Obsidian PNG tearsheet (`daily` / `weekly` / live) |
 | `/chart` | Obsidian `#080A0D` PNG equity curve & 1H candlesticks with Entry/SL/T1/TP lines |
 | `/desk` | Quant Desk Committee verdict (`GO` / `GO SMALLER` / `NO-GO`) & Bull/Bear analysis |

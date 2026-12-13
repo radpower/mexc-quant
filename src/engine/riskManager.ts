@@ -246,3 +246,28 @@ export function calculateUnrealizedPnl(
     ? (markPrice - entryPrice) * quantity
     : (entryPrice - markPrice) * quantity;
 }
+
+/**
+ * Estimates isolated-margin liquidation price given entry price, leverage, and maintenance margin rate.
+ */
+export function computeLiquidationPrice(
+  side: Side,
+  entryPrice: number,
+  leverage: number,
+  mmr = 0.005
+): number {
+  if (
+    !Number.isFinite(entryPrice) ||
+    entryPrice <= 0 ||
+    !Number.isFinite(leverage) ||
+    leverage <= 0 ||
+    !Number.isFinite(mmr) ||
+    mmr < 0
+  ) {
+    return 0;
+  }
+  if (side === "LONG") {
+    return Math.max(0, entryPrice * (1 - 1 / leverage + mmr));
+  }
+  return entryPrice * (1 + 1 / leverage - mmr);
+}

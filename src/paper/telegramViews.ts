@@ -43,8 +43,25 @@ export function exitLabel(reason: ClosedTrade["exitReason"]): string {
     case "MANUAL_CLOSE":
       return "Fecho Manual";
     default:
+      if ((reason as string) === "TIME_STOP") return "Time-Stop (Sem tração)";
       return reason;
   }
+}
+
+type PositionWithExcursions = Position & {
+  mfeR?: number;
+  maeR?: number;
+  liquidationPrice?: number;
+};
+
+function fallbackLiqPrice(side: Position["side"], entryPrice: number, leverage: number): number {
+  const lev = Math.max(1, leverage);
+  const mmr = 0.005;
+  const raw =
+    side === "LONG"
+      ? entryPrice * (1 - 1 / lev + mmr)
+      : entryPrice * (1 + 1 / lev - mmr);
+  return Number.isFinite(raw) && raw > 0 ? raw : 0;
 }
 
 export interface TelegramProfileViewContext {
@@ -86,23 +103,22 @@ export function buildMainKeyboard(
     [
       { text: "🛡️ Risco", callback_data: "risk" },
       { text: "⚡ Trade", callback_data: "trade_menu" },
+      { text: "🤖 AI Analista", callback_data: "ai_review" },
+    ],
+    [
       { text: "📜 Histórico", callback_data: "history" },
+      { text: "📎 CSV", callback_data: "export" },
     ],
   ];
 
   if (ctx.includeDesktopKeyButton) {
     rows.push([
-      { text: "📎 CSV", callback_data: "export" },
       { text: "🖥️ App PC", callback_data: "desktop_key" },
-      toggleBtn,
-    ]);
-    rows.push([{ text: "🚨 Emergência", callback_data: "kill_ask" }]);
-  } else {
-    rows.push([
-      { text: "📎 CSV", callback_data: "export" },
       toggleBtn,
       { text: "🚨 Emergência", callback_data: "kill_ask" },
     ]);
+  } else {
+    rows.push([toggleBtn, { text: "🚨 Emergência", callback_data: "kill_ask" }]);
   }
 
   return rows;
@@ -185,7 +201,8 @@ export function buildPositionsView(ctx: TelegramProfileViewContext): TelegramVie
     };
   }
 
-  const blocks = positions.map((p) => {
+  const blocks = positions.map((rawPos) => {
+    const p = rawPos as PositionWithExcursions;
     const mark = ctx.getLatestPrice(p.symbol) ?? p.entryPrice;
     const upnl = calculateUnrealizedPnl(p.side, p.entryPrice, mark, p.quantity);
     const movePct =
@@ -201,13 +218,25 @@ export function buildPositionsView(ctx: TelegramProfileViewContext): TelegramVie
       : p.t1Price && p.t1Price > 0
       ? ` · T1: ${fmtPrice(p.t1Price)}`
       : "";
+    const liqPrice =
+      typeof p.liquidationPrice === "number" && p.liquidationPrice > 0
+        ? p.liquidationPrice
+        : fallbackLiqPrice(p.side, p.entryPrice, p.leverage);
+    const liqText = liqPrice > 0 ? ` · Liq: ${fmtPrice(liqPrice)}` : "";
+    const mfeR = typeof p.mfeR === "number" && Number.isFinite(p.mfeR) ? p.mfeR : 0;
+    const maeR = typeof p.maeR === "number" && Number.isFinite(p.maeR) ? p.maeR : 0;
+    const excursionLine =
+      mfeR !== 0 || maeR !== 0
+        ? `MFE: <b>+${Math.max(0, mfeR).toFixed(2)}R</b> · MAE: <b>-${Math.abs(maeR).toFixed(2)}R</b>`
+        : "";
 
     return [
       `${dot} <b>${escapeHtml(shortSym(p.symbol))}</b> · ${p.side} (${p.leverage}x)`,
       `${fmtPrice(p.entryPrice)} → ${fmtPrice(mark)} (${fmtPct(movePct)})`,
       `Investido: <b>${fmtMoney(p.marginUsed)}</b> · Exposição: ${fmtMoney(p.notional)}`,
       `PnL: <b>${fmtMoney(upnl, true)}</b>`,
-      `Stop: ${fmtPrice(p.stopLoss)}${secured ? " · 🛡️ Protegido" : " · Trailing"}${t1Tag}`,
+      `Stop: ${fmtPrice(p.stopLoss)}${secured ? " · 🛡️ Protegido" : " · Trailing"}${t1Tag}${liqText}`,
+      ...(excursionLine ? [excursionLine] : []),
     ].join("\n");
   });
 
@@ -662,5 +691,60 @@ export function formatBreakevenAlert(p: Position): TelegramView {
       `(${dirLabel} em ${fmtPrice(p.entryPrice)})`,
     ].join("\n"),
     keyboard: [[{ text: "📂 Ver Posições", callback_data: "positions" }]],
+  };
+}
+
+export function formatExtremeFundingAlert(
+  symbol: string,
+  fundingRatePct: number,
+  profileLabel?: string
+): TelegramView {
+  const sym = shortSym(symbol);
+  const sign = fundingRatePct >= 0 ? "+" : "";
+  const crowdSide = fundingRatePct >= 0 ? "Longs pagam Shorts" : "Shorts pagam Longs";
+  const header = `⚡ <b>Funding Extremo · ${escapeHtml(sym)}</b>${
+    profileLabel ? ` <i>(${escapeHtml(profileLabel)})</i>` : ""
+  }`;
+  return {
+    text: [
+      header,
+      ``,
+      `Taxa 8h atual: <b>${sign}${fundingRatePct.toFixed(4)}%</b>`,
+      `Pressão: ${crowdSide} — atenção a squeeze / custo de manutenção.`,
+    ].join("\n"),
+    keyboard: [
+      [
+        { text: "📂 Posições", callback_data: "positions" },
+        { text: `📈 Gráfico ${sym}`, callback_data: `chart:${symbol}` },
+      ],
+    ],
+  };
+}
+
+export function formatAiVetoAlert(
+  symbol: string,
+  side: string,
+  verdict: { decision: string; reason: string; provider: string },
+  profileLabel?: string
+): TelegramView {
+  const sym = shortSym(symbol);
+  const isVeto = verdict.decision.toUpperCase() === "VETO";
+  const icon = isVeto ? "🛑" : "⚠️";
+  const header = `${icon} <b>AI Co-Pilot (${escapeHtml(verdict.decision)}) · ${escapeHtml(sym)} ${escapeHtml(side)}</b>${
+    profileLabel ? ` <i>(${escapeHtml(profileLabel)})</i>` : ""
+  }`;
+  return {
+    text: [
+      header,
+      ``,
+      `Motor: <code>${escapeHtml(verdict.provider)}</code>`,
+      `Motivo: ${escapeHtml(verdict.reason)}`,
+    ].join("\n"),
+    keyboard: [
+      [
+        { text: "🤖 AI Analista", callback_data: "ai_review" },
+        { text: `🧠 Quant Desk`, callback_data: `desk:${symbol}` },
+      ],
+    ],
   };
 }

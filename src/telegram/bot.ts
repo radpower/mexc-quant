@@ -50,6 +50,8 @@ export interface TelegramCommandHandlers {
     chatId: string,
     period?: "daily" | "weekly"
   ) => Promise<TelegramPhotoResponse | TelegramView> | TelegramPhotoResponse | TelegramView;
+  /** Optional: Gemini / LLM Quant AI Analyst chat & __AUTO_REVIEW__ autopsy */
+  onAiChat?: (chatId: string, prompt: string) => Promise<TelegramView> | TelegramView;
   /** Optional: custom authorization check for multi-profile mode */
   isAuthorized?: (chatId: string) => boolean;
   /** Optional: handles `/link <CODE>` from any user (including already-linked accounts) */
@@ -178,6 +180,7 @@ export class TelegramController {
             { command: "status", description: "Estado e saldo da conta" },
             { command: "chart", description: "Gráfico de equity ou velas" },
             { command: "report", description: "Relatório visual de performance (PNG)" },
+            { command: "ai", description: "Analista IA — pergunta ou autópsia" },
             { command: "desk", description: "Quant Desk — análise Bull vs Bear" },
             { command: "positions", description: "Posições abertas e fecho rápido" },
             { command: "markets", description: "Preços e sessões" },
@@ -615,6 +618,14 @@ export class TelegramController {
         await this.deliverView(chatId, messageId, v, isPhotoMsg);
         break;
       }
+      case "ai_review": {
+        await this.answerCallback(callbackId, "A analisar conta com IA...");
+        const v = h.onAiChat
+          ? await h.onAiChat(chatId, "__AUTO_REVIEW__")
+          : h.onStatus(chatId);
+        await this.deliverView(chatId, messageId, v, isPhotoMsg);
+        break;
+      }
       case "pause": {
         await this.answerCallback(callbackId, "Bot pausado");
         const v = h.onPause(chatId);
@@ -740,6 +751,31 @@ export class TelegramController {
       }
       case "/trade": {
         const v = h.onTradeMenu ? await h.onTradeMenu(chatId) : h.onStatus(chatId);
+        await this.sendMessageTo(chatId, v.text, v.keyboard);
+        break;
+      }
+      case "/ai": {
+        const prompt = arg.trim();
+        if (!prompt) {
+          await this.sendMessageTo(
+            chatId,
+            [
+              `🤖 <b>AI Analista Quant</b>`,
+              ``,
+              `Faz uma pergunta sobre o teu portfólio ou pede uma autópsia automática:`,
+              `• <code>/ai Como está a minha exposição e risco hoje?</code>`,
+              `• <code>/ai Que estratégia encaixa melhor no regime atual?</code>`,
+            ].join("\n"),
+            [
+              [
+                { text: "🧠 Autópsia IA", callback_data: "ai_review" },
+                { text: "⬅️ Menu", callback_data: "status" },
+              ],
+            ]
+          );
+          break;
+        }
+        const v = h.onAiChat ? await h.onAiChat(chatId, prompt) : h.onStatus(chatId);
         await this.sendMessageTo(chatId, v.text, v.keyboard);
         break;
       }

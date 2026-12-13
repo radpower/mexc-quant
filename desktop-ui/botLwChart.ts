@@ -36,6 +36,13 @@ export interface BotLwTradeMark {
   win?: boolean;
 }
 
+export interface BotLwDragCommit {
+  symbol: string;
+  field: "stopLoss" | "takeProfit";
+  price: number;
+  estPnlUsdt: number;
+}
+
 export interface BotLwChartPayload {
   symbol: string;
   timeframe: string;
@@ -44,6 +51,7 @@ export interface BotLwChartPayload {
   openPosition?: OpenPositionWithMark | null;
   recentTrades: BotLwTradeMark[];
   deskReport?: DeskReport | null;
+  onDragSlTpCommit?: ((ev: BotLwDragCommit) => void) | null;
 }
 
 let hostEl: HTMLElement | null = null;
@@ -56,6 +64,17 @@ let priceLines: IPriceLine[] = [];
 let ro: ResizeObserver | null = null;
 let mountedKey = "";
 let candleMap = new Map<number, BotLwCandle>();
+
+let slPriceLine: IPriceLine | null = null;
+let tpPriceLine: IPriceLine | null = null;
+let currentOpenPos: OpenPositionWithMark | null = null;
+let currentSymbol = "";
+let dragCommitCb: ((ev: BotLwDragCommit) => void) | null = null;
+let dragPillEl: HTMLDivElement | null = null;
+let dragField: "stopLoss" | "takeProfit" | null = null;
+let dragPrice = 0;
+let dragStartPrice = 0;
+let dragCleanup: (() => void) | null = null;
 
 function themePalette(theme: ThemeId) {
   if (theme === "frost") {
@@ -101,6 +120,15 @@ function updateReadoutBar(bar?: BotLwCandle): void {
 }
 
 export function destroyBotLwChart(): void {
+  if (dragCleanup) {
+    dragCleanup();
+    dragCleanup = null;
+  }
+  dragField = null;
+  dragPillEl = null;
+  slPriceLine = null;
+  tpPriceLine = null;
+  currentOpenPos = null;
   if (ro) {
     ro.disconnect();
     ro = null;
@@ -145,8 +173,11 @@ export function mountOrUpdateBotLwChart(
   container: HTMLElement,
   payload: BotLwChartPayload
 ): void {
-  const { candles, openPosition, recentTrades, deskReport, theme, symbol, timeframe } = payload;
+  const { candles, openPosition, recentTrades, deskReport, theme, symbol, timeframe, onDragSlTpCommit } = payload;
   if (candles.length < 2) return;
+  if (onDragSlTpCommit !== undefined) dragCommitCb = onDragSlTpCommit;
+  currentSymbol = symbol;
+  currentOpenPos = openPosition ?? null;
 
   // Strictly ascending unique UTC timestamps (in seconds)
   const dedup = new Map<number, BotLwCandle>();
@@ -246,6 +277,108 @@ export function mountOrUpdateBotLwChart(
     });
     ro.observe(container);
     mountedKey = "";
+
+    dragPillEl = document.createElement("div");
+    dragPillEl.className = "lw-drag-pill mono";
+    dragPillEl.hidden = true;
+    container.appendChild(dragPillEl);
+
+    const estPnlAt = (pos: OpenPositionWithMark, px: number): number => {
+      const dir = pos.side === "LONG" ? 1 : -1;
+      return dir * (px - pos.entryPrice) * pos.quantity;
+    };
+
+    const hitField = (y: number): "stopLoss" | "takeProfit" | null => {
+      if (!currentOpenPos || !candleSeries) return null;
+      const slY = currentOpenPos.stopLoss > 0 ? candleSeries.priceToCoordinate(currentOpenPos.stopLoss) : null;
+      const tpY = currentOpenPos.takeProfit > 0 ? candleSeries.priceToCoordinate(currentOpenPos.takeProfit) : null;
+      const dSl = slY !== null ? Math.abs(y - slY) : Infinity;
+      const dTp = tpY !== null ? Math.abs(y - tpY) : Infinity;
+      if (dSl <= 8 && dSl <= dTp) return "stopLoss";
+      if (dTp <= 8) return "takeProfit";
+      return null;
+    };
+
+    const onDown = (e: PointerEvent): void => {
+      if (e.button !== 0 || !currentOpenPos || !candleSeries) return;
+      const rect = container.getBoundingClientRect();
+      const y = e.clientY - rect.top;
+      const field = hitField(y);
+      if (!field) return;
+      dragField = field;
+      dragStartPrice = field === "stopLoss" ? currentOpenPos.stopLoss : currentOpenPos.takeProfit;
+      dragPrice = dragStartPrice;
+      chart?.applyOptions({ handleScroll: false, handleScale: false });
+      try {
+        container.setPointerCapture(e.pointerId);
+      } catch {
+        // ignore
+      }
+      e.preventDefault();
+      e.stopPropagation();
+    };
+
+    const onMove = (e: PointerEvent): void => {
+      if (!candleSeries) return;
+      const rect = container.getBoundingClientRect();
+      const y = Math.max(4, Math.min(rect.height - 4, e.clientY - rect.top));
+      if (!dragField) {
+        container.style.cursor = hitField(y) ? "ns-resize" : "";
+        return;
+      }
+      if (!currentOpenPos) return;
+      const p = candleSeries.coordinateToPrice(y);
+      if (p === null || !Number.isFinite(p) || p <= 0) return;
+      dragPrice = Number(p);
+      const line = dragField === "stopLoss" ? slPriceLine : tpPriceLine;
+      line?.applyOptions({ price: dragPrice });
+      if (dragPillEl) {
+        const est = estPnlAt(currentOpenPos, dragPrice);
+        const tag = dragField === "stopLoss" ? "SL" : "TP";
+        dragPillEl.textContent = `${tag} → ${fmtPrice(dragPrice)} (Est. ${fmtMoney(est, true)} USDT)`;
+        dragPillEl.className = `lw-drag-pill mono ${est >= 0 ? "ok" : "bad"}`;
+        dragPillEl.style.top = `${Math.max(8, Math.min(rect.height - 32, y - 13)).toFixed(0)}px`;
+        dragPillEl.hidden = false;
+      }
+    };
+
+    const finishDrag = (e: PointerEvent, commit: boolean): void => {
+      if (!dragField) return;
+      const field = dragField;
+      const finalPrice = dragPrice;
+      const pos = currentOpenPos;
+      dragField = null;
+      chart?.applyOptions({ handleScroll: true, handleScale: true });
+      container.style.cursor = "";
+      if (dragPillEl) dragPillEl.hidden = true;
+      try {
+        if (container.hasPointerCapture(e.pointerId)) container.releasePointerCapture(e.pointerId);
+      } catch {
+        // ignore
+      }
+      if (commit && pos && finalPrice > 0 && Math.abs(finalPrice - dragStartPrice) / (dragStartPrice || 1) > 1e-6) {
+        dragCommitCb?.({
+          symbol: currentSymbol,
+          field,
+          price: finalPrice,
+          estPnlUsdt: estPnlAt(pos, finalPrice),
+        });
+      }
+    };
+
+    const onUp = (e: PointerEvent): void => finishDrag(e, true);
+    const onCancel = (e: PointerEvent): void => finishDrag(e, false);
+
+    container.addEventListener("pointerdown", onDown, true);
+    container.addEventListener("pointermove", onMove);
+    container.addEventListener("pointerup", onUp);
+    container.addEventListener("pointercancel", onCancel);
+    dragCleanup = () => {
+      container.removeEventListener("pointerdown", onDown, true);
+      container.removeEventListener("pointermove", onMove);
+      container.removeEventListener("pointerup", onUp);
+      container.removeEventListener("pointercancel", onCancel);
+    };
   } else {
     chart!.applyOptions({
       layout: {
@@ -295,112 +428,126 @@ export function mountOrUpdateBotLwChart(
   volumeSeries!.setData(volData);
   emaSeries!.setData(emaData);
 
-  // Clear previous horizontal lines & redraw live position or desk levels
-  for (const line of priceLines) {
-    try {
-      candleSeries!.removePriceLine(line);
-    } catch {
-      // ignore
+  // Clear previous horizontal lines & redraw live position or desk levels (skip while dragging)
+  if (!dragField) {
+    for (const line of priceLines) {
+      try {
+        candleSeries!.removePriceLine(line);
+      } catch {
+        // ignore
+      }
     }
-  }
-  priceLines = [];
+    priceLines = [];
+    slPriceLine = null;
+    tpPriceLine = null;
 
-  if (openPosition) {
-    const pnlTag = `${fmtMoney(openPosition.unrealizedPnl, true)} USDT`;
-    priceLines.push(
-      candleSeries!.createPriceLine({
-        price: openPosition.entryPrice,
-        color: "#60a5fa",
-        lineWidth: 2,
-        lineStyle: LineStyle.Solid,
-        axisLabelVisible: true,
-        title: `ENTRY ${openPosition.side} ${openPosition.leverage}x · ${pnlTag}`,
-      })
-    );
-    if (openPosition.stopLoss > 0) {
+    if (openPosition) {
+      const pnlTag = `${fmtMoney(openPosition.unrealizedPnl, true)} USDT`;
       priceLines.push(
         candleSeries!.createPriceLine({
+          price: openPosition.entryPrice,
+          color: "#60a5fa",
+          lineWidth: 2,
+          lineStyle: LineStyle.Solid,
+          axisLabelVisible: true,
+          title: `ENTRY ${openPosition.side} ${openPosition.leverage}x · ${pnlTag}`,
+        })
+      );
+      if (openPosition.stopLoss > 0) {
+        slPriceLine = candleSeries!.createPriceLine({
           price: openPosition.stopLoss,
           color: "#ff5c7c",
           lineWidth: 2,
           lineStyle: LineStyle.Dashed,
           axisLabelVisible: true,
           title: openPosition.t1Hit ? "SL (BE)" : "STOP LOSS",
-        })
-      );
-    }
-    if (openPosition.t1Price && openPosition.t1Price > 0) {
-      priceLines.push(
-        candleSeries!.createPriceLine({
-          price: openPosition.t1Price,
-          color: "#f5b749",
-          lineWidth: 1,
-          lineStyle: LineStyle.Dotted,
-          axisLabelVisible: true,
-          title: openPosition.t1Hit ? "T1 ✓" : "T1 (50%)",
-        })
-      );
-    }
-    if (openPosition.takeProfit > 0) {
-      priceLines.push(
-        candleSeries!.createPriceLine({
+        });
+        priceLines.push(slPriceLine);
+      }
+      if (openPosition.t1Price && openPosition.t1Price > 0) {
+        priceLines.push(
+          candleSeries!.createPriceLine({
+            price: openPosition.t1Price,
+            color: "#f5b749",
+            lineWidth: 1,
+            lineStyle: LineStyle.Dotted,
+            axisLabelVisible: true,
+            title: openPosition.t1Hit ? "T1 ✓" : "T1 (50%)",
+          })
+        );
+      }
+      if (openPosition.takeProfit > 0) {
+        tpPriceLine = candleSeries!.createPriceLine({
           price: openPosition.takeProfit,
           color: "#4ef2b8",
           lineWidth: 2,
           lineStyle: LineStyle.Dashed,
           axisLabelVisible: true,
           title: "TP (T2)",
-        })
-      );
-    }
-  } else if (deskReport) {
-    if (deskReport.entry > 0) {
-      priceLines.push(
-        candleSeries!.createPriceLine({
-          price: deskReport.entry,
-          color: "#60a5fa",
-          lineWidth: 1,
-          lineStyle: LineStyle.Dashed,
-          axisLabelVisible: true,
-          title: `DESK ENTRY`,
-        })
-      );
-    }
-    if (deskReport.stopLoss > 0) {
-      priceLines.push(
-        candleSeries!.createPriceLine({
-          price: deskReport.stopLoss,
-          color: "#ff5c7c",
-          lineWidth: 1,
-          lineStyle: LineStyle.Dashed,
-          axisLabelVisible: true,
-          title: `DESK SL`,
-        })
-      );
-    }
-    if (deskReport.target1 > 0) {
-      priceLines.push(
-        candleSeries!.createPriceLine({
-          price: deskReport.target1,
-          color: "#f5b749",
-          lineWidth: 1,
-          lineStyle: LineStyle.Dotted,
-          axisLabelVisible: true,
-          title: `DESK T1`,
-        })
-      );
-    }
-    if (deskReport.target2 > 0) {
-      priceLines.push(
-        candleSeries!.createPriceLine({
-          price: deskReport.target2,
-          color: "#4ef2b8",
-          lineWidth: 1,
-          lineStyle: LineStyle.Dashed,
-          axisLabelVisible: true,
-          title: `DESK T2`,
-        })
-      );
+        });
+        priceLines.push(tpPriceLine);
+      }
+      if (openPosition.liquidationPrice && openPosition.liquidationPrice > 0) {
+        priceLines.push(
+          candleSeries!.createPriceLine({
+            price: openPosition.liquidationPrice,
+            color: "#991b1b",
+            lineWidth: 1,
+            lineStyle: LineStyle.Dotted,
+            axisLabelVisible: true,
+            title: "LIQ",
+          })
+        );
+      }
+    } else if (deskReport) {
+      if (deskReport.entry > 0) {
+        priceLines.push(
+          candleSeries!.createPriceLine({
+            price: deskReport.entry,
+            color: "#60a5fa",
+            lineWidth: 1,
+            lineStyle: LineStyle.Dashed,
+            axisLabelVisible: true,
+            title: `DESK ENTRY`,
+          })
+        );
+      }
+      if (deskReport.stopLoss > 0) {
+        priceLines.push(
+          candleSeries!.createPriceLine({
+            price: deskReport.stopLoss,
+            color: "#ff5c7c",
+            lineWidth: 1,
+            lineStyle: LineStyle.Dashed,
+            axisLabelVisible: true,
+            title: `DESK SL`,
+          })
+        );
+      }
+      if (deskReport.target1 > 0) {
+        priceLines.push(
+          candleSeries!.createPriceLine({
+            price: deskReport.target1,
+            color: "#f5b749",
+            lineWidth: 1,
+            lineStyle: LineStyle.Dotted,
+            axisLabelVisible: true,
+            title: `DESK T1`,
+          })
+        );
+      }
+      if (deskReport.target2 > 0) {
+        priceLines.push(
+          candleSeries!.createPriceLine({
+            price: deskReport.target2,
+            color: "#4ef2b8",
+            lineWidth: 1,
+            lineStyle: LineStyle.Dashed,
+            axisLabelVisible: true,
+            title: `DESK T2`,
+          })
+        );
+      }
     }
   }
 
