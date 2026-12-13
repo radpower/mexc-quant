@@ -1,6 +1,7 @@
-import { esc } from "../format.ts";
-import { getLang } from "../i18n.ts";
+import { esc, fmtMoney, fmtPrice, ICONS, shortSym } from "../format.ts";
+import { getLang, t } from "../i18n.ts";
 import { state } from "../state.ts";
+import type { CloudSnapshot, DeskReport, MarketCardSnapshot, OpenPositionWithMark } from "../types.ts";
 
 export interface TvSymbolSpec {
   botSymbol: string;
@@ -9,15 +10,17 @@ export interface TvSymbolSpec {
 }
 
 export const TV_SYMBOLS: TvSymbolSpec[] = [
-  { botSymbol: "BTC_USDT", tvSymbol: "MEXC:BTCUSDT", label: "BTC / USDT" },
-  { botSymbol: "ETH_USDT", tvSymbol: "MEXC:ETHUSDT", label: "ETH / USDT" },
-  { botSymbol: "SOL_USDT", tvSymbol: "MEXC:SOLUSDT", label: "SOL / USDT" },
-  { botSymbol: "XAU_USDT", tvSymbol: "OANDA:XAUUSD", label: "Gold · XAU" },
-  { botSymbol: "NAS100_USDT", tvSymbol: "PEPPERSTONE:NAS100", label: "Nasdaq 100" },
-  { botSymbol: "SPX500_USDT", tvSymbol: "OANDA:SPX500USD", label: "S&P 500" },
+  { botSymbol: "BTC_USDT", tvSymbol: "MEXC:BTCUSDT", label: "BTC" },
+  { botSymbol: "ETH_USDT", tvSymbol: "MEXC:ETHUSDT", label: "ETH" },
+  { botSymbol: "SOL_USDT", tvSymbol: "MEXC:SOLUSDT", label: "SOL" },
+  { botSymbol: "XAU_USDT", tvSymbol: "OANDA:XAUUSD", label: "XAU" },
+  { botSymbol: "NAS100_USDT", tvSymbol: "PEPPERSTONE:NAS100", label: "NAS100" },
+  { botSymbol: "SPX500_USDT", tvSymbol: "OANDA:SPX500USD", label: "SPX500" },
 ];
 
 export const TV_INTERVALS: Array<{ value: string; label: string }> = [
+  { value: "1", label: "1m" },
+  { value: "5", label: "5m" },
   { value: "15", label: "15m" },
   { value: "60", label: "1H" },
   { value: "240", label: "4H" },
@@ -33,7 +36,7 @@ export function buildTradingViewUrl(botSymbol: string, interval: string): string
   const safeInterval = TV_INTERVALS.some((i) => i.value === interval) ? interval : "60";
   const isLight = state.theme === "frost";
   const theme = isLight ? "light" : "dark";
-  const toolbarBg = isLight ? "f4f5f7" : "0a0a0c";
+  const toolbarBg = isLight ? "f4f5f7" : "0a0c10";
   const params = new URLSearchParams({
     symbol: spec.tvSymbol,
     interval: safeInterval,
@@ -50,50 +53,409 @@ export function buildTradingViewUrl(botSymbol: string, interval: string): string
   return `https://s.tradingview.com/widgetembed/?${params.toString()}`;
 }
 
-export function renderTradingViewHtml(
-  activeSymbol = state.tvSymbol,
-  activeInterval = state.tvInterval
-): string {
-  const symBtns = TV_SYMBOLS.map((s) => {
-    const cls = s.botSymbol === activeSymbol ? "btn btn-sm btn-primary" : "btn btn-sm";
-    return `<button class="${cls}" data-tv-symbol="${esc(s.botSymbol)}">${esc(s.label)}</button>`;
-  }).join("");
+function verdictMeta(v: DeskReport["verdict"]): { cls: string; label: string } {
+  if (v === "GO") return { cls: "badge badge-ok", label: "GO" };
+  if (v === "GO_SMALLER") return { cls: "badge badge-warn", label: "GO SMALLER" };
+  return { cls: "badge badge-bad", label: "NO-GO" };
+}
 
-  const intBtns = TV_INTERVALS.map((iv) => {
-    const cls = iv.value === activeInterval ? "btn btn-sm btn-primary" : "btn btn-sm";
-    return `<button class="${cls}" data-tv-interval="${esc(iv.value)}">${esc(iv.label)}</button>`;
-  }).join("");
+function effectiveTakerFee(snap: CloudSnapshot, symbol: string): number {
+  const mode = snap.config.risk.feeMode ?? "mexc_auto";
+  if (mode === "mexc_auto") {
+    return snap.contractFees?.[symbol] ?? snap.config.risk.takerFeeRate;
+  }
+  if (mode === "conservative") return 0.0006;
+  return snap.config.risk.takerFeeRate;
+}
 
-  const spec = resolveTvSymbol(activeSymbol);
-  const url = buildTradingViewUrl(activeSymbol, activeInterval);
+function buildRegimeBadge(snap: CloudSnapshot, symbol: string): string {
+  const reg = snap.regimes?.[symbol];
+  if (!reg) return `<span class="badge mono">—</span>`;
+  const r = String(reg.regime || "").toUpperCase();
+  const cls =
+    r === "TRENDING" ? "badge badge-ok" : r === "HIGH_VOL" ? "badge badge-bad" : "badge badge-warn";
+  const label =
+    r === "TRENDING"
+      ? t("dash.regime.trending")
+      : r === "HIGH_VOL"
+      ? t("dash.regime.highVol")
+      : t("dash.regime.ranging");
+  const arrow = reg.trendDir === "UP" ? "↑" : reg.trendDir === "DOWN" ? "↓" : "→";
+  return `<span class="${cls} mono">${arrow} ${esc(label)} · ADX ${Math.round(reg.adx)}</span>`;
+}
+
+function buildDockTelemetryHtml(snap: CloudSnapshot, sym: string, mkt?: MarketCardSnapshot): string {
+  const price = mkt?.lastPrice ?? 0;
+  const spread = mkt?.spreadPct ?? 0;
+  const fund = mkt?.fundingRate ?? 0;
+  const feePct = effectiveTakerFee(snap, sym) * 100;
+  const sessBadge =
+    !mkt || mkt.assetClass === "crypto"
+      ? `<span class="badge badge-ok">24/7</span>`
+      : mkt.sessionOpen
+      ? `<span class="badge badge-ok">${esc(t("dash.sessionOpen"))}</span>`
+      : `<span class="badge badge-warn">${esc(t("dash.sessionWeekend"))}</span>`;
 
   return `
-    <div id="tvShell" class="card tv-shell">
-      <div class="tv-toolbar">
-        <div class="tv-group">
-          ${symBtns}
+    <div class="terminal-dock-card">
+      <div class="terminal-dock-head">
+        <div>
+          <span class="label-sm">${esc(t("term.marketTelemetry"))}</span>
+          <div style="display:flex;align-items:center;gap:8px;margin-top:2px;">
+            <span class="brand" style="font-size:17px;font-weight:700;">${esc(shortSym(sym))}</span>
+            ${sessBadge}
+          </div>
         </div>
-        <div class="tv-group">
-          ${intBtns}
-          <span id="tvActiveBadge" class="badge mono">${esc(spec.tvSymbol)}</span>
-        </div>
+        <div class="mono" style="font-size:18px;font-weight:700;">${price > 0 ? fmtPrice(price) : "—"}</div>
       </div>
-      <div class="tv-frame-wrap">
-        <iframe
-          id="tvFrame"
-          class="tv-frame"
-          src="${esc(url)}"
-          title="TradingView ${esc(spec.label)}"
-          allowtransparency="true"
-          frameborder="0"
-          scrolling="no"
-          allowfullscreen
-        ></iframe>
+      <div class="terminal-kv-grid mono">
+        <div><span>Spread</span><b>${spread.toFixed(3)}%</b></div>
+        <div><span>${esc(t("term.realFee"))}</span><b class="text-ok">${feePct.toFixed(2)}%</b></div>
+        <div><span>Funding 8h</span><b>${(fund * 100).toFixed(4)}%</b></div>
+        <div><span>Regime</span>${buildRegimeBadge(snap, sym)}</div>
       </div>
     </div>
   `;
 }
 
-export function patchTradingViewInPlace(): boolean {
-  return Boolean(document.getElementById("tvShell"));
+function buildDockPositionHtml(sym: string, pos?: OpenPositionWithMark): string {
+  const posBody = pos
+    ? `
+      <div class="terminal-pos-box">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+          <span class="badge ${pos.side === "LONG" ? "badge-ok" : "badge-bad"}">${pos.side} ${pos.leverage}x</span>
+          <span class="mono money-val ${pos.unrealizedPnl >= 0 ? "text-ok" : "text-bad"}" style="font-weight:700;font-size:13.5px;">
+            ${fmtMoney(pos.unrealizedPnl, true)} USDT
+          </span>
+        </div>
+        <div class="terminal-kv-grid mono" style="margin-top:8px;">
+          <div><span>Entry</span><b>${fmtPrice(pos.entryPrice)}</b></div>
+          <div><span>SL</span><b class="text-bad">${fmtPrice(pos.stopLoss)}</b></div>
+          <div><span>T1</span><b class="${pos.t1Hit ? "text-ok" : ""}">${pos.t1Price ? fmtPrice(pos.t1Price) : "—"} ${pos.t1Hit ? "✓" : ""}</b></div>
+          <div><span>TP</span><b class="text-ok">${pos.takeProfit > 0 ? fmtPrice(pos.takeProfit) : "Trailing"}</b></div>
+        </div>
+        <button class="btn btn-danger btn-sm" style="width:100%;margin-top:9px;" data-close-symbol="${esc(sym)}">
+          ${esc(t("pos.closeBtn"))} · ${esc(shortSym(sym))}
+        </button>
+      </div>`
+    : `<div class="text-muted" style="font-size:11.5px;line-height:1.45;">${esc(t("term.noPos", { sym: shortSym(sym) }))}</div>`;
+
+  return `
+    <div class="terminal-dock-card">
+      <div class="terminal-dock-head" style="margin-bottom:6px;">
+        <span class="label-sm">${esc(t("term.quickTrade"))}</span>
+        <span class="badge mono">${esc(shortSym(sym))}</span>
+      </div>
+      ${posBody}
+      <div class="terminal-trade-row">
+        <button class="btn btn-ok btn-sm" data-quick-trade="${esc(sym)}:LONG">${esc(t("term.buyLong"))}</button>
+        <button class="btn btn-danger btn-sm" data-quick-trade="${esc(sym)}:SHORT">${esc(t("term.sellShort"))}</button>
+      </div>
+    </div>
+  `;
+}
+
+function buildDockDeskHtml(sym: string): string {
+  const report = state.deskReports.find((r) => r.symbol === sym);
+  const refreshBtn = `
+    <button class="btn btn-sm" data-action="refreshDesk" ${state.deskLoading ? "disabled" : ""}>
+      ${state.deskLoading ? `<span class="spinner"></span>` : esc(t("common.refresh"))}
+    </button>`;
+
+  let content = `<div class="text-muted" style="font-size:11.5px;padding:6px 0;">${esc(t("dash.deskEmpty"))}</div>`;
+  if (state.deskLoading && !report) {
+    content = `<div class="candle-loading" style="min-height:70px;"><span class="spinner"></span> ${esc(t("dash.deskRefreshing"))}</div>`;
+  } else if (state.deskError && !report) {
+    content = `<div class="text-bad mono" style="font-size:11px;">${esc(state.deskError)}</div>`;
+  } else if (report) {
+    const vm = verdictMeta(report.verdict);
+    const bulls = report.bullPoints.slice(0, 2).map((p) => `<li>${esc(p)}</li>`).join("");
+    const bears = report.bearPoints.slice(0, 2).map((p) => `<li>${esc(p)}</li>`).join("");
+    content = `
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin:4px 0 8px;">
+        <span class="${vm.cls}">${vm.label}</span>
+        <span class="mono text-muted" style="font-size:11px;">${esc(t("dash.deskConf", { pct: Math.round(report.confidence) }))} · R:R ${report.rrRatio.toFixed(1)}x</span>
+      </div>
+      <div class="desk-levels mono" style="font-size:11px;padding:6px 8px;">
+        <span><b>E</b> ${fmtPrice(report.entry)}</span>
+        <span class="text-bad"><b>SL</b> ${fmtPrice(report.stopLoss)}</span>
+        <span class="text-ok"><b>T1</b> ${fmtPrice(report.target1)}</span>
+        <span class="text-ok"><b>T2</b> ${fmtPrice(report.target2)}</span>
+      </div>
+      <div class="terminal-desk-bullets">
+        <div><span class="text-ok" style="font-weight:600;">▲ Bull:</span> <ul>${bulls || "<li>—</li>"}</ul></div>
+        <div><span class="text-bad" style="font-weight:600;">▼ Bear:</span> <ul>${bears || "<li>—</li>"}</ul></div>
+      </div>
+      <div class="text-muted" style="font-size:11px;line-height:1.4;border-top:1px solid var(--color-line);padding-top:6px;">
+        ${esc(report.judgeNote)}
+      </div>
+    `;
+  }
+
+  return `
+    <div class="terminal-dock-card">
+      <div class="terminal-dock-head">
+        <span class="label-sm">${esc(t("term.deskSignal"))}</span>
+        ${refreshBtn}
+      </div>
+      ${content}
+    </div>
+  `;
+}
+
+function buildDockAlertHtml(sym: string, curPrice: number): string {
+  const placeholder = curPrice > 0 ? fmtPrice(curPrice).replace(/,/g, "") : "0.00";
+  return `
+    <div class="terminal-dock-card">
+      <div class="terminal-dock-head" style="margin-bottom:6px;">
+        <span class="label-sm">${esc(t("term.quickAlert"))}</span>
+        <span class="mono text-muted" style="font-size:10.5px;">${esc(shortSym(sym))}</span>
+      </div>
+      <div class="terminal-alert-row">
+        <select id="termAlertDir" class="select select-sm">
+          <option value="above">≥</option>
+          <option value="below">≤</option>
+        </select>
+        <input id="termAlertPrice" type="number" step="any" min="0" class="input input-sm mono" placeholder="${esc(placeholder)}" />
+        <button class="btn btn-primary btn-sm" data-action="addTerminalAlert">+</button>
+      </div>
+    </div>
+  `;
+}
+
+function buildTerminalDockHtml(snap: CloudSnapshot, sym: string): string {
+  const mkt = snap.markets.find((m) => m.symbol === sym);
+  const pos = snap.openPositionsWithMark.find((p) => p.symbol === sym);
+  return [
+    buildDockTelemetryHtml(snap, sym, mkt),
+    buildDockPositionHtml(sym, pos),
+    buildDockDeskHtml(sym),
+    buildDockAlertHtml(sym, mkt?.lastPrice ?? 0),
+  ].join("");
+}
+
+function buildPosStripHtml(snap: CloudSnapshot): string {
+  const list = snap.openPositionsWithMark;
+  if (list.length === 0) {
+    return `<span class="text-faint" style="font-size:11.5px;">${esc(t("term.noOpenPositions"))}</span>`;
+  }
+  const label = `<span class="label-sm" style="margin-right:4px;">${esc(t("term.openPositionsStrip"))} (${list.length}):</span>`;
+  const pills = list
+    .map((p) => {
+      const active = p.symbol === state.tvSymbol ? "active" : "";
+      return `
+        <div class="term-pos-pill ${active}">
+          <button class="term-pos-jump" data-tv-symbol="${esc(p.symbol)}">
+            <span class="brand" style="font-weight:700;">${esc(shortSym(p.symbol))}</span>
+            <span class="badge ${p.side === "LONG" ? "badge-ok" : "badge-bad"}">${p.side} ${p.leverage}x</span>
+            <span class="mono money-val ${p.unrealizedPnl >= 0 ? "text-ok" : "text-bad"}">${fmtMoney(p.unrealizedPnl, true)}</span>
+          </button>
+          <button class="term-pos-close" data-close-symbol="${esc(p.symbol)}" title="${esc(t("pos.closeBtn"))}">✕</button>
+        </div>`;
+    })
+    .join("");
+  return `${label}${pills}`;
+}
+
+export function buildDeskFullViewHtml(): string {
+  const updatedStr = state.deskUpdatedAt
+    ? new Date(state.deskUpdatedAt).toISOString().slice(11, 16) + " UTC"
+    : "";
+
+  let bodyHtml = `<div class="text-muted" style="font-size:12.5px;padding:14px 0;">${esc(t("dash.deskEmpty"))}</div>`;
+  if (state.deskLoading && state.deskReports.length === 0) {
+    bodyHtml = `<div class="candle-loading" style="min-height:140px;"><span class="spinner"></span> ${esc(t("dash.deskRefreshing"))}</div>`;
+  } else if (state.deskError && state.deskReports.length === 0) {
+    bodyHtml = `<div class="text-bad mono" style="font-size:12px;padding:12px 0;">${esc(state.deskError)}</div>`;
+  } else if (state.deskReports.length > 0) {
+    bodyHtml = `
+      <div class="desk-grid">
+        ${state.deskReports
+          .map((r) => {
+            const vm = verdictMeta(r.verdict);
+            const arrow = r.trendDir === "UP" ? "↑" : r.trendDir === "DOWN" ? "↓" : "→";
+            const bulls = r.bullPoints.slice(0, 3).map((p) => `<li>${esc(p)}</li>`).join("");
+            const bears = r.bearPoints.slice(0, 3).map((p) => `<li>${esc(p)}</li>`).join("");
+            return `
+              <div class="desk-item">
+                <div class="desk-item-head">
+                  <div style="display:flex;align-items:center;gap:7px;flex-wrap:wrap;">
+                    <span class="brand" style="font-weight:700;font-size:14px;">${esc(shortSym(r.symbol))}</span>
+                    <span class="badge mono">${arrow} ${esc(r.regime)} · ADX ${Math.round(r.adx)}</span>
+                  </div>
+                  <div style="display:flex;align-items:center;gap:6px;">
+                    <span class="mono text-muted" style="font-size:11px;">${esc(t("dash.deskConf", { pct: Math.round(r.confidence) }))}</span>
+                    <span class="${vm.cls}">${vm.label}</span>
+                    <button class="btn btn-sm" data-open-terminal="${esc(r.symbol)}">${esc(t("term.openChart"))}</button>
+                  </div>
+                </div>
+                <div class="desk-levels mono">
+                  <span><b>${esc(t("dash.deskEntry"))}</b> ${fmtPrice(r.entry)}</span>
+                  <span class="text-bad"><b>${esc(t("dash.deskSl"))}</b> ${fmtPrice(r.stopLoss)}</span>
+                  <span class="text-ok"><b>${esc(t("dash.deskT1"))}</b> ${fmtPrice(r.target1)}</span>
+                  <span class="text-ok"><b>${esc(t("dash.deskT2"))}</b> ${fmtPrice(r.target2)}</span>
+                  <span><b>${esc(t("dash.deskRr"))}</b> ${r.rrRatio.toFixed(1)}x</span>
+                </div>
+                <div class="desk-debate">
+                  <div class="desk-side bull">
+                    <div class="desk-side-title text-ok">${esc(t("dash.deskBull"))}</div>
+                    <ul>${bulls || `<li class="text-faint">—</li>`}</ul>
+                  </div>
+                  <div class="desk-side bear">
+                    <div class="desk-side-title text-bad">${esc(t("dash.deskBear"))}</div>
+                    <ul>${bears || `<li class="text-faint">—</li>`}</ul>
+                  </div>
+                </div>
+                <div class="desk-judge text-muted">${esc(r.judgeNote)}</div>
+              </div>`;
+          })
+          .join("")}
+      </div>`;
+  }
+
+  return `
+    <div class="card">
+      <div class="card-header" style="margin-bottom:12px;">
+        <div>
+          <div class="card-title">${esc(t("dash.deskTitle"))}</div>
+          <div class="text-muted" style="font-size:11.5px;margin-top:2px;">${esc(t("dash.deskSubtitle"))}${updatedStr ? ` · ${esc(updatedStr)}` : ""}</div>
+        </div>
+        <button class="btn btn-sm btn-primary" data-action="refreshDesk" ${state.deskLoading ? "disabled" : ""}>
+          ${state.deskLoading ? `<span class="spinner"></span> ${esc(t("dash.deskRefreshing"))}` : esc(t("dash.deskRefresh"))}
+        </button>
+      </div>
+      ${bodyHtml}
+    </div>
+  `;
+}
+
+export function renderTerminalHtml(snap: CloudSnapshot): string {
+  const subBar = `
+    <div class="subtab-bar">
+      <button class="subtab-btn ${state.termSubTab === "chart" ? "active" : ""}" data-subtab="term:chart">
+        ${esc(t("sub.liveChart"))}
+      </button>
+      <button class="subtab-btn ${state.termSubTab === "desk" ? "active" : ""}" data-subtab="term:desk">
+        ${esc(t("sub.quantDesk"))}
+      </button>
+    </div>
+  `;
+
+  if (state.termSubTab === "desk") {
+    return `${subBar}<div id="terminalDeskView">${buildDeskFullViewHtml()}</div>`;
+  }
+
+  const mktMap = new Map(snap.markets.map((m) => [m.symbol, m]));
+  const openSet = new Set(snap.openPositionsWithMark.map((p) => p.symbol));
+
+  const symBtns = TV_SYMBOLS.map((s) => {
+    const active = s.botSymbol === state.tvSymbol;
+    const price = mktMap.get(s.botSymbol)?.lastPrice ?? 0;
+    const dot = openSet.has(s.botSymbol) ? `<span class="status-dot ok"></span>` : "";
+    return `
+      <button class="btn btn-sm terminal-sym-btn ${active ? "btn-primary" : ""}" data-tv-symbol="${esc(s.botSymbol)}">
+        ${dot}
+        <span>${esc(s.label)}</span>
+        <span id="tvTickPrice-${esc(s.botSymbol)}" class="mono" style="opacity:0.8;font-size:10.5px;">${price > 0 ? fmtPrice(price) : ""}</span>
+      </button>`;
+  }).join("");
+
+  const intBtns = TV_INTERVALS.map((iv) => {
+    const cls = iv.value === state.tvInterval ? "btn btn-sm btn-primary" : "btn btn-sm";
+    return `<button class="${cls}" data-tv-interval="${esc(iv.value)}">${esc(iv.label)}</button>`;
+  }).join("");
+
+  const spec = resolveTvSymbol(state.tvSymbol);
+  const url = buildTradingViewUrl(state.tvSymbol, state.tvInterval);
+
+  return `
+    ${subBar}
+    <div id="terminalWorkspace" class="terminal-workspace ${state.tvFullscreen ? "is-fullscreen" : ""}">
+      <div class="card terminal-toolbar">
+        <div class="tv-group">${symBtns}</div>
+        <div class="tv-group">
+          ${intBtns}
+          <span id="tvActiveBadge" class="badge mono">${esc(spec.tvSymbol)}</span>
+          <button id="tvFullscreenBtn" class="btn btn-sm" data-action="toggleTvFullscreen" title="${esc(
+            state.tvFullscreen ? t("term.exitFullscreen") : t("term.fullscreen")
+          )}">
+            ${state.tvFullscreen ? ICONS.collapse : ICONS.expand}
+          </button>
+        </div>
+      </div>
+
+      <div class="terminal-body">
+        <div class="terminal-chart-col card">
+          <iframe
+            id="tvFrame"
+            class="tv-frame"
+            src="${esc(url)}"
+            title="TradingView ${esc(spec.label)}"
+            allowtransparency="true"
+            frameborder="0"
+            scrolling="no"
+            allowfullscreen
+          ></iframe>
+        </div>
+        <aside id="terminalDock" class="terminal-dock scroll-thin">
+          ${buildDockTelemetryHtml(snap, state.tvSymbol, mktMap.get(state.tvSymbol))}
+          ${buildDockPositionHtml(
+            state.tvSymbol,
+            snap.openPositionsWithMark.find((p) => p.symbol === state.tvSymbol)
+          )}
+          ${buildDockDeskHtml(state.tvSymbol)}
+          ${buildDockAlertHtml(state.tvSymbol, mktMap.get(state.tvSymbol)?.lastPrice ?? 0)}
+        </aside>
+      </div>
+
+      <div id="terminalPosStrip" class="card terminal-pos-strip">
+        ${buildPosStripHtml(snap)}
+      </div>
+    </div>
+  `;
+}
+
+export function patchTerminalInPlace(snap: CloudSnapshot): boolean {
+  if (state.termSubTab === "desk") {
+    const deskEl = document.getElementById("terminalDeskView");
+    if (!deskEl) return false;
+    deskEl.innerHTML = buildDeskFullViewHtml();
+    return true;
+  }
+
+  const ws = document.getElementById("terminalWorkspace");
+  if (!ws) return false;
+  ws.classList.toggle("is-fullscreen", state.tvFullscreen);
+
+  const mktMap = new Map(snap.markets.map((m) => [m.symbol, m]));
+  for (const s of TV_SYMBOLS) {
+    const pEl = document.getElementById(`tvTickPrice-${s.botSymbol}`);
+    const price = mktMap.get(s.botSymbol)?.lastPrice ?? 0;
+    if (pEl && price > 0) pEl.textContent = fmtPrice(price);
+  }
+
+  const activeEl = document.activeElement as HTMLElement | null;
+  const dockEl = document.getElementById("terminalDock");
+  if (dockEl && (!activeEl || !dockEl.contains(activeEl))) {
+    dockEl.innerHTML = buildTerminalDockHtml(snap, state.tvSymbol);
+  }
+
+  const stripEl = document.getElementById("terminalPosStrip");
+  if (stripEl) {
+    stripEl.innerHTML = buildPosStripHtml(snap);
+  }
+  return true;
+}
+
+export function patchTerminalDeskOnly(snap?: CloudSnapshot): void {
+  if (state.activeTab !== "terminal") return;
+  if (state.termSubTab === "desk") {
+    const deskEl = document.getElementById("terminalDeskView");
+    if (deskEl) deskEl.innerHTML = buildDeskFullViewHtml();
+    return;
+  }
+  if (snap) {
+    const dockEl = document.getElementById("terminalDock");
+    if (dockEl) dockEl.innerHTML = buildTerminalDockHtml(snap, state.tvSymbol);
+  }
 }

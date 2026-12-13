@@ -212,7 +212,10 @@ function buildOpenRows(snap: CloudSnapshot): string {
         <td class="mono">${p.takeProfit > 0 ? fmtPrice(p.takeProfit) : "Trailing"}</td>
         <td class="mono money-val">${fmtMoney(p.notional)}</td>
         <td class="mono money-val ${p.unrealizedPnl >= 0 ? "text-ok" : "text-bad"}" style="font-weight:600;">${fmtMoney(p.unrealizedPnl, true)}</td>
-        <td><button class="btn btn-danger btn-sm" data-close-symbol="${esc(p.symbol)}">${esc(t("pos.closeBtn"))}</button></td>
+        <td style="display:flex;gap:6px;align-items:center;">
+          <button class="btn btn-sm" data-open-terminal="${esc(p.symbol)}">${esc(t("term.openChart"))}</button>
+          <button class="btn btn-danger btn-sm" data-close-symbol="${esc(p.symbol)}">${esc(t("pos.closeBtn"))}</button>
+        </td>
       </tr>`
     )
     .join("");

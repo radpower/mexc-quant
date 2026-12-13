@@ -13,37 +13,23 @@ import type {
   UpdateState,
 } from "./types.ts";
 
-export type TabId =
-  | "dashboard"
-  | "positions"
-  | "simulator"
-  | "news"
-  | "tradingview"
-  | "telegram"
-  | "settings"
-  | "glossary";
+export type TabId = "dashboard" | "terminal" | "research" | "telegram" | "settings";
 export type ThemeId = "obsidian" | "graphite" | "frost";
 
 export const TAB_ORDER: TabId[] = [
   "dashboard",
-  "positions",
-  "simulator",
-  "news",
-  "tradingview",
+  "terminal",
+  "research",
   "telegram",
   "settings",
-  "glossary",
 ];
 
 const TAB_TITLE_KEYS: Record<TabId, I18nKey> = {
   dashboard: "tab.dashboard",
-  positions: "tab.positions",
-  simulator: "tab.simulator",
-  news: "tab.news",
-  tradingview: "tab.tradingview",
+  terminal: "tab.terminal",
+  research: "tab.research",
   telegram: "tab.telegram",
   settings: "tab.settings",
-  glossary: "tab.glossary",
 };
 
 export function getTabTitle(tab: TabId): string {
@@ -89,6 +75,10 @@ export const state = {
   feedFilter: "all" as "all" | "trades" | "system",
   tvSymbol: "BTC_USDT",
   tvInterval: "60",
+  tvFullscreen: false,
+  dashSubTab: "overview" as "overview" | "positions",
+  termSubTab: "chart" as "chart" | "desk",
+  researchSubTab: "news" as "news" | "simulator" | "glossary",
   newsLoading: false,
   newsError: "",
   newsData: null as NewsResponse | null,
@@ -117,6 +107,10 @@ export function resetSessionState(): void {
   state.accountPopoverOpen = false;
   state.activeTab = "dashboard";
   state.prevTabIdx = 0;
+  state.dashSubTab = "overview";
+  state.termSubTab = "chart";
+  state.researchSubTab = "news";
+  state.tvFullscreen = false;
   state.newsData = null;
   state.newsError = "";
   state.btResult = null;

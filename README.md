@@ -53,8 +53,9 @@
 
 ## Features
 
-### 1. Native Rust + Tauri v2 Desktop Terminal (~4.5 MB)
-- **Obsidian OLED Interface, Themes, Hotkeys & Glossary:** Switch between `OBSIDIAN`, `GRAPHITE`, and `FROST` themes and toggle instantaneously between **English** (default) and **Português (PT-PT)**, with animated numeric counters, directional tab transitions, Privacy Mode (`H` shortcut or eye button to blur balances), global hotkeys (`1`–`8` tabs, `M` manual order, `R` refresh, `Esc`), and an interactive **Glossary** tab explaining every trading term, risk law, metric, and all 11 bot strategies.
+### 1. Native Rust + Tauri v2 Desktop Terminal (~4.3 MB)
+- **5-Workspace Architecture & Integrated Pro Terminal (`v3.2.0`):** Clean 5-tab rail (**Overview**, **Terminal**, **Research**, **Telegram Bot**, **Settings**) with segmented sub-tabs inside each workspace — **Overview** pairs with **Positions & History**; **Terminal** combines a split-pane **TradingView Pro Chart** (`1m`–`1D`, synced live Telemetry dock, Real MEXC fee display, 1-click LONG/SHORT/Close, active **Quant Desk** thesis, Quick Price Alert, and Open Positions strip) with the **All-6 Quant Desk** view; and **Research** houses **Related News**, **Simulator & Backtest**, and **Glossary & Strategies**.
+- **Obsidian OLED Interface, Themes & Hotkeys:** Switch between `OBSIDIAN`, `GRAPHITE`, and `FROST` themes and toggle instantaneously between **English** (default) and **Português (PT-PT)**, with animated numeric counters, directional transitions, Privacy Mode (`H` shortcut or eye button), and global hotkeys (`1`–`5` workspaces, `M` manual order, `R` refresh, `Esc`).
 - **Account Isolation & Security:** Each user gets an independent account (`scrypt` salted password hashing + Bearer token + isolated SQLite database). **Create Account** is shown on first device setup; subsequent launches remember or prompt according to your preference.
 - **SHA-256 Verified Auto-Updater:** Automatically checks GitHub Releases, verifies exact byte length and `SHA256SUMS.txt` checksums, silently installs to your chosen directory (`/D=<path>`), and relaunches the updated app.
 

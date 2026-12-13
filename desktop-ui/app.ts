@@ -30,7 +30,7 @@ import {
   renderSplashOverlay,
   syncAuthShellUi,
 } from "./views/auth.ts";
-import { patchDashboardInPlace, patchDeskCard, renderDashboardHtml } from "./views/dashboard.ts";
+import { patchDashboardInPlace, renderDashboardHtml } from "./views/dashboard.ts";
 import { patchPositionsInPlace, renderPositionsHtml } from "./views/positions.ts";
 import {
   patchBacktestCard,
@@ -55,8 +55,9 @@ import {
 import { patchTelegramInPlace, renderTelegramHtml } from "./views/telegram.ts";
 import {
   buildTradingViewUrl,
-  patchTradingViewInPlace,
-  renderTradingViewHtml,
+  patchTerminalDeskOnly,
+  patchTerminalInPlace,
+  renderTerminalHtml,
   resolveTvSymbol,
 } from "./views/tradingview.ts";
 
@@ -118,13 +119,10 @@ function mountAppShell(snap: CloudSnapshot): void {
         <nav class="rail-tray" role="tablist" aria-label="${esc(t("nav.label"))}">
           <div id="railIndicator" class="rail-indicator"></div>
           <button class="rail-btn" data-tab="dashboard" title="${esc(getTabTitle("dashboard"))} (1)">${ICONS.dashboard}</button>
-          <button class="rail-btn" data-tab="positions" title="${esc(getTabTitle("positions"))} (2)">${ICONS.positions}</button>
-          <button class="rail-btn" data-tab="simulator" title="${esc(getTabTitle("simulator"))} (3)">${SIM_ICON}</button>
-          <button class="rail-btn" data-tab="news" title="${esc(getTabTitle("news"))} (4)">${ICONS.news}</button>
-          <button class="rail-btn" data-tab="tradingview" title="${esc(getTabTitle("tradingview"))} (5)">${TV_ICON}</button>
-          <button class="rail-btn" data-tab="telegram" title="${esc(getTabTitle("telegram"))} (6)">${ICONS.telegram}</button>
-          <button class="rail-btn" data-tab="settings" title="${esc(getTabTitle("settings"))} (7)">${ICONS.settings}</button>
-          <button class="rail-btn" data-tab="glossary" title="${esc(getTabTitle("glossary"))} (8)">${ICONS.book}</button>
+          <button class="rail-btn" data-tab="terminal" title="${esc(getTabTitle("terminal"))} (2)">${ICONS.terminal}</button>
+          <button class="rail-btn" data-tab="research" title="${esc(getTabTitle("research"))} (3)">${ICONS.research}</button>
+          <button class="rail-btn" data-tab="telegram" title="${esc(getTabTitle("telegram"))} (4)">${ICONS.telegram}</button>
+          <button class="rail-btn" data-tab="settings" title="${esc(getTabTitle("settings"))} (5)">${ICONS.settings}</button>
         </nav>
 
         <div class="rail-footer">
@@ -292,6 +290,37 @@ function syncModal(): void {
   backdrop.classList.add("open");
 }
 
+function buildDashSubBar(snap: CloudSnapshot): string {
+  const openN = snap.openPositionsWithMark.length;
+  return `
+    <div class="subtab-bar">
+      <button class="subtab-btn ${state.dashSubTab === "overview" ? "active" : ""}" data-subtab="dash:overview">
+        ${esc(t("sub.overview"))}
+      </button>
+      <button class="subtab-btn ${state.dashSubTab === "positions" ? "active" : ""}" data-subtab="dash:positions">
+        <span>${esc(t("sub.positions"))}</span>
+        <span id="dashPosSubBadge" class="subtab-count mono">${openN}</span>
+      </button>
+    </div>
+  `;
+}
+
+function buildResearchSubBar(): string {
+  return `
+    <div class="subtab-bar">
+      <button class="subtab-btn ${state.researchSubTab === "news" ? "active" : ""}" data-subtab="research:news">
+        ${esc(t("sub.news"))}
+      </button>
+      <button class="subtab-btn ${state.researchSubTab === "simulator" ? "active" : ""}" data-subtab="research:simulator">
+        ${esc(t("sub.simulator"))}
+      </button>
+      <button class="subtab-btn ${state.researchSubTab === "glossary" ? "active" : ""}" data-subtab="research:glossary">
+        ${esc(t("sub.glossary"))}
+      </button>
+    </div>
+  `;
+}
+
 function renderActiveTab(
   snap: CloudSnapshot,
   transition: "none" | "enter" | "from-right" | "from-left" = "enter"
@@ -300,14 +329,25 @@ function renderActiveTab(
   if (!vp) return;
   const err = state.app?.cloudError || "";
   let inner = "";
-  if (state.activeTab === "dashboard") inner = renderDashboardHtml(snap, err);
-  else if (state.activeTab === "positions") inner = renderPositionsHtml(snap);
-  else if (state.activeTab === "simulator") inner = renderSimulatorHtml(snap);
-  else if (state.activeTab === "news") inner = renderNewsHtml(snap);
-  else if (state.activeTab === "tradingview") inner = renderTradingViewHtml(state.tvSymbol, state.tvInterval);
-  else if (state.activeTab === "telegram") inner = renderTelegramHtml(snap);
-  else if (state.activeTab === "glossary") inner = renderGlossaryHtml();
-  else inner = renderSettingsHtml(snap);
+  if (state.activeTab === "dashboard") {
+    inner =
+      buildDashSubBar(snap) +
+      (state.dashSubTab === "positions" ? renderPositionsHtml(snap) : renderDashboardHtml(snap, err));
+  } else if (state.activeTab === "terminal") {
+    inner = renderTerminalHtml(snap);
+  } else if (state.activeTab === "research") {
+    const body =
+      state.researchSubTab === "simulator"
+        ? renderSimulatorHtml(snap)
+        : state.researchSubTab === "glossary"
+        ? renderGlossaryHtml()
+        : renderNewsHtml(snap);
+    inner = buildResearchSubBar() + body;
+  } else if (state.activeTab === "telegram") {
+    inner = renderTelegramHtml(snap);
+  } else {
+    inner = renderSettingsHtml(snap);
+  }
 
   const animCls =
     transition === "from-right"
@@ -324,11 +364,21 @@ function renderActiveTab(
   if (state.activeTab === "settings") {
     syncUpdateUi();
   }
-  if (state.activeTab === "simulator") patchSimulator(snap);
-  if (state.activeTab === "news" && !state.newsData && !state.newsLoading) {
+  if (state.activeTab === "research" && state.researchSubTab === "simulator") {
+    patchSimulator(snap);
+  }
+  if (
+    state.activeTab === "research" &&
+    state.researchSubTab === "news" &&
+    !state.newsData &&
+    !state.newsLoading
+  ) {
     void loadNewsFeed(false);
   }
-  if (state.activeTab === "telegram" || state.activeTab === "dashboard") {
+  if (state.activeTab === "terminal" && state.deskReports.length === 0 && !state.deskLoading) {
+    void loadDeskReports();
+  }
+  if (state.activeTab === "telegram") {
     requestAnimationFrame(() => {
       vp.querySelectorAll<HTMLElement>(".tg-chat-canvas").forEach((c) => {
         c.scrollTop = c.scrollHeight;
@@ -341,7 +391,7 @@ async function loadNewsFeed(forceRefresh: boolean): Promise<void> {
   if (state.newsLoading) return;
   state.newsLoading = true;
   state.newsError = "";
-  if (state.activeTab === "news" && state.app?.snapshot) {
+  if (state.activeTab === "research" && state.researchSubTab === "news" && state.app?.snapshot) {
     patchNewsInPlace(state.app.snapshot);
   }
   try {
@@ -351,7 +401,7 @@ async function loadNewsFeed(forceRefresh: boolean): Promise<void> {
     showToast(t("common.error", { msg: state.newsError }));
   } finally {
     state.newsLoading = false;
-    if (state.activeTab === "news" && state.app?.snapshot) {
+    if (state.activeTab === "research" && state.researchSubTab === "news" && state.app?.snapshot) {
       patchNewsInPlace(state.app.snapshot);
     }
   }
@@ -361,7 +411,7 @@ async function loadDeskReports(): Promise<void> {
   if (state.deskLoading) return;
   state.deskLoading = true;
   state.deskError = null;
-  if (state.activeTab === "dashboard") patchDeskCard();
+  if (state.activeTab === "terminal") patchTerminalDeskOnly(state.app?.snapshot ?? undefined);
   try {
     const res = await backend.desk();
     state.deskReports = res.reports ?? [];
@@ -371,7 +421,7 @@ async function loadDeskReports(): Promise<void> {
     showToast(t("common.error", { msg: state.deskError }));
   } finally {
     state.deskLoading = false;
-    if (state.activeTab === "dashboard") patchDeskCard();
+    if (state.activeTab === "terminal") patchTerminalDeskOnly(state.app?.snapshot ?? undefined);
   }
 }
 
@@ -402,15 +452,23 @@ function renderAll(forceTabRemount = false): void {
     state.prevTabIdx = curIdx;
     renderActiveTab(snap, dir);
   } else if (state.activeTab === "dashboard") {
-    if (!patchDashboardInPlace(snap, appState.cloudError)) renderActiveTab(snap, "none");
-  } else if (state.activeTab === "positions") {
-    if (!patchPositionsInPlace(snap)) renderActiveTab(snap, "none");
-  } else if (state.activeTab === "simulator") {
-    if (!patchSimulator(snap)) renderActiveTab(snap, "none");
-  } else if (state.activeTab === "news") {
-    if (!patchNewsInPlace(snap)) renderActiveTab(snap, "none");
-  } else if (state.activeTab === "tradingview") {
-    if (!patchTradingViewInPlace()) renderActiveTab(snap, "none");
+    const subBadge = document.getElementById("dashPosSubBadge");
+    if (subBadge) subBadge.textContent = String(snap.openPositionsWithMark.length);
+    const ok =
+      state.dashSubTab === "positions"
+        ? patchPositionsInPlace(snap)
+        : patchDashboardInPlace(snap, appState.cloudError);
+    if (!ok) renderActiveTab(snap, "none");
+  } else if (state.activeTab === "terminal") {
+    if (!patchTerminalInPlace(snap)) renderActiveTab(snap, "none");
+  } else if (state.activeTab === "research") {
+    const ok =
+      state.researchSubTab === "simulator"
+        ? patchSimulator(snap)
+        : state.researchSubTab === "news"
+        ? patchNewsInPlace(snap)
+        : Boolean(document.getElementById("glossaryGrid"));
+    if (!ok) renderActiveTab(snap, "none");
   } else if (state.activeTab === "telegram") {
     if (!patchTelegramInPlace(snap)) renderActiveTab(snap, "none");
   }
@@ -498,6 +556,48 @@ function switchTab(nextTab: TabId): void {
   renderAll(true);
 }
 
+function navigateTo(target: string): void {
+  if (target === "positions") {
+    state.dashSubTab = "positions";
+    if (state.activeTab === "dashboard") {
+      renderAll(true);
+      return;
+    }
+    switchTab("dashboard");
+    return;
+  }
+  if (target === "tradingview") {
+    state.termSubTab = "chart";
+    if (state.activeTab === "terminal") {
+      renderAll(true);
+      return;
+    }
+    switchTab("terminal");
+    return;
+  }
+  if (target === "desk") {
+    state.termSubTab = "desk";
+    if (state.activeTab === "terminal") {
+      renderAll(true);
+      return;
+    }
+    switchTab("terminal");
+    return;
+  }
+  if (target === "news" || target === "simulator" || target === "glossary") {
+    state.researchSubTab = target;
+    if (state.activeTab === "research") {
+      renderAll(true);
+      return;
+    }
+    switchTab("research");
+    return;
+  }
+  if (TAB_ORDER.includes(target as TabId)) {
+    switchTab(target as TabId);
+  }
+}
+
 function switchLanguage(next: LangId): void {
   setLang(next);
   if (!state.app?.authenticated || !state.app?.snapshot) {
@@ -554,9 +654,6 @@ document.addEventListener(
   },
   true
 );
-
-const SIM_ICON = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3"/><path d="M1.5 14h5M9.5 8h5M17.5 16h5"/></svg>`;
-const TV_ICON = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 17l6-6 4 4 8-8"/><path d="M17 7h4v4"/></svg>`;
 
 document.addEventListener("pointermove", (e) => {
   const card = (e.target as HTMLElement | null)?.closest<HTMLElement>(".gauge-card, .market-card, .hero-chart-card");
@@ -716,7 +813,7 @@ document.addEventListener("click", async (e) => {
   }
 
   const el = rawTarget.closest<HTMLElement>(
-    "[data-tab],[data-action],[data-win],[data-close-symbol],[data-auth-mode],[data-copy],[data-chart-symbol],[data-tv-symbol],[data-tv-interval],[data-tg-cb],[data-feed-filter],[data-news-filter],[data-open-url],[data-bt-days],[data-delete-alert],[data-edit-note],[data-set-lang],[data-fee-preset],[data-glossary-cat]"
+    "[data-tab],[data-subtab],[data-open-terminal],[data-quick-trade],[data-action],[data-win],[data-close-symbol],[data-auth-mode],[data-copy],[data-chart-symbol],[data-tv-symbol],[data-tv-interval],[data-tg-cb],[data-feed-filter],[data-news-filter],[data-open-url],[data-bt-days],[data-delete-alert],[data-edit-note],[data-set-lang],[data-fee-preset],[data-glossary-cat]"
   );
   if (!el) return;
 
@@ -853,6 +950,53 @@ document.addEventListener("click", async (e) => {
       return;
     }
 
+    const openTermSym = el.dataset.openTerminal;
+    if (openTermSym) {
+      state.tvSymbol = openTermSym;
+      state.termSubTab = "chart";
+      switchTab("terminal");
+      return;
+    }
+
+    const subtab = el.dataset.subtab;
+    if (subtab && state.app?.snapshot) {
+      const [group, sub] = subtab.split(":");
+      if (group === "dash" && (sub === "overview" || sub === "positions")) {
+        state.dashSubTab = sub;
+        renderActiveTab(state.app.snapshot, "enter");
+      } else if (group === "term" && (sub === "chart" || sub === "desk")) {
+        state.termSubTab = sub;
+        renderActiveTab(state.app.snapshot, "enter");
+        if (sub === "desk" && state.deskReports.length === 0 && !state.deskLoading) {
+          void loadDeskReports();
+        }
+      } else if (group === "research" && (sub === "news" || sub === "simulator" || sub === "glossary")) {
+        state.researchSubTab = sub;
+        renderActiveTab(state.app.snapshot, "enter");
+      }
+      return;
+    }
+
+    const quickTrade = el.dataset.quickTrade;
+    if (quickTrade) {
+      const [symbol, sideRaw] = quickTrade.split(":");
+      const side = sideRaw === "SHORT" ? "SHORT" : "LONG";
+      if (symbol) {
+        state.confirmModal = {
+          title: `${t("term.quickTrade")} · ${symbol}`,
+          body: `${side} ${symbol}`,
+          confirmLabel: side === "LONG" ? t("term.buyLong") : t("term.sellShort"),
+          danger: side === "SHORT",
+          onConfirm: async () => {
+            state.app = await backend.botAction("open-manual", { symbol, side });
+            showToast(t("dash.manualModal.opened", { side, symbol }));
+          },
+        };
+        syncModal();
+      }
+      return;
+    }
+
     const tvSym = el.dataset.tvSymbol;
     const tvInt = el.dataset.tvInterval;
     if (tvSym || tvInt) {
@@ -868,6 +1012,7 @@ document.addEventListener("click", async (e) => {
       if (badge) badge.textContent = resolveTvSymbol(state.tvSymbol).tvSymbol;
       const frame = document.getElementById("tvFrame") as HTMLIFrameElement | null;
       if (frame) frame.src = buildTradingViewUrl(state.tvSymbol, state.tvInterval);
+      if (state.app?.snapshot) patchTerminalInPlace(state.app.snapshot);
       return;
     }
 
@@ -903,11 +1048,15 @@ document.addEventListener("click", async (e) => {
     const tgCb = el.dataset.tgCb;
     if (tgCb) {
       if (tgCb === "positions" || tgCb === "pnl" || tgCb === "history") {
-        switchTab("positions");
-      } else if (tgCb === "markets") {
-        switchTab("tradingview");
+        navigateTo("positions");
+      } else if (tgCb === "markets" || tgCb === "chart") {
+        navigateTo("tradingview");
+      } else if (tgCb === "desk") {
+        navigateTo("desk");
+      } else if (tgCb === "news") {
+        navigateTo("news");
       } else if (tgCb === "desktop_key") {
-        switchTab("settings");
+        navigateTo("settings");
       } else if (tgCb === "status") {
         state.app = await backend.botAction("cycle");
         showToast(t("dash.toast.refreshed"));
@@ -959,6 +1108,17 @@ document.addEventListener("click", async (e) => {
     }
     if (action === "refreshDesk") {
       await loadDeskReports();
+      return;
+    }
+    if (action === "toggleTvFullscreen") {
+      state.tvFullscreen = !state.tvFullscreen;
+      const ws = document.getElementById("terminalWorkspace");
+      if (ws) ws.classList.toggle("is-fullscreen", state.tvFullscreen);
+      const btn = document.getElementById("tvFullscreenBtn");
+      if (btn) {
+        btn.innerHTML = state.tvFullscreen ? ICONS.collapse : ICONS.expand;
+        btn.title = state.tvFullscreen ? t("term.exitFullscreen") : t("term.fullscreen");
+      }
       return;
     }
     if (action === "checkUpdates") {
@@ -1099,6 +1259,24 @@ document.addEventListener("click", async (e) => {
         const noteEl = document.getElementById("alertNote") as HTMLInputElement | null;
         if (priceEl) priceEl.value = "";
         if (noteEl) noteEl.value = "";
+        showToast(t("alerts.added"));
+        renderAll(false);
+      } else if (action === "addTerminalAlert") {
+        const direction = (document.getElementById("termAlertDir") as HTMLSelectElement | null)?.value || "above";
+        const targetPrice = Number((document.getElementById("termAlertPrice") as HTMLInputElement | null)?.value);
+        if (!Number.isFinite(targetPrice) || targetPrice <= 0) {
+          showToast(t("alerts.invalidPrice"));
+          return;
+        }
+        state.app = await backend.botAction("alerts", {
+          op: "add",
+          symbol: state.tvSymbol,
+          direction,
+          targetPrice,
+          note: "",
+        });
+        const priceEl = document.getElementById("termAlertPrice") as HTMLInputElement | null;
+        if (priceEl) priceEl.value = "";
         showToast(t("alerts.added"));
         renderAll(false);
       } else if (action === "saveTradeNote" || action === "clearTradeNote") {

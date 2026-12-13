@@ -53,8 +53,9 @@
 
 ## Funcionalidades
 
-### 1. Terminal Windows Nativo em Rust + Tauri v2 (~4.5 MB)
-- **Interface Obsidian OLED, Temas, Atalhos & Dicionário:** Alterna entre os temas `OBSIDIAN`, `GRAPHITE` e `FROST`, muda instantaneamente entre **English** (por defeito) e **Português (PT-PT)**, usa o Modo Privacidade (tecla `H` ou ícone de olho para desfocar saldos), atalhos rápidos (`1`–`8` separadores, `M` ordem manual, `R` atualizar, `Esc`) e o separador interativo **Dicionário / Glossary** com todos os termos técnicos, leis de trading, métricas e as 11 estratégias do bot.
+### 1. Terminal Windows Nativo em Rust + Tauri v2 (~4.3 MB)
+- **5 Áreas de Trabalho & Terminal Pro Integrado (`v3.2.0`):** Barra lateral limpa com 5 áreas (**Visão Geral**, **Terminal**, **Análise & Guia**, **Telegram Bot**, **Definições**) e sub-separadores segmentados — **Visão Geral** junta-se a **Posições & Histórico**; o **Terminal** integra o gráfico **TradingView Pro** (`1m`–`1D`) com dock lateral em direto (Telemetria, Taxa real MEXC, Compra/Venda/Fecho rápido, sinal **Quant Desk**, Alerta rápido e barra inferior de posições abertas) + visão completa **Quant Desk (6)**; e **Análise & Guia** agrupa **Notícias Relevantes**, **Simulador & Backtest** e **Dicionário & Estratégias**.
+- **Interface Obsidian OLED, Temas & Atalhos:** Alterna entre os temas `OBSIDIAN`, `GRAPHITE` e `FROST`, muda instantaneamente entre **English** (por defeito) e **Português (PT-PT)**, usa o Modo Privacidade (tecla `H` ou ícone de olho para desfocar saldos) e atalhos rápidos (`1`–`5` áreas, `M` ordem manual, `R` atualizar, `Esc`).
 - **Isolamento de Contas & Segurança:** Cada utilizador tem conta própria (`scrypt` + token Bearer + base de dados SQLite isolada). **Criar Conta** aparece na primeira configuração do dispositivo; nos acessos seguintes entra com as tuas credenciais.
 - **Auto-Updater Verificado por SHA-256:** Verifica novas releases no GitHub, valida tamanho e checksum `SHA256SUMS.txt`, instala silenciosamente na tua pasta (`/D=<caminho>`) e reabre a app automaticamente.
 

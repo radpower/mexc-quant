@@ -17,7 +17,6 @@ import { t } from "../i18n.ts";
 import { state } from "../state.ts";
 import type {
   CloudSnapshot,
-  DeskReport,
   MarketCardSnapshot,
   OpenPositionWithMark,
 } from "../types.ts";
@@ -172,93 +171,6 @@ function buildLawsBannerHtml(snap: CloudSnapshot): string {
   return "";
 }
 
-function verdictMeta(v: DeskReport["verdict"]): { cls: string; label: string } {
-  if (v === "GO") return { cls: "badge badge-ok", label: "GO" };
-  if (v === "GO_SMALLER") return { cls: "badge badge-warn", label: "GO SMALLER" };
-  return { cls: "badge badge-bad", label: "NO-GO" };
-}
-
-function buildDeskCardInnerHtml(): string {
-  const updatedStr = state.deskUpdatedAt
-    ? new Date(state.deskUpdatedAt).toISOString().slice(11, 16) + " UTC"
-    : "";
-
-  let bodyHtml = `<div class="text-muted" style="font-size:12.5px;padding:10px 0;">${esc(t("dash.deskEmpty"))}</div>`;
-  if (state.deskLoading) {
-    bodyHtml = `<div class="candle-loading" style="min-height:110px;"><span class="spinner"></span> ${esc(t("dash.deskRefreshing"))}</div>`;
-  } else if (state.deskError) {
-    bodyHtml = `<div class="text-bad mono" style="font-size:12px;padding:10px 0;">${esc(state.deskError)}</div>`;
-  } else if (state.deskReports.length > 0) {
-    bodyHtml = `
-      <div class="desk-grid">
-        ${state.deskReports
-          .map((r) => {
-            const vm = verdictMeta(r.verdict);
-            const arrow = r.trendDir === "UP" ? "↑" : r.trendDir === "DOWN" ? "↓" : "→";
-            const bulls = r.bullPoints
-              .slice(0, 3)
-              .map((p) => `<li>${esc(p)}</li>`)
-              .join("");
-            const bears = r.bearPoints
-              .slice(0, 3)
-              .map((p) => `<li>${esc(p)}</li>`)
-              .join("");
-            return `
-              <div class="desk-item">
-                <div class="desk-item-head">
-                  <div style="display:flex;align-items:center;gap:7px;flex-wrap:wrap;">
-                    <span class="brand" style="font-weight:700;font-size:14px;">${esc(shortSym(r.symbol))}</span>
-                    <span class="badge mono">${arrow} ${esc(r.regime)} · ADX ${Math.round(r.adx)}</span>
-                  </div>
-                  <div style="display:flex;align-items:center;gap:6px;">
-                    <span class="mono text-muted" style="font-size:11px;">${esc(t("dash.deskConf", { pct: Math.round(r.confidence) }))}</span>
-                    <span class="${vm.cls}">${vm.label}</span>
-                  </div>
-                </div>
-                <div class="desk-levels mono">
-                  <span><b>${esc(t("dash.deskEntry"))}</b> ${fmtPrice(r.entry)}</span>
-                  <span class="text-bad"><b>${esc(t("dash.deskSl"))}</b> ${fmtPrice(r.stopLoss)}</span>
-                  <span class="text-ok"><b>${esc(t("dash.deskT1"))}</b> ${fmtPrice(r.target1)}</span>
-                  <span class="text-ok"><b>${esc(t("dash.deskT2"))}</b> ${fmtPrice(r.target2)}</span>
-                  <span><b>${esc(t("dash.deskRr"))}</b> ${r.rrRatio.toFixed(1)}x</span>
-                </div>
-                <div class="desk-debate">
-                  <div class="desk-side bull">
-                    <div class="desk-side-title text-ok">${esc(t("dash.deskBull"))}</div>
-                    <ul>${bulls || `<li class="text-faint">—</li>`}</ul>
-                  </div>
-                  <div class="desk-side bear">
-                    <div class="desk-side-title text-bad">${esc(t("dash.deskBear"))}</div>
-                    <ul>${bears || `<li class="text-faint">—</li>`}</ul>
-                  </div>
-                </div>
-                <div class="desk-judge text-muted">${esc(r.judgeNote)}</div>
-              </div>`;
-          })
-          .join("")}
-      </div>`;
-  }
-
-  return `
-    <div class="card-header" style="margin-bottom:10px;">
-      <div>
-        <div class="card-title">${esc(t("dash.deskTitle"))}</div>
-        <div class="text-muted" style="font-size:11.5px;margin-top:2px;">${esc(t("dash.deskSubtitle"))}${updatedStr ? ` · ${esc(updatedStr)}` : ""}</div>
-      </div>
-      <button class="btn btn-sm btn-primary" data-action="refreshDesk" ${state.deskLoading ? "disabled" : ""}>
-        ${state.deskLoading ? `<span class="spinner"></span> ${esc(t("dash.deskRefreshing"))}` : esc(t("dash.deskRefresh"))}
-      </button>
-    </div>
-    ${bodyHtml}
-  `;
-}
-
-export function patchDeskCard(): void {
-  const el = document.getElementById("liveDeskCard");
-  if (!el) return;
-  el.innerHTML = buildDeskCardInnerHtml();
-}
-
 function getSessionPillMeta(m: MarketCardSnapshot): { cls: string; text: string } {
   if (m.assetClass === "crypto") return { cls: "badge badge-ok", text: "24/7" };
   return m.sessionOpen
@@ -277,7 +189,10 @@ function buildMarketsHtml(snap: CloudSnapshot): string {
         <div class="card market-card" data-market-symbol="${esc(m.symbol)}" data-chart-symbol="${esc(m.symbol)}" title="${esc(t("dash.marketTip"))}">
           <div class="market-head">
             <span class="brand market-sym">${esc(shortSym(m.symbol))}</span>
-            <span id="liveSession-${esc(m.symbol)}" class="${badge.cls}">${badge.text}</span>
+            <div style="display:flex;align-items:center;gap:5px;">
+              <button class="market-tv-btn mono" data-open-terminal="${esc(m.symbol)}" title="${esc(t("term.openChart"))}">TV ↗</button>
+              <span id="liveSession-${esc(m.symbol)}" class="${badge.cls}">${badge.text}</span>
+            </div>
           </div>
           <div id="livePrice-${esc(m.symbol)}" class="mono market-price">${fmtPrice(m.lastPrice)}</div>
           <div id="liveRegime-${esc(m.symbol)}" class="market-regime-row">${buildRegimePillHtml(snap, m.symbol)}</div>
@@ -368,10 +283,6 @@ export function renderDashboardHtml(snap: CloudSnapshot, cloudErr: string): stri
 
     <div id="liveMarketsGrid" class="grid-markets">
       ${buildMarketsHtml(snap)}
-    </div>
-
-    <div id="liveDeskCard" class="card" style="margin-bottom:14px;">
-      ${buildDeskCardInnerHtml()}
     </div>
 
     <div class="card activity-card">
