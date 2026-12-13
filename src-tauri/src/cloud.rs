@@ -142,12 +142,20 @@ impl CloudClient {
         token: &str,
         symbol: &str,
         limit: u32,
+        timeframe: Option<&str>,
     ) -> Result<Value, CloudRequestError> {
         let url = format!("{}/api/v1/candles", Self::clean_url(server_url));
+        let mut params: Vec<(&str, String)> = vec![
+            ("symbol", symbol.to_string()),
+            ("limit", limit.to_string()),
+        ];
+        if let Some(tf) = timeframe.map(str::trim).filter(|s| !s.is_empty()) {
+            params.push(("timeframe", tf.to_string()));
+        }
         let res = self
             .http
             .get(&url)
-            .query(&[("symbol", symbol.to_string()), ("limit", limit.to_string())])
+            .query(&params)
             .bearer_auth(token)
             .send()
             .await

@@ -332,6 +332,98 @@ function buildBacktestCardHtml(snap: CloudSnapshot): string {
   `;
 }
 
+function buildCompareCardHtml(snap: CloudSnapshot): string {
+  const days = state.compareDays;
+  let bodyHtml = `<div class="candle-loading text-muted" style="min-height:110px;">${esc(t("cmp.idle"))}</div>`;
+  if (state.compareLoading) {
+    bodyHtml = `<div class="candle-loading" style="min-height:110px;"><span class="spinner"></span> ${esc(t("cmp.running"))}</div>`;
+  } else if (state.compareError) {
+    bodyHtml = `<div class="candle-loading text-bad" style="min-height:110px;">${esc(state.compareError)}</div>`;
+  } else if (state.compareResult) {
+    const res = state.compareResult;
+    const rowsHtml = res.rows
+      .map((row, idx) => {
+        const isTop = idx === 0;
+        const isCurrent = row.strategyName === snap.config.strategyName;
+        const rankBadge = `<span class="badge ${isTop ? "badge-ok" : ""} mono">#${idx + 1}</span>`;
+        const applyBtn = isCurrent
+          ? `<span class="badge badge-ok">${esc(t("common.apply"))} ✓</span>`
+          : `<button class="btn btn-sm btn-primary" data-apply-strategy="${esc(row.strategyName)}">${esc(t("cmp.apply"))}</button>`;
+        return `
+          <tr>
+            <td>${rankBadge}</td>
+            <td>
+              <div class="mono" style="font-weight:600;">${esc(row.strategyName)}</div>
+              <div class="text-faint" style="font-size:10.5px;max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${esc(row.description)}">${esc(row.description)}</div>
+            </td>
+            <td class="mono text-muted">${esc(row.timeframe)}</td>
+            <td class="mono ${row.netReturnPct >= 0 ? "text-ok" : "text-bad"}" style="font-weight:600;">${fmtPct(row.netReturnPct)}</td>
+            <td class="mono text-warn">-${row.maxDrawdownPct.toFixed(1)}%</td>
+            <td class="mono ${row.profitFactor >= 1.2 ? "text-ok" : ""}">${row.profitFactor.toFixed(2)}</td>
+            <td class="mono">${row.sharpeRatio.toFixed(2)}</td>
+            <td class="mono ${row.sortinoRatio >= 1.2 ? "text-ok" : ""}">${row.sortinoRatio.toFixed(2)}</td>
+            <td class="mono ${row.expectancyR >= 0 ? "text-ok" : "text-bad"}">${row.expectancyR >= 0 ? "+" : ""}${row.expectancyR.toFixed(2)}R</td>
+            <td class="mono">${row.tradeCount}</td>
+            <td>${applyBtn}</td>
+          </tr>`;
+      })
+      .join("");
+
+    bodyHtml = `
+      <div class="text-muted mono" style="font-size:11px;margin-bottom:8px;">
+        ${esc(t("cmp.meta", { count: res.symbols.length, days: res.days }))} · ${res.symbols.map(shortSym).join(", ")}
+      </div>
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>${esc(t("cmp.rank"))}</th>
+              <th>${esc(t("cmp.strategy"))}</th>
+              <th>${esc(t("cmp.tf"))}</th>
+              <th>${esc(t("cmp.ret"))}</th>
+              <th>${esc(t("cmp.dd"))}</th>
+              <th>${esc(t("cmp.pf"))}</th>
+              <th>${esc(t("cmp.sharpe"))}</th>
+              <th>${esc(t("cmp.sortino"))}</th>
+              <th>${esc(t("cmp.expR"))}</th>
+              <th>${esc(t("cmp.trades"))}</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody>${rowsHtml}</tbody>
+        </table>
+      </div>`;
+  }
+
+  return `
+    <div class="card" id="compareStrategiesCard" style="margin-top:14px;">
+      <div class="card-header" style="margin-bottom:10px;">
+        <div>
+          <div class="card-title">${esc(t("cmp.title"))}</div>
+          <div class="text-muted" style="font-size:12px;margin-top:2px;">${esc(t("cmp.desc"))}</div>
+        </div>
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+          <div class="feed-filters">
+            <button type="button" class="filter-chip ${days === 30 ? "active" : ""}" data-compare-days="30">30D</button>
+            <button type="button" class="filter-chip ${days === 90 ? "active" : ""}" data-compare-days="90">90D</button>
+          </div>
+          <button class="btn btn-primary btn-sm" data-action="runCompareStrategies" ${state.compareLoading ? "disabled" : ""}>
+            ${state.compareLoading ? `<span class="spinner"></span> ${esc(t("cmp.running"))}` : esc(t("cmp.run"))}
+          </button>
+        </div>
+      </div>
+      ${bodyHtml}
+    </div>`;
+}
+
+export function patchCompareCard(snap: CloudSnapshot): void {
+  const card = document.getElementById("compareStrategiesCard");
+  if (!card) return;
+  const tmp = document.createElement("div");
+  tmp.innerHTML = buildCompareCardHtml(snap);
+  if (tmp.firstElementChild) card.replaceWith(tmp.firstElementChild);
+}
+
 export function renderSimulatorHtml(snap: CloudSnapshot): string {
   const risk = Math.min(3, Math.max(0.2, snap.config.risk.riskPerTradePct));
   const lev = Math.min(5, Math.max(1, snap.config.risk.maxLeverage));
@@ -363,7 +455,8 @@ export function renderSimulatorHtml(snap: CloudSnapshot): string {
         <div id="simStats" class="sim-stats"></div>
       </div>
     </div>
-    ${buildBacktestCardHtml(snap)}`;
+    ${buildBacktestCardHtml(snap)}
+    ${buildCompareCardHtml(snap)}`;
 }
 
 export function patchSimulator(snap: CloudSnapshot): boolean {

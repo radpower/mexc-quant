@@ -963,7 +963,101 @@ export const meanReversionRsiStrategy: Strategy = {
   },
 };
 
+/**
+ * Strategy 12: Auto Regime Router ("auto_regime_router")
+ * - Strictly causal routing across trending / ranging / high-volatility regimes:
+ *   - HIGH_VOL (ATR > 2.4 * 50-bar ATR mean) -> stand aside (null)
+ *   - TRENDING (ADX >= 22) -> forwards causal trend_atr_breakout signal
+ *   - RANGING (ADX < 19) -> causal RSI(14) mean-reversion (<=28 LONG / >=72 SHORT)
+ */
+export const autoRegimeRouterStrategy: Strategy = {
+  name: "auto_regime_router",
+  description: "Auto-router causal de regime: Trend Breakout (ADX>=22), Mean-Reversion RSI (ADX<19), pausa em Alta Volatilidade",
+  minBarsRequired: 220,
+  timeframe: "Min60",
+  generateSignals(symbol: string, candles: Candle[], risk: RiskConfig): Array<Signal | null> {
+    const n = candles.length;
+    const out: Array<Signal | null> = new Array(n).fill(null);
+    if (n < this.minBarsRequired) return out;
+
+    const closes = candles.map((c) => c.close);
+    const trendSignals = trendAtrBreakoutStrategy.generateSignals(symbol, candles, risk);
+    const adx14 = adx(candles, 14);
+    const atr14 = atr(candles, 14);
+    const atrSma50 = validSma(atr14, 50);
+    const r14 = rsi(closes, 14);
+
+    for (let i = this.minBarsRequired; i < n; i++) {
+      const c = candles[i]!;
+      if (!isEntrySessionAllowed(symbol, c.timestamp + ONE_HOUR_MS, risk.tradfiWeekendFilter)) continue;
+
+      const adxVal = adx14[i];
+      const a = atr14[i];
+      const aMean = atrSma50[i];
+      const rv = r14[i];
+      if (
+        adxVal === null || adxVal === undefined || !Number.isFinite(adxVal) ||
+        a === null || a === undefined || a <= 0 ||
+        aMean === null || aMean === undefined || aMean <= 0 ||
+        rv === null || rv === undefined || !Number.isFinite(rv)
+      ) {
+        continue;
+      }
+
+      if (a > 2.4 * aMean) {
+        continue; // HIGH_VOL protection
+      }
+
+      if (adxVal >= 22) {
+        const ts = trendSignals[i];
+        if (ts) {
+          out[i] = {
+            ...ts,
+            strategy: this.name,
+            reason: `[AUTO:TRENDING] ${ts.reason}`,
+          };
+        }
+      } else if (adxVal < 19) {
+        const slDist = 1.5 * a;
+        const tpDist = 2.4 * a;
+        if (rv <= 28) {
+          out[i] = {
+            symbol,
+            side: "LONG",
+            strategy: this.name,
+            reason: `[AUTO:RANGING] RSI=${rv.toFixed(1)}, ADX=${adxVal.toFixed(1)}`,
+            signalPrice: c.close,
+            slDistance: slDist,
+            tpDistance: tpDist,
+            stopLoss: c.close - slDist,
+            takeProfit: c.close + tpDist,
+            atr: a,
+            timestamp: c.timestamp,
+          };
+        } else if (rv >= 72) {
+          out[i] = {
+            symbol,
+            side: "SHORT",
+            strategy: this.name,
+            reason: `[AUTO:RANGING] RSI=${rv.toFixed(1)}, ADX=${adxVal.toFixed(1)}`,
+            signalPrice: c.close,
+            slDistance: slDist,
+            tpDistance: tpDist,
+            stopLoss: c.close + slDist,
+            takeProfit: c.close - tpDist,
+            atr: a,
+            timestamp: c.timestamp,
+          };
+        }
+      }
+    }
+
+    return out;
+  },
+};
+
 export const STRATEGIES: Record<string, Strategy> = {
+  auto_regime_router: autoRegimeRouterStrategy,
   crypto_vol_trend: cryptoVolTrendStrategy,
   dual_momentum: dualMomentumStrategy,
   mean_reversion_rsi: meanReversionRsiStrategy,
@@ -989,18 +1083,21 @@ export function getStrategy(name: string): Strategy {
   return strat;
 }
 
+export const PRIMARY_STRATEGIES: Strategy[] = [
+  autoRegimeRouterStrategy,
+  scalp1mActiveStrategy,
+  scalp5mMomentumStrategy,
+  intraday15mMomentumStrategy,
+  trendAtrBreakoutStrategy,
+  trendPullbackStrategy,
+  donchianTrendWideStrategy,
+  ctaTrailingTrendStrategy,
+  turtle4hTrendStrategy,
+  cryptoVolTrendStrategy,
+  dualMomentumStrategy,
+  meanReversionRsiStrategy,
+];
+
 export function listPrimaryStrategies(): Strategy[] {
-  return [
-    scalp1mActiveStrategy,
-    scalp5mMomentumStrategy,
-    intraday15mMomentumStrategy,
-    trendAtrBreakoutStrategy,
-    trendPullbackStrategy,
-    donchianTrendWideStrategy,
-    ctaTrailingTrendStrategy,
-    turtle4hTrendStrategy,
-    cryptoVolTrendStrategy,
-    dualMomentumStrategy,
-    meanReversionRsiStrategy,
-  ];
+  return [...PRIMARY_STRATEGIES];
 }

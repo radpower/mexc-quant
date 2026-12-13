@@ -30,6 +30,11 @@ export const DEFAULT_RISK_CONFIG = {
   coolOffMinutes: 45,
   symbolCooldownMinutes: 15,
   sizingMode: "fixed" as "fixed" | "vol_scaled" | "quarter_kelly",
+  macroBlackoutGuard: true,
+  macroBlackoutMinutes: 30,
+  orderExecutionMode: "taker_market" as "taker_market" | "maker_post_only",
+  liveMaxOrderUsdt: 50,
+  dailyReportEnabled: true,
 };
 
 const TRADFI_PREFIXES = ["XAU", "XAG", "NAS100", "SPX500", "US30", "UK100", "OIL", "EUR", "GBP", "JPY"];
@@ -138,6 +143,18 @@ export function loadConfig(envFilePath = ".env"): BotConfig {
       coolOffMinutes: DEFAULT_RISK_CONFIG.coolOffMinutes,
       symbolCooldownMinutes: DEFAULT_RISK_CONFIG.symbolCooldownMinutes,
       sizingMode: DEFAULT_RISK_CONFIG.sizingMode,
+      macroBlackoutGuard: bool(get("MACRO_BLACKOUT_GUARD"), DEFAULT_RISK_CONFIG.macroBlackoutGuard),
+      macroBlackoutMinutes: Math.max(
+        5,
+        Math.floor(num(get("MACRO_BLACKOUT_MINUTES"), DEFAULT_RISK_CONFIG.macroBlackoutMinutes))
+      ),
+      orderExecutionMode:
+        get("ORDER_EXECUTION_MODE") === "maker_post_only" ? "maker_post_only" : "taker_market",
+      liveMaxOrderUsdt: Math.max(
+        5,
+        num(get("LIVE_MAX_ORDER_USDT"), DEFAULT_RISK_CONFIG.liveMaxOrderUsdt)
+      ),
+      dailyReportEnabled: bool(get("DAILY_REPORT_ENABLED"), DEFAULT_RISK_CONFIG.dailyReportEnabled),
     },
     telegramBotToken: get("TELEGRAM_BOT_TOKEN") || "",
     telegramChatId: get("TELEGRAM_CHAT_ID") || "",

@@ -362,6 +362,38 @@ const ENTRIES: GlossaryEntry[] = [
     },
   },
   {
+    id: "maker-post-only",
+    cat: "basics",
+    en: {
+      term: "Maker Post-Only (0.00% Fee)",
+      tag: "Execution Mode",
+      summary:
+        "Simulates/submits passive limit orders that add liquidity to the order book (0.00% MEXC fee & 0% slippage on normal entries, T1 partials, and T2 TPs; stops & emergencies still pay taker fee).",
+    },
+    pt: {
+      term: "Maker Post-Only (0.00% Taxa)",
+      tag: "Modo de Execução",
+      summary:
+        "Executa ordens limite passivas no livro (0.00% comissão MEXC e 0% slippage em entradas, parciais T1 e TPs; Stop Loss e Kill-Switch continuam a pagar taxa taker).",
+    },
+  },
+  {
+    id: "macro-blackout-guard",
+    cat: "risk",
+    en: {
+      term: "Macro Blackout Guard (FOMC/CPI/NFP)",
+      tag: "Event Risk",
+      summary:
+        "Automatically pauses new entries ±30 minutes (configurable) around high-impact US macro releases (FOMC, CPI, PPI, NFP, PCE) to avoid violent news spikes and wide spreads.",
+    },
+    pt: {
+      term: "Proteção Blackout Macro (FOMC/CPI/NFP)",
+      tag: "Risco de Evento",
+      summary:
+        "Suspende novas entradas ±30 minutos (configurável) antes e depois de dados macro de alto impacto dos EUA (FOMC, CPI, PPI, NFP, PCE) para evitar picos e spreads extremos.",
+    },
+  },
+  {
     id: "sizing-modes",
     cat: "risk",
     en: {
@@ -912,6 +944,36 @@ const ENTRIES: GlossaryEntry[] = [
         risk: "Médio",
         logic: "Compra sobrevenda extrema / vende sobrecompra no RSI apenas com ADX < 20. SL 1.5 ATR · TP 1.6R.",
         avoid: "Tendências fortes (ADX ≥ 20) — desativa automaticamente durante breakouts.",
+      },
+    },
+  },
+  {
+    id: "strat-auto_regime_router",
+    cat: "strategies",
+    en: {
+      term: "auto_regime_router",
+      tag: "Strategy · 1h Meta",
+      summary:
+        "Adaptive 1h router that switches between trend breakout (ADX ≥ 22), RSI mean reversion (ADX < 19), and flat protection in extreme volatility spikes (ATR > 2.4× SMA50).",
+      meta: {
+        tf: "1h (Min60)",
+        regime: "ALL REGIMES",
+        risk: "Medium",
+        logic: "Routes TRENDING bars to trend_atr_breakout, RANGING bars to RSI<=28 / >=72 (SL 1.5 ATR, TP 2.4 ATR), and halts new entries during HIGH_VOL.",
+        avoid: "Transitional ADX 19–22 chop zones where no clear regime dominates (automatically stays flat).",
+      },
+    },
+    pt: {
+      term: "auto_regime_router",
+      tag: "Estratégia · 1h Meta",
+      summary:
+        "Roteador adaptativo de 1h que alterna entre breakout de tendência (ADX ≥ 22), reversão RSI (ADX < 19) e proteção total em choques de volatilidade (ATR > 2.4× SMA50).",
+      meta: {
+        tf: "1h (Min60)",
+        regime: "TODOS OS REGIMES",
+        risk: "Médio",
+        logic: "Encaminha barras TRENDING para trend_atr_breakout, RANGING para RSI<=28 / >=72 (SL 1.5 ATR, TP 2.4 ATR) e bloqueia novas entradas em HIGH_VOL.",
+        avoid: "Zonas de transição ADX 19–22 sem regime definido (fica automaticamente fora).",
       },
     },
   },

@@ -259,6 +259,7 @@ async fn bot_action(
         "cycle" => "/api/v1/cycle",
         "close-position" => "/api/v1/close-position",
         "open-manual" => "/api/v1/open-manual",
+        "update-sl-tp" => "/api/v1/update-sl-tp",
         "settings" => "/api/v1/settings",
         "alerts" => "/api/v1/alerts",
         "trade-note" => "/api/v1/trade-note",
@@ -466,6 +467,7 @@ async fn bot_get_candles(
     shared: State<'_, SharedState>,
     symbol: String,
     limit: Option<u32>,
+    timeframe: Option<String>,
 ) -> Result<Value, String> {
     let (server_url, token) = {
         let rt = shared.runtime.lock().await;
@@ -477,7 +479,13 @@ async fn bot_get_candles(
     };
     shared
         .cloud
-        .fetch_candles(&server_url, &token, &symbol, limit.unwrap_or(120).clamp(10, 1000))
+        .fetch_candles(
+            &server_url,
+            &token,
+            &symbol,
+            limit.unwrap_or(120).clamp(10, 1000),
+            timeframe.as_deref(),
+        )
         .await
         .map_err(|e| match e {
             CloudRequestError::Unauthorized(m) | CloudRequestError::Domain(m) | CloudRequestError::Other(m) => m,
@@ -575,6 +583,62 @@ async fn bot_run_backtest(
                 "days": days,
             })),
         )
+        .await
+        .map_err(|e| match e {
+            CloudRequestError::Unauthorized(m) | CloudRequestError::Domain(m) | CloudRequestError::Other(m) => m,
+        })
+}
+
+#[tauri::command]
+async fn bot_compare_strategies(
+    shared: State<'_, SharedState>,
+    days: Option<u32>,
+) -> Result<Value, String> {
+    let (server_url, token) = {
+        let rt = shared.runtime.lock().await;
+        let t = rt
+            .active_token
+            .clone()
+            .ok_or_else(|| "Session not authenticated.".to_string())?;
+        (rt.session.server_url.clone(), t)
+    };
+    shared
+        .cloud
+        .post_action(
+            &server_url,
+            &token,
+            "/api/v1/backtest-compare",
+            Some(serde_json::json!({
+                "days": days.unwrap_or(30),
+            })),
+        )
+        .await
+        .map_err(|e| match e {
+            CloudRequestError::Unauthorized(m) | CloudRequestError::Domain(m) | CloudRequestError::Other(m) => m,
+        })
+}
+
+#[tauri::command]
+async fn bot_get_macro(
+    shared: State<'_, SharedState>,
+    refresh: Option<bool>,
+) -> Result<Value, String> {
+    let (server_url, token) = {
+        let rt = shared.runtime.lock().await;
+        let t = rt
+            .active_token
+            .clone()
+            .ok_or_else(|| "Session not authenticated.".to_string())?;
+        (rt.session.server_url.clone(), t)
+    };
+    let endpoint = if refresh.unwrap_or(false) {
+        "/api/v1/macro?refresh=1"
+    } else {
+        "/api/v1/macro"
+    };
+    shared
+        .cloud
+        .get_json(&server_url, &token, endpoint)
         .await
         .map_err(|e| match e {
             CloudRequestError::Unauthorized(m) | CloudRequestError::Domain(m) | CloudRequestError::Other(m) => m,
@@ -794,7 +858,9 @@ pub fn run() {
             bot_get_candles,
             bot_get_news,
             bot_get_desk,
+            bot_get_macro,
             bot_run_backtest,
+            bot_compare_strategies,
             bot_preflight_live,
             notify_native,
             open_external_url

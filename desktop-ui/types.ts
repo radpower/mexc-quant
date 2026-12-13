@@ -133,6 +133,11 @@ export interface CloudSnapshot {
       coolOffMinutes?: number;
       symbolCooldownMinutes?: number;
       sizingMode?: "fixed" | "vol_scaled" | "quarter_kelly";
+      macroBlackoutGuard?: boolean;
+      macroBlackoutMinutes?: number;
+      orderExecutionMode?: "taker_market" | "maker_post_only";
+      liveMaxOrderUsdt?: number;
+      dailyReportEnabled?: boolean;
     };
   };
   stats: PaperStats;
@@ -162,6 +167,49 @@ export interface CloudSnapshot {
     reasons: string[];
     at: number;
   } | null;
+  macroStatus?: MacroStatus | null;
+}
+
+export interface MacroEvent {
+  id: string;
+  title: string;
+  country: "US" | string;
+  impact: "HIGH" | "MEDIUM";
+  timestamp: number;
+  source: "schedule" | "live";
+}
+
+export interface MacroStatus {
+  inBlackout: boolean;
+  blackoutReason: string;
+  guardMinutes: number;
+  activeEvent: MacroEvent | null;
+  nextEvent: MacroEvent | null;
+  minutesToNext: number | null;
+  upcoming: MacroEvent[];
+  updatedAt: number;
+}
+
+export interface StrategyCompareRow {
+  strategyName: string;
+  timeframe: string;
+  description: string;
+  netReturnPct: number;
+  winRatePct: number;
+  profitFactor: number;
+  sharpeRatio: number;
+  sortinoRatio: number;
+  maxDrawdownPct: number;
+  tradeCount: number;
+  expectancyR: number;
+}
+
+export interface StrategyCompareResponse {
+  ok: boolean;
+  days: number;
+  symbols: string[];
+  rows: StrategyCompareRow[];
+  generatedAt: number;
 }
 
 export interface DeskReport {

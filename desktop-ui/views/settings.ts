@@ -49,6 +49,14 @@ export function applyFeePresetUi(
   }
 }
 
+export function applyExecModeUi(mode: "taker_market" | "maker_post_only"): void {
+  const inp = document.getElementById("cfgExecMode") as HTMLInputElement | null;
+  if (inp) inp.value = mode;
+  document.querySelectorAll<HTMLElement>("[data-exec-mode]").forEach((b) => {
+    b.classList.toggle("active", b.dataset.execMode === mode);
+  });
+}
+
 const SETTINGS_SYMBOLS = ["BTC_USDT", "ETH_USDT", "SOL_USDT", "XAU_USDT", "NAS100_USDT", "SPX500_USDT"] as const;
 
 function buildPreflightSectionHtml(): string {
@@ -107,6 +115,11 @@ export function renderSettingsHtml(snap: CloudSnapshot): string {
   const coolOffMin = config.risk.coolOffMinutes ?? 45;
   const symCooldownMin = config.risk.symbolCooldownMinutes ?? 15;
   const maxCluster = config.risk.maxPositionsPerCluster ?? 1;
+  const execMode = config.risk.orderExecutionMode ?? "taker_market";
+  const liveCap = config.risk.liveMaxOrderUsdt ?? 50;
+  const macroGuard = config.risk.macroBlackoutGuard ?? true;
+  const macroMin = config.risk.macroBlackoutMinutes ?? 30;
+  const dailyReport = config.risk.dailyReportEnabled ?? true;
   const levWarn = buildLevWarnHtml(config.risk.maxLeverage);
 
   const contractEntries = Object.entries(snap.contractFees ?? {});
@@ -206,6 +219,24 @@ export function renderSettingsHtml(snap: CloudSnapshot): string {
             </label>
           </div>
         </div>
+        <div class="field-row">
+          <div class="field">
+            <label for="cfgMacroMin">${esc(t("set.macroMin"))}</label>
+            <input id="cfgMacroMin" type="number" min="5" max="120" step="5" class="input mono" value="${macroMin}" />
+          </div>
+          <div class="field">
+            <label for="cfgLiveCap">${esc(t("set.liveCap"))}</label>
+            <input id="cfgLiveCap" type="number" min="10" max="5000" step="10" class="input mono" value="${liveCap}" />
+          </div>
+        </div>
+        <label class="check-row">
+          <input id="cfgMacroGuard" type="checkbox" ${macroGuard ? "checked" : ""} />
+          <span>${esc(t("set.macroGuard"))}</span>
+        </label>
+        <label class="check-row">
+          <input id="cfgDailyReport" type="checkbox" ${dailyReport ? "checked" : ""} />
+          <span>${esc(t("set.dailyReport"))}</span>
+        </label>
         <div class="field">
           <label>${esc(t("set.activeAssets"))}</label>
           <div style="display:flex;gap:8px;flex-wrap:wrap;">${symChecks}</div>
@@ -223,6 +254,14 @@ export function renderSettingsHtml(snap: CloudSnapshot): string {
         <div class="card-header">
           <div class="card-title">${esc(t("set.costsTitle"))}</div>
           <span id="settingsVersionBadge" class="badge mono">v${esc(ver)}</span>
+        </div>
+        <div class="field" style="margin-bottom:10px;">
+          <label>${esc(t("set.execModeLabel"))}</label>
+          <input id="cfgExecMode" type="hidden" value="${esc(execMode)}" />
+          <div class="feed-filters">
+            <button type="button" class="filter-chip ${execMode === "taker_market" ? "active" : ""}" data-exec-mode="taker_market">${esc(t("set.exec.taker_market"))}</button>
+            <button type="button" class="filter-chip ${execMode === "maker_post_only" ? "active" : ""}" data-exec-mode="maker_post_only">${esc(t("set.exec.maker_post_only"))}</button>
+          </div>
         </div>
         <div class="field" style="margin-bottom:10px;">
           <label>${esc(t("set.feePresetLabel"))}</label>
@@ -374,6 +413,12 @@ export function collectSettingsPatch(): {
         lossStreakCoolOff: checked("cfgLossCoolOff"),
         coolOffMinutes: Math.min(240, Math.max(5, Math.floor(numVal("cfgCoolOffMin", 45)))),
         symbolCooldownMinutes: Math.min(180, Math.max(0, Math.floor(numVal("cfgSymCooldownMin", 15)))),
+        orderExecutionMode:
+          (val("cfgExecMode") as "taker_market" | "maker_post_only") || "taker_market",
+        liveMaxOrderUsdt: Math.min(5000, Math.max(10, numVal("cfgLiveCap", 50))),
+        macroBlackoutGuard: checked("cfgMacroGuard"),
+        macroBlackoutMinutes: Math.min(120, Math.max(5, Math.floor(numVal("cfgMacroMin", 30)))),
+        dailyReportEnabled: checked("cfgDailyReport"),
       },
     },
   };

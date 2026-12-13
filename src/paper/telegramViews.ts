@@ -79,25 +79,30 @@ export function buildMainKeyboard(
       { text: "🧠 Quant Desk", callback_data: "desk" },
     ],
     [
+      { text: "📊 Relatório PNG", callback_data: "report" },
       { text: "📰 Notícias", callback_data: "news" },
       { text: "⚙️ Estratégia", callback_data: "strategy" },
-      { text: "🛡️ Risco", callback_data: "risk" },
     ],
     [
+      { text: "🛡️ Risco", callback_data: "risk" },
       { text: "⚡ Trade", callback_data: "trade_menu" },
       { text: "📜 Histórico", callback_data: "history" },
-      { text: "📎 CSV", callback_data: "export" },
     ],
   ];
 
   if (ctx.includeDesktopKeyButton) {
     rows.push([
+      { text: "📎 CSV", callback_data: "export" },
       { text: "🖥️ App PC", callback_data: "desktop_key" },
+      toggleBtn,
+    ]);
+    rows.push([{ text: "🚨 Emergência", callback_data: "kill_ask" }]);
+  } else {
+    rows.push([
+      { text: "📎 CSV", callback_data: "export" },
       toggleBtn,
       { text: "🚨 Emergência", callback_data: "kill_ask" },
     ]);
-  } else {
-    rows.push([toggleBtn, { text: "🚨 Emergência", callback_data: "kill_ask" }]);
   }
 
   return rows;
@@ -211,6 +216,10 @@ export function buildPositionsView(ctx: TelegramProfileViewContext): TelegramVie
       callback_data: `close_pos:${p.symbol}`,
     },
     {
+      text: `🛡️ SL→BE ${shortSym(p.symbol)}`,
+      callback_data: `be_pos:${p.symbol}`,
+    },
+    {
       text: `📈 Gráfico ${shortSym(p.symbol)}`,
       callback_data: `chart:${p.symbol}`,
     },
@@ -276,7 +285,10 @@ export function buildHistoryView(ctx: TelegramProfileViewContext): TelegramView 
 export function buildChartMenuView(ctx: TelegramProfileViewContext): TelegramView {
   const labelSuffix = ctx.profileLabel ? ` · ${escapeHtml(ctx.profileLabel)}` : "";
   const keyboard: InlineKeyboard = [
-    [{ text: "📊 Curva de Equity (PNG)", callback_data: "chart:equity" }],
+    [
+      { text: "📊 Curva de Equity (PNG)", callback_data: "chart:equity" },
+      { text: "📊 Relatório PNG", callback_data: "report" },
+    ],
   ];
 
   const symButtons = ctx.symbols.map((sym) => ({

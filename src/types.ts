@@ -133,6 +133,45 @@ export interface RiskConfig {
   coolOffMinutes?: number;
   symbolCooldownMinutes?: number;
   sizingMode?: "fixed" | "vol_scaled" | "quarter_kelly";
+  macroBlackoutGuard?: boolean;
+  macroBlackoutMinutes?: number;
+  orderExecutionMode?: "taker_market" | "maker_post_only";
+  liveMaxOrderUsdt?: number;
+  dailyReportEnabled?: boolean;
+}
+
+export interface MacroEvent {
+  id: string;
+  title: string;
+  country: "US";
+  impact: "HIGH" | "MEDIUM";
+  timestamp: number;
+  source: "schedule" | "live";
+}
+
+export interface MacroStatus {
+  inBlackout: boolean;
+  blackoutReason: string;
+  guardMinutes: number;
+  activeEvent: MacroEvent | null;
+  nextEvent: MacroEvent | null;
+  minutesToNext: number | null;
+  upcoming: MacroEvent[];
+  updatedAt: number;
+}
+
+export interface StrategyCompareRow {
+  strategyName: string;
+  timeframe: string;
+  description: string;
+  netReturnPct: number;
+  winRatePct: number;
+  profitFactor: number;
+  sharpeRatio: number;
+  sortinoRatio: number;
+  maxDrawdownPct: number;
+  tradeCount: number;
+  expectancyR: number;
 }
 
 export type MarketRegime = "TRENDING" | "RANGING" | "HIGH_VOL";

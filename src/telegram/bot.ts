@@ -45,6 +45,11 @@ export interface TelegramCommandHandlers {
   onRisk?: (chatId: string) => Promise<TelegramView> | TelegramView;
   /** Optional: quick manual trade menu */
   onTradeMenu?: (chatId: string) => Promise<TelegramView> | TelegramView;
+  /** Optional: visual executive performance report PNG or fallback view */
+  onReport?: (
+    chatId: string,
+    period?: "daily" | "weekly"
+  ) => Promise<TelegramPhotoResponse | TelegramView> | TelegramPhotoResponse | TelegramView;
   /** Optional: custom authorization check for multi-profile mode */
   isAuthorized?: (chatId: string) => boolean;
   /** Optional: handles `/link <CODE>` from any user (including already-linked accounts) */
@@ -172,6 +177,7 @@ export class TelegramController {
             { command: "menu", description: "Abrir painel principal" },
             { command: "status", description: "Estado e saldo da conta" },
             { command: "chart", description: "Gráfico de equity ou velas" },
+            { command: "report", description: "Relatório visual de performance (PNG)" },
             { command: "desk", description: "Quant Desk — análise Bull vs Bear" },
             { command: "positions", description: "Posições abertas e fecho rápido" },
             { command: "markets", description: "Preços e sessões" },
@@ -490,6 +496,21 @@ export class TelegramController {
     }
   }
 
+  private async deliverPhotoOrView(
+    chatId: string,
+    messageId: number | null,
+    res: TelegramPhotoResponse | TelegramView,
+    isPhotoMsg = false
+  ): Promise<void> {
+    if (isPhotoResponse(res)) {
+      await this.sendPhotoTo(chatId, res.png, res.caption, res.keyboard);
+    } else if (messageId !== null) {
+      await this.deliverView(chatId, messageId, res, isPhotoMsg);
+    } else {
+      await this.sendMessageTo(chatId, res.text, res.keyboard);
+    }
+  }
+
   private async handleCallback(
     chatId: string,
     callbackId: string,
@@ -503,14 +524,24 @@ export class TelegramController {
       if (h.onChart) {
         await this.answerCallback(callbackId, target ? `A gerar ${target}...` : undefined);
         const res = await h.onChart(chatId, target || undefined);
-        if (isPhotoResponse(res)) {
-          await this.sendPhotoTo(chatId, res.png, res.caption, res.keyboard);
-        } else {
-          await this.deliverView(chatId, messageId, res, isPhotoMsg);
-        }
+        await this.deliverPhotoOrView(chatId, messageId, res, isPhotoMsg);
       } else {
         await this.answerCallback(callbackId);
         await this.deliverView(chatId, messageId, h.onStatus(chatId), isPhotoMsg);
+      }
+      return;
+    }
+
+    if (action === "report" || action === "report:daily" || action === "report:weekly") {
+      const period =
+        action === "report:daily" ? "daily" : action === "report:weekly" ? "weekly" : undefined;
+      if (h.onReport) {
+        await this.answerCallback(callbackId, "A gerar relatório PNG...");
+        const res = await h.onReport(chatId, period);
+        await this.deliverPhotoOrView(chatId, messageId, res, isPhotoMsg);
+      } else {
+        await this.answerCallback(callbackId);
+        await this.deliverView(chatId, messageId, h.onPnl(chatId), isPhotoMsg);
       }
       return;
     }
@@ -667,13 +698,22 @@ export class TelegramController {
       case "/chart": {
         if (h.onChart) {
           const res = await h.onChart(chatId, arg || undefined);
-          if (isPhotoResponse(res)) {
-            await this.sendPhotoTo(chatId, res.png, res.caption, res.keyboard);
-          } else {
-            await this.sendMessageTo(chatId, res.text, res.keyboard);
-          }
+          await this.deliverPhotoOrView(chatId, null, res);
         } else {
           const v = h.onStatus(chatId);
+          await this.sendMessageTo(chatId, v.text, v.keyboard);
+        }
+        break;
+      }
+      case "/report": {
+        const lower = arg.toLowerCase();
+        const period =
+          lower === "daily" ? "daily" : lower === "weekly" ? "weekly" : undefined;
+        if (h.onReport) {
+          const res = await h.onReport(chatId, period);
+          await this.deliverPhotoOrView(chatId, null, res);
+        } else {
+          const v = h.onPnl(chatId);
           await this.sendMessageTo(chatId, v.text, v.keyboard);
         }
         break;

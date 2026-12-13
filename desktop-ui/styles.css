@@ -2045,3 +2045,98 @@ body.privacy-mode .money-val:hover {
     height: 460px;
   }
 }
+
+/* ═════ v3.3 Bot Chart, Edit SL/TP & Macro Calendar ═════ */
+.chart-mode-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px;
+  border-radius: 999px;
+  background: var(--color-panel);
+  border: 1px solid var(--color-line);
+}
+.bot-chart-wrap {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  padding: 10px 12px 6px;
+  background: var(--color-canvas);
+}
+.bot-chart-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--color-line);
+}
+.bot-chart-svg {
+  width: 100%;
+  flex: 1;
+  min-height: 260px;
+  display: block;
+  cursor: crosshair;
+  touch-action: none;
+}
+
+.term-sltp-edit {
+  margin-top: 9px;
+  padding-top: 9px;
+  border-top: 1px solid var(--color-line);
+}
+.term-sltp-inputs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+.term-sltp-inputs label {
+  display: block;
+  font-size: 10px;
+  color: var(--color-faint);
+  margin-bottom: 3px;
+}
+
+.macro-strip-card {
+  padding: 11px 15px;
+  margin-bottom: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.macro-strip-card.in-blackout {
+  border-color: rgb(var(--bad-rgb) / 0.45);
+  background: var(--color-bad-surface);
+}
+.macro-strip-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.macro-blackout-alert {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 6px 10px;
+  border-radius: 9px;
+  background: rgb(var(--bad-rgb) / 0.14);
+  border: 1px solid rgb(var(--bad-rgb) / 0.35);
+}
+.macro-ev-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+.macro-ev-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 9px;
+  border-radius: 999px;
+  background: var(--color-panel);
+  border: 1px solid var(--color-line);
+}

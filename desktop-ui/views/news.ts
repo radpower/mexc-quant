@@ -139,6 +139,84 @@ function renderGridCard(
   `;
 }
 
+function fmtCountdown(mins: number | null): string {
+  if (mins === null || !Number.isFinite(mins)) return "—";
+  if (mins < 60) return `${Math.max(0, Math.round(mins))}m`;
+  const h = Math.floor(mins / 60);
+  const m = Math.round(mins % 60);
+  if (h < 24) return `${h}h ${m}m`;
+  const d = Math.floor(h / 24);
+  return `${d}d ${h % 24}h`;
+}
+
+function renderMacroStripHtml(snap: CloudSnapshot): string {
+  const macro = state.macroData ?? snap.macroStatus ?? null;
+  const guardOn = snap.config.risk.macroBlackoutGuard ?? true;
+  const guardMin = macro?.guardMinutes ?? snap.config.risk.macroBlackoutMinutes ?? 30;
+  const guardBadge = guardOn
+    ? `<span class="badge badge-ok mono">${esc(t("macro.blackoutOn", { min: guardMin }))}</span>`
+    : `<span class="badge mono">${esc(t("macro.blackoutOff"))}</span>`;
+
+  let bodyHtml = "";
+  if (state.macroLoading && !macro) {
+    bodyHtml = `<div class="text-muted" style="font-size:12px;display:flex;align-items:center;gap:8px;"><span class="spinner"></span> ${esc(t("macro.loading"))}</div>`;
+  } else if (state.macroError && !macro) {
+    bodyHtml = `<div class="text-bad mono" style="font-size:11.5px;">${esc(state.macroError)}</div>`;
+  } else if (!macro) {
+    bodyHtml = `<div class="text-muted" style="font-size:12px;">${esc(t("macro.empty"))}</div>`;
+  } else {
+    const blackoutBanner = macro.inBlackout
+      ? `<div class="macro-blackout-alert">
+          <span class="badge badge-bad">${esc(t("macro.blackoutActive"))}</span>
+          <span class="mono" style="font-size:12px;">${esc(macro.blackoutReason)}</span>
+        </div>`
+      : "";
+    const nextLine = macro.nextEvent
+      ? `<span class="mono text-warn" style="font-size:11.5px;">${esc(
+          t("macro.nextIn", {
+            title: macro.nextEvent.title,
+            time: fmtCountdown(macro.minutesToNext),
+          })
+        )}</span>`
+      : "";
+    const upcomingPills = (macro.upcoming ?? [])
+      .slice(0, 6)
+      .map((ev) => {
+        const dt = new Date(ev.timestamp);
+        const dtStr = `${dt.toISOString().slice(5, 10)} ${dt.toISOString().slice(11, 16)}`;
+        const impCls = ev.impact === "HIGH" ? "badge-bad" : "badge-warn";
+        const impTxt = ev.impact === "HIGH" ? "HIGH" : "MED";
+        return `
+          <div class="macro-ev-pill">
+            <span class="badge ${impCls}" style="font-size:9.5px;padding:1px 5px;">${impTxt}</span>
+            <span style="font-weight:600;font-size:11.5px;">${esc(ev.title)}</span>
+            <span class="mono text-faint" style="font-size:10.5px;">${esc(dtStr)}</span>
+          </div>`;
+      })
+      .join("");
+    bodyHtml = `
+      ${blackoutBanner}
+      ${nextLine ? `<div style="margin-bottom:8px;">${nextLine}</div>` : ""}
+      <div class="macro-ev-list">
+        ${upcomingPills || `<span class="text-muted" style="font-size:12px;">${esc(t("macro.empty"))}</span>`}
+      </div>`;
+  }
+
+  return `
+    <div id="macroStripCard" class="card macro-strip-card ${macro?.inBlackout ? "in-blackout" : ""}">
+      <div class="macro-strip-head">
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+          <span class="card-title" style="font-size:13px;">${esc(t("macro.title"))}</span>
+          ${guardBadge}
+        </div>
+        <button class="btn btn-sm" data-action="refreshMacro" ${state.macroLoading ? "disabled" : ""}>
+          ${state.macroLoading ? `<span class="spinner"></span>` : `↻ ${esc(t("macro.refresh"))}`}
+        </button>
+      </div>
+      ${bodyHtml}
+    </div>`;
+}
+
 export function renderNewsHtml(snap: CloudSnapshot): string {
   const data = state.newsData;
   const openSet = new Set(snap.openPositionsWithMark.map((p) => p.symbol));
@@ -226,6 +304,7 @@ export function renderNewsHtml(snap: CloudSnapshot): string {
 
   return `
     <div id="newsRoot" class="news-shell">
+      ${renderMacroStripHtml(snap)}
       <div class="news-radar-card">
         <div class="news-radar-top">
           <div class="news-radar-left">

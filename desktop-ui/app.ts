@@ -34,6 +34,7 @@ import { patchDashboardInPlace, renderDashboardHtml } from "./views/dashboard.ts
 import { patchPositionsInPlace, renderPositionsHtml } from "./views/positions.ts";
 import {
   patchBacktestCard,
+  patchCompareCard,
   patchSimulator,
   renderSimulatorHtml,
   resetSimSliders,
@@ -46,6 +47,7 @@ import {
 } from "./views/glossary.ts";
 import { patchNewsInPlace, renderNewsHtml } from "./views/news.ts";
 import {
+  applyExecModeUi,
   applyFeePresetUi,
   collectSettingsPatch,
   patchPreflightBox,
@@ -55,10 +57,13 @@ import {
 import { patchTelegramInPlace, renderTelegramHtml } from "./views/telegram.ts";
 import {
   buildTradingViewUrl,
+  handleBotChartPointerMove,
+  patchBotChartBox,
   patchTerminalDeskOnly,
   patchTerminalInPlace,
   renderTerminalHtml,
   resolveTvSymbol,
+  TV_TO_MEXC_TF,
 } from "./views/tradingview.ts";
 
 function applyTheme(next: ThemeId): void {
@@ -375,6 +380,23 @@ function renderActiveTab(
   ) {
     void loadNewsFeed(false);
   }
+  if (
+    state.activeTab === "research" &&
+    state.researchSubTab === "news" &&
+    !state.macroData &&
+    !state.macroLoading
+  ) {
+    void loadMacroFeed(false);
+  }
+  if (
+    state.activeTab === "terminal" &&
+    state.termSubTab === "chart" &&
+    state.tvChartMode === "bot" &&
+    !state.botChartData &&
+    !state.botChartLoading
+  ) {
+    void loadBotChart();
+  }
   if (state.activeTab === "terminal" && state.deskReports.length === 0 && !state.deskLoading) {
     void loadDeskReports();
   }
@@ -403,6 +425,52 @@ async function loadNewsFeed(forceRefresh: boolean): Promise<void> {
     state.newsLoading = false;
     if (state.activeTab === "research" && state.researchSubTab === "news" && state.app?.snapshot) {
       patchNewsInPlace(state.app.snapshot);
+    }
+  }
+}
+
+async function loadMacroFeed(forceRefresh: boolean): Promise<void> {
+  if (state.macroLoading) return;
+  state.macroLoading = true;
+  state.macroError = "";
+  if (state.activeTab === "research" && state.researchSubTab === "news" && state.app?.snapshot) {
+    patchNewsInPlace(state.app.snapshot);
+  }
+  try {
+    state.macroData = await backend.getMacro(forceRefresh);
+  } catch (err) {
+    state.macroError = err instanceof Error ? err.message : String(err);
+    if (forceRefresh) showToast(t("common.error", { msg: state.macroError }));
+  } finally {
+    state.macroLoading = false;
+    if (state.activeTab === "research" && state.researchSubTab === "news" && state.app?.snapshot) {
+      patchNewsInPlace(state.app.snapshot);
+    }
+  }
+}
+
+async function loadBotChart(): Promise<void> {
+  if (state.botChartLoading) return;
+  const reqSym = state.tvSymbol;
+  const tf = TV_TO_MEXC_TF[state.tvInterval] || "Min60";
+  state.botChartLoading = true;
+  state.botChartError = "";
+  if (state.activeTab === "terminal" && state.termSubTab === "chart" && state.tvChartMode === "bot" && state.app?.snapshot) {
+    patchBotChartBox(state.app.snapshot);
+  }
+  try {
+    const res = await backend.getCandles(reqSym, 100, tf);
+    if (state.tvSymbol === reqSym) {
+      state.botChartData = res;
+    }
+  } catch (err) {
+    if (state.tvSymbol === reqSym) {
+      state.botChartError = err instanceof Error ? err.message : String(err);
+    }
+  } finally {
+    state.botChartLoading = false;
+    if (state.activeTab === "terminal" && state.termSubTab === "chart" && state.tvChartMode === "bot" && state.app?.snapshot) {
+      patchBotChartBox(state.app.snapshot);
     }
   }
 }
@@ -656,6 +724,7 @@ document.addEventListener(
 );
 
 document.addEventListener("pointermove", (e) => {
+  handleBotChartPointerMove(e);
   const card = (e.target as HTMLElement | null)?.closest<HTMLElement>(".gauge-card, .market-card, .hero-chart-card");
   if (!card) return;
   const r = card.getBoundingClientRect();
@@ -813,7 +882,7 @@ document.addEventListener("click", async (e) => {
   }
 
   const el = rawTarget.closest<HTMLElement>(
-    "[data-tab],[data-subtab],[data-open-terminal],[data-quick-trade],[data-action],[data-win],[data-close-symbol],[data-auth-mode],[data-copy],[data-chart-symbol],[data-tv-symbol],[data-tv-interval],[data-tg-cb],[data-feed-filter],[data-news-filter],[data-open-url],[data-bt-days],[data-delete-alert],[data-edit-note],[data-set-lang],[data-fee-preset],[data-glossary-cat]"
+    "[data-tab],[data-subtab],[data-open-terminal],[data-quick-trade],[data-action],[data-win],[data-close-symbol],[data-auth-mode],[data-copy],[data-chart-symbol],[data-chart-mode],[data-tv-symbol],[data-tv-interval],[data-tg-cb],[data-feed-filter],[data-news-filter],[data-open-url],[data-bt-days],[data-compare-days],[data-apply-strategy],[data-delete-alert],[data-edit-note],[data-set-lang],[data-fee-preset],[data-exec-mode],[data-glossary-cat]"
   );
   if (!el) return;
 
@@ -834,6 +903,13 @@ document.addEventListener("click", async (e) => {
     const feePreset = el.dataset.feePreset as "mexc_auto" | "conservative" | "manual" | undefined;
     if (feePreset) {
       applyFeePresetUi(feePreset, state.app?.snapshot);
+      state.settingsDirty = true;
+      return;
+    }
+
+    const execMode = el.dataset.execMode as "taker_market" | "maker_post_only" | undefined;
+    if (execMode) {
+      applyExecModeUi(execMode);
       state.settingsDirty = true;
       return;
     }
@@ -997,9 +1073,18 @@ document.addEventListener("click", async (e) => {
       return;
     }
 
+    const chartMode = el.dataset.chartMode as "tv" | "bot" | undefined;
+    if (chartMode && chartMode !== state.tvChartMode && state.app?.snapshot) {
+      state.tvChartMode = chartMode;
+      renderActiveTab(state.app.snapshot, "none");
+      if (chartMode === "bot") void loadBotChart();
+      return;
+    }
+
     const tvSym = el.dataset.tvSymbol;
     const tvInt = el.dataset.tvInterval;
     if (tvSym || tvInt) {
+      const changedSym = Boolean(tvSym && tvSym !== state.tvSymbol);
       if (tvSym) state.tvSymbol = tvSym;
       if (tvInt) state.tvInterval = tvInt;
       document.querySelectorAll<HTMLElement>("[data-tv-symbol]").forEach((btn) => {
@@ -1010,8 +1095,13 @@ document.addEventListener("click", async (e) => {
       });
       const badge = document.getElementById("tvActiveBadge");
       if (badge) badge.textContent = resolveTvSymbol(state.tvSymbol).tvSymbol;
-      const frame = document.getElementById("tvFrame") as HTMLIFrameElement | null;
-      if (frame) frame.src = buildTradingViewUrl(state.tvSymbol, state.tvInterval);
+      if (state.tvChartMode === "bot") {
+        if (changedSym || tvInt) state.botChartData = null;
+        void loadBotChart();
+      } else {
+        const frame = document.getElementById("tvFrame") as HTMLIFrameElement | null;
+        if (frame) frame.src = buildTradingViewUrl(state.tvSymbol, state.tvInterval);
+      }
       if (state.app?.snapshot) patchTerminalInPlace(state.app.snapshot);
       return;
     }
@@ -1029,6 +1119,36 @@ document.addEventListener("click", async (e) => {
       document.querySelectorAll<HTMLElement>("[data-bt-days]").forEach((b) => {
         b.classList.toggle("active", b.dataset.btDays === String(state.btDays));
       });
+      return;
+    }
+
+    const cmpDaysRaw = el.dataset.compareDays;
+    if (cmpDaysRaw) {
+      state.compareDays = cmpDaysRaw === "90" ? 90 : 30;
+      document.querySelectorAll<HTMLElement>("[data-compare-days]").forEach((b) => {
+        b.classList.toggle("active", b.dataset.compareDays === String(state.compareDays));
+      });
+      return;
+    }
+
+    const applyStrat = el.dataset.applyStrategy;
+    if (applyStrat && state.app?.snapshot) {
+      const cur = state.app.snapshot;
+      state.confirmModal = {
+        title: t("bt.confirmStratTitle", { strat: applyStrat }),
+        body: t("bt.confirmStratBody", { strat: applyStrat, count: cur.config.symbols.length }),
+        confirmLabel: t("common.apply"),
+        onConfirm: async () => {
+          state.app = await backend.botAction("settings", {
+            instanceName: cur.profileName,
+            strategyName: applyStrat,
+            symbols: cur.config.symbols,
+            risk: cur.config.risk,
+          });
+          showToast(t("cmp.applied", { strat: applyStrat }));
+        },
+      };
+      syncModal();
       return;
     }
 
@@ -1104,6 +1224,10 @@ document.addEventListener("click", async (e) => {
     }
     if (action === "refreshNews") {
       await loadNewsFeed(true);
+      return;
+    }
+    if (action === "refreshMacro") {
+      await loadMacroFeed(true);
       return;
     }
     if (action === "refreshDesk") {
@@ -1290,6 +1414,44 @@ document.addEventListener("click", async (e) => {
         state.app = await backend.botAction("trade-note", { tradeId, note });
         showToast(t("pos.noteModal.saved"));
         renderAll(false);
+      } else if (action === "saveTerminalSlTp" && state.app?.snapshot) {
+        const sl = Number((document.getElementById("termEditSl") as HTMLInputElement | null)?.value);
+        const tp = Number((document.getElementById("termEditTp") as HTMLInputElement | null)?.value);
+        if (!Number.isFinite(sl) || sl <= 0 || !Number.isFinite(tp) || tp < 0) {
+          showToast(t("term.invalidSlTp"));
+          return;
+        }
+        state.app = await backend.botAction("update-sl-tp", {
+          symbol: state.tvSymbol,
+          stopLoss: sl,
+          takeProfit: tp,
+        });
+        showToast(t("term.slTpSaved", { sym: state.tvSymbol }));
+        renderAll(false);
+      } else if (action === "moveTerminalSlBe" && state.app?.snapshot) {
+        const pos = state.app.snapshot.openPositionsWithMark.find(
+          (p) => p.symbol === state.tvSymbol
+        );
+        if (!pos) return;
+        state.app = await backend.botAction("update-sl-tp", {
+          symbol: state.tvSymbol,
+          stopLoss: pos.entryPrice,
+          takeProfit: pos.takeProfit,
+        });
+        showToast(t("term.slBeMoved", { sym: state.tvSymbol }));
+        renderAll(false);
+      } else if (action === "runCompareStrategies" && state.app?.snapshot) {
+        state.compareLoading = true;
+        state.compareError = "";
+        patchCompareCard(state.app.snapshot);
+        try {
+          state.compareResult = await backend.compareStrategies(state.compareDays);
+        } catch (err) {
+          state.compareError = err instanceof Error ? err.message : String(err);
+        } finally {
+          state.compareLoading = false;
+          if (state.app?.snapshot) patchCompareCard(state.app.snapshot);
+        }
       } else if (action === "runBacktest" && state.app?.snapshot) {
         const stratEl = document.getElementById("btStrategy") as HTMLSelectElement | null;
         const symEl = document.getElementById("btSymbol") as HTMLSelectElement | null;

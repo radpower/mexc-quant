@@ -32,6 +32,42 @@ export interface CandleChartOverlays {
   verdict?: string;
 }
 
+export interface PerformanceSymbolAttribution {
+  symbol: string;
+  pnlUsdt: number;
+  trades: number;
+  winRatePct?: number;
+}
+
+export interface PerformanceReportPngData {
+  badge: "WEEKLY EXECUTIVE REPORT" | "DAILY BRIEF" | "LIVE TEARSHEET" | string;
+  profileName: string;
+  dateRange: string;
+  strategyName: string;
+  equity: number;
+  initialCapital: number;
+  netPnlUsdt: number;
+  netReturnPct: number;
+  winRatePct: number;
+  wins: number;
+  losses: number;
+  profitFactor: number;
+  expectancyR: number;
+  tradeCount: number;
+  feesPaidUsdt: number;
+  feesSavedUsdt: number;
+  feeModeLabel: string;
+  executionModeLabel?: string;
+  drawdownPct: number;
+  maxDrawdownKillPct?: number;
+  daysRunning: number;
+  validationDays?: number;
+  equitySeries: EquityPoint[];
+  symbolBreakdown: PerformanceSymbolAttribution[];
+  regimes?: Record<string, { regime: string; adx?: number; trendDir?: string }>;
+  generatedAtMs?: number;
+}
+
 interface RgbaColor {
   r: number;
   g: number;
@@ -39,11 +75,16 @@ interface RgbaColor {
 }
 
 const COL_BG: RgbaColor = { r: 8, g: 10, b: 13 }; // #080A0D Obsidian
+const COL_OLED: RgbaColor = { r: 5, g: 7, b: 10 }; // #05070A Deep OLED
 const COL_HEADER: RgbaColor = { r: 14, g: 19, b: 25 }; // #0E1319
+const COL_CARD: RgbaColor = { r: 13, g: 17, b: 23 }; // #0D1117
+const COL_CARD_HI: RgbaColor = { r: 18, g: 24, b: 33 }; // #121821
 const COL_GRID: RgbaColor = { r: 26, g: 32, b: 41 }; // #1A2029
 const COL_BORDER: RgbaColor = { r: 36, g: 45, b: 58 };
 const COL_MINT: RgbaColor = { r: 78, g: 242, b: 184 }; // #4EF2B8
+const COL_MINT_DIM: RgbaColor = { r: 16, g: 48, b: 40 };
 const COL_CORAL: RgbaColor = { r: 255, g: 92, b: 124 }; // #FF5C7C
+const COL_CORAL_DIM: RgbaColor = { r: 58, g: 20, b: 30 };
 const COL_GOLD: RgbaColor = { r: 245, g: 183, b: 73 }; // #F5B749
 const COL_SKY: RgbaColor = { r: 96, g: 165, b: 250 }; // #60A5FA
 const COL_TEXT: RgbaColor = { r: 230, g: 237, b: 243 }; // #E6EDF3
@@ -388,9 +429,271 @@ class RgbaCanvas {
     const th = 7 * scale;
     const totalW = tw + padX * 2;
     const totalH = th + padY * 2;
-    this.fillRect(x, y, totalW, totalH, bgCol, bgAlpha);
+    this.fillRoundedRect(x, y, totalW, totalH, 3, bgCol, bgAlpha);
     this.drawText(x + padX, y + padY, text, textCol, scale, 255);
     return totalW;
+  }
+
+  private roundedRectCoverage(
+    px: number,
+    py: number,
+    x: number,
+    y: number,
+    w: number,
+    h: number,
+    radius: number
+  ): number {
+    const r = Math.min(radius, w * 0.5, h * 0.5);
+    if (r <= 0) return 1;
+    const cx = Math.max(x + r, Math.min(x + w - r, px + 0.5));
+    const cy = Math.max(y + r, Math.min(y + h - r, py + 0.5));
+    const dx = px + 0.5 - cx;
+    const dy = py + 0.5 - cy;
+    const dist = Math.hypot(dx, dy);
+    return Math.max(0, Math.min(1, r + 0.5 - dist));
+  }
+
+  fillRoundedRect(
+    x: number,
+    y: number,
+    w: number,
+    h: number,
+    radius: number,
+    col: RgbaColor,
+    alpha = 255
+  ): void {
+    const x0 = Math.max(0, Math.floor(x));
+    const y0 = Math.max(0, Math.floor(y));
+    const x1 = Math.min(this.width, Math.ceil(x + w));
+    const y1 = Math.min(this.height, Math.ceil(y + h));
+    for (let py = y0; py < y1; py++) {
+      for (let px = x0; px < x1; px++) {
+        const cov = this.roundedRectCoverage(px, py, x, y, w, h, radius);
+        if (cov > 0) {
+          this.blendPixel(px, py, col, Math.round(alpha * cov));
+        }
+      }
+    }
+  }
+
+  strokeRoundedRect(
+    x: number,
+    y: number,
+    w: number,
+    h: number,
+    radius: number,
+    col: RgbaColor,
+    alpha = 255
+  ): void {
+    const x0 = Math.max(0, Math.floor(x));
+    const y0 = Math.max(0, Math.floor(y));
+    const x1 = Math.min(this.width, Math.ceil(x + w));
+    const y1 = Math.min(this.height, Math.ceil(y + h));
+    const r = Math.min(radius, w * 0.5, h * 0.5);
+    for (let py = y0; py < y1; py++) {
+      for (let px = x0; px < x1; px++) {
+        const cx = Math.max(x + r, Math.min(x + w - r, px + 0.5));
+        const cy = Math.max(y + r, Math.min(y + h - r, py + 0.5));
+        const dx = px + 0.5 - cx;
+        const dy = py + 0.5 - cy;
+        const inCorner =
+          (px + 0.5 < x + r || px + 0.5 > x + w - r) &&
+          (py + 0.5 < y + r || py + 0.5 > y + h - r);
+        let ringDist: number;
+        if (inCorner) {
+          ringDist = Math.abs(Math.hypot(dx, dy) - (r - 0.5));
+        } else {
+          const edgeDist = Math.min(
+            Math.abs(px + 0.5 - (x + 0.5)),
+            Math.abs(px + 0.5 - (x + w - 0.5)),
+            Math.abs(py + 0.5 - (y + 0.5)),
+            Math.abs(py + 0.5 - (y + h - 0.5))
+          );
+          ringDist = edgeDist;
+        }
+        const cov = Math.max(0, Math.min(1, 0.9 - ringDist));
+        if (cov > 0) {
+          this.blendPixel(px, py, col, Math.round(alpha * cov));
+        }
+      }
+    }
+  }
+
+  fillGradientRectV(
+    x: number,
+    y: number,
+    w: number,
+    h: number,
+    topCol: RgbaColor,
+    topAlpha: number,
+    botCol: RgbaColor,
+    botAlpha: number
+  ): void {
+    const x0 = Math.max(0, Math.floor(x));
+    const y0 = Math.max(0, Math.floor(y));
+    const x1 = Math.min(this.width, Math.ceil(x + w));
+    const y1 = Math.min(this.height, Math.ceil(y + h));
+    const span = Math.max(1, y1 - y0 - 1);
+    for (let py = y0; py < y1; py++) {
+      const t = (py - y0) / span;
+      const col: RgbaColor = {
+        r: Math.round(topCol.r + (botCol.r - topCol.r) * t),
+        g: Math.round(topCol.g + (botCol.g - topCol.g) * t),
+        b: Math.round(topCol.b + (botCol.b - topCol.b) * t),
+      };
+      const alpha = Math.round(topAlpha + (botAlpha - topAlpha) * t);
+      for (let px = x0; px < x1; px++) {
+        this.blendPixel(px, py, col, alpha);
+      }
+    }
+  }
+
+  fillMultiStopGradientH(
+    x: number,
+    y: number,
+    w: number,
+    h: number,
+    stops: Array<{ pos: number; col: RgbaColor; alpha?: number }>
+  ): void {
+    if (stops.length === 0) return;
+    const sorted = [...stops].sort((a, b) => a.pos - b.pos);
+    const x0 = Math.max(0, Math.floor(x));
+    const y0 = Math.max(0, Math.floor(y));
+    const x1 = Math.min(this.width, Math.ceil(x + w));
+    const y1 = Math.min(this.height, Math.ceil(y + h));
+    const span = Math.max(1, w - 1);
+    for (let px = x0; px < x1; px++) {
+      const t = Math.max(0, Math.min(1, (px - x) / span));
+      let left = sorted[0]!;
+      let right = sorted[sorted.length - 1]!;
+      for (let i = 0; i < sorted.length - 1; i++) {
+        if (t >= sorted[i]!.pos && t <= sorted[i + 1]!.pos) {
+          left = sorted[i]!;
+          right = sorted[i + 1]!;
+          break;
+        }
+      }
+      const seg = Math.max(1e-6, right.pos - left.pos);
+      const localT = Math.max(0, Math.min(1, (t - left.pos) / seg));
+      const col: RgbaColor = {
+        r: Math.round(left.col.r + (right.col.r - left.col.r) * localT),
+        g: Math.round(left.col.g + (right.col.g - left.col.g) * localT),
+        b: Math.round(left.col.b + (right.col.b - left.col.b) * localT),
+      };
+      const aL = left.alpha ?? 255;
+      const aR = right.alpha ?? 255;
+      const alpha = Math.round(aL + (aR - aL) * localT);
+      for (let py = y0; py < y1; py++) {
+        this.blendPixel(px, py, col, alpha);
+      }
+    }
+  }
+
+  drawGlowCard(
+    x: number,
+    y: number,
+    w: number,
+    h: number,
+    radius: number,
+    bgCol: RgbaColor = COL_CARD,
+    borderCol: RgbaColor = COL_BORDER,
+    glowCol?: RgbaColor
+  ): void {
+    if (glowCol) {
+      this.strokeRoundedRect(x - 1, y - 1, w + 2, h + 2, radius + 1, glowCol, 45);
+    }
+    this.fillRoundedRect(x, y, w, h, radius, bgCol, 248);
+    this.strokeRoundedRect(x, y, w, h, radius, borderCol, 210);
+    // Subtle top sheen
+    if (glowCol) {
+      this.fillMultiStopGradientH(x + radius, y + 1, Math.max(1, w - radius * 2), 1, [
+        { pos: 0, col: glowCol, alpha: 0 },
+        { pos: 0.5, col: glowCol, alpha: 140 },
+        { pos: 1, col: glowCol, alpha: 0 },
+      ]);
+    }
+  }
+
+  drawHorizontalBar(
+    x: number,
+    y: number,
+    w: number,
+    h: number,
+    frac: number,
+    trackCol: RgbaColor,
+    fillCol: RgbaColor,
+    radius = 4
+  ): void {
+    this.fillRoundedRect(x, y, w, h, radius, trackCol, 220);
+    const clamped = Math.max(0, Math.min(1, frac));
+    const fillW = Math.round(w * clamped);
+    if (fillW >= 2) {
+      this.fillRoundedRect(x, y, fillW, h, Math.min(radius, fillW * 0.5), fillCol, 245);
+    }
+  }
+
+  drawSplitBar(
+    x: number,
+    y: number,
+    w: number,
+    h: number,
+    leftFrac: number,
+    leftCol: RgbaColor,
+    rightCol: RgbaColor,
+    radius = 3
+  ): void {
+    const clamped = Math.max(0, Math.min(1, leftFrac));
+    this.fillRoundedRect(x, y, w, h, radius, rightCol, 220);
+    const leftW = Math.round(w * clamped);
+    if (leftW >= 2) {
+      this.fillRoundedRect(x, y, leftW, h, Math.min(radius, leftW * 0.5), leftCol, 245);
+    }
+  }
+
+  drawDivergingBar(
+    centerX: number,
+    y: number,
+    maxHalfW: number,
+    h: number,
+    signedFrac: number,
+    posCol: RgbaColor,
+    negCol: RgbaColor
+  ): void {
+    this.fillRect(centerX - maxHalfW, y, maxHalfW * 2, h, COL_GRID, 150);
+    this.drawVLine(centerX, y - 1, y + h, COL_BORDER, 220);
+    const mag = Math.min(1, Math.abs(signedFrac));
+    const barW = Math.max(2, Math.round(maxHalfW * mag));
+    if (signedFrac >= 0) {
+      this.fillRoundedRect(centerX + 1, y + 1, barW, Math.max(1, h - 2), 2, posCol, 235);
+    } else {
+      this.fillRoundedRect(centerX - barW, y + 1, barW, Math.max(1, h - 2), 2, negCol, 235);
+    }
+  }
+
+  drawBrandIconQ(x: number, y: number, size: number): void {
+    this.fillRoundedRect(x, y, size, size, 10, COL_MINT_DIM, 255);
+    this.strokeRoundedRect(x, y, size, size, 10, COL_MINT, 190);
+    const cx = x + size * 0.48;
+    const cy = y + size * 0.48;
+    const outerR = size * 0.28;
+    const innerR = size * 0.16;
+    for (let py = y + 4; py < y + size - 4; py++) {
+      for (let px = x + 4; px < x + size - 4; px++) {
+        const d = Math.hypot(px - cx, py - cy);
+        if (d <= outerR && d >= innerR) {
+          this.blendPixel(px, py, COL_MINT, 255);
+        }
+      }
+    }
+    this.drawLine(
+      cx + size * 0.06,
+      cy + size * 0.06,
+      cx + size * 0.30,
+      cy + size * 0.30,
+      COL_MINT,
+      3.2,
+      255
+    );
   }
 
   toPngBuffer(): Buffer {
@@ -886,6 +1189,440 @@ export function renderCandleChartPng(
     canvas.drawPill(right + 4, clampedY, t.tag, t.col, COL_BG, 1, 4, 3, 245);
     lastBottom = clampedY + 14;
   }
+
+  return canvas.toPngBuffer();
+}
+
+/**
+ * Renders a 1080x720 Obsidian OLED institutional performance tearsheet PNG
+ * with 4 KPI cards, Equity Curve + High-Water Peak, Asset Attribution diverging
+ * bars, Drawdown & 90D Validation meters, and active Market Regimes strip.
+ */
+export function renderPerformanceReportPng(data: PerformanceReportPngData): Buffer {
+  const W = 1080;
+  const H = 720;
+  const canvas = new RgbaCanvas(W, H, COL_OLED);
+
+  // Ambient OLED top gradient wash
+  canvas.fillGradientRectV(0, 0, W, 130, COL_MINT_DIM, 70, COL_OLED, 0);
+
+  // 1. Top Executive Header
+  canvas.drawGlowCard(24, 18, 1032, 78, 10, COL_HEADER, COL_BORDER, COL_MINT);
+  canvas.drawBrandIconQ(40, 35, 44);
+  canvas.drawText(98, 32, "MEXC QUANT", COL_TEXT, 2);
+
+  const subMeta = normalizeAsciiText(
+    `${data.profileName || "Paper"}  ·  ${data.strategyName || "strategy"}  ·  ${data.dateRange || "LIVE"}`
+  ).slice(0, 74);
+  canvas.drawText(98, 58, subMeta, COL_MUTED, 1);
+
+  const badgeText = normalizeAsciiText(data.badge || "LIVE TEARSHEET").toUpperCase();
+  const badgeW = canvas.measureText(badgeText, 1) + 22;
+  const badgeX = 1056 - 18 - badgeW;
+  canvas.fillRoundedRect(badgeX, 41, badgeW, 30, 6, COL_MINT_DIM, 245);
+  canvas.strokeRoundedRect(badgeX, 41, badgeW, 30, 6, COL_MINT, 210);
+  canvas.drawText(badgeX + 11, 52, badgeText, COL_MINT, 1);
+
+  // 2. Row of 4 KPI Cards
+  const kpiY = 112;
+  const kpiH = 106;
+  const kpiGap = 16;
+  const kpiW = Math.floor((1032 - kpiGap * 3) / 4); // 246px
+
+  // Card 1: NET PNL
+  const c1X = 24;
+  const pnlPos = data.netPnlUsdt >= 0;
+  const pnlCol = pnlPos ? COL_MINT : COL_CORAL;
+  canvas.drawGlowCard(c1X, kpiY, kpiW, kpiH, 10, COL_CARD, COL_BORDER, pnlCol);
+  canvas.drawText(c1X + 16, kpiY + 14, "NET PNL (USDT)", COL_MUTED, 1);
+  const pnlSign = pnlPos ? "+" : "";
+  canvas.drawText(c1X + 16, kpiY + 34, `${pnlSign}${formatMoneyShort(data.netPnlUsdt)}`, pnlCol, 2);
+  const retText = `${data.netReturnPct >= 0 ? "+" : ""}${data.netReturnPct.toFixed(2)}%`;
+  canvas.drawPill(
+    c1X + 16,
+    kpiY + 72,
+    retText,
+    pnlPos ? COL_MINT_DIM : COL_CORAL_DIM,
+    pnlCol,
+    1,
+    7,
+    4
+  );
+  canvas.drawTextRight(
+    c1X + kpiW - 14,
+    kpiY + 76,
+    `EQ ${formatMoneyShort(data.equity)}`,
+    COL_MUTED,
+    1
+  );
+
+  // Card 2: WIN RATE
+  const c2X = c1X + kpiW + kpiGap;
+  canvas.drawGlowCard(c2X, kpiY, kpiW, kpiH, 10, COL_CARD, COL_BORDER, COL_SKY);
+  canvas.drawText(c2X + 16, kpiY + 14, "WIN RATE", COL_MUTED, 1);
+  canvas.drawText(c2X + 16, kpiY + 34, `${data.winRatePct.toFixed(1)}%`, COL_TEXT, 2);
+  const totalWL = Math.max(1, data.wins + data.losses);
+  const winFrac = data.tradeCount > 0 ? data.wins / totalWL : 0.5;
+  canvas.drawSplitBar(c2X + 16, kpiY + 62, kpiW - 32, 8, winFrac, COL_MINT, COL_CORAL, 4);
+  canvas.drawText(c2X + 16, kpiY + 79, `${data.wins}W`, COL_MINT, 1);
+  canvas.drawTextRight(c2X + kpiW - 16, kpiY + 79, `${data.losses}L  (${data.tradeCount} TRADES)`, COL_CORAL, 1);
+
+  // Card 3: PROFIT FACTOR & EXPECTANCY
+  const c3X = c2X + kpiW + kpiGap;
+  const pfVal = Number.isFinite(data.profitFactor) ? Math.min(99.9, data.profitFactor) : 0;
+  const pfCol = pfVal >= 1.5 ? COL_MINT : pfVal >= 1.0 ? COL_GOLD : COL_CORAL;
+  canvas.drawGlowCard(c3X, kpiY, kpiW, kpiH, 10, COL_CARD, COL_BORDER, pfCol);
+  canvas.drawText(c3X + 16, kpiY + 14, "PROFIT FACTOR", COL_MUTED, 1);
+  canvas.drawText(
+    c3X + 16,
+    kpiY + 34,
+    data.profitFactor > 99 ? "99+" : pfVal.toFixed(2),
+    pfCol,
+    2
+  );
+  const expSign = data.expectancyR >= 0 ? "+" : "";
+  canvas.drawText(
+    c3X + 16,
+    kpiY + 64,
+    `EXP: ${expSign}${data.expectancyR.toFixed(2)}R / TRADE`,
+    COL_TEXT,
+    1
+  );
+  canvas.drawText(
+    c3X + 16,
+    kpiY + 80,
+    `SAMPLE: ${data.tradeCount} CLOSED`,
+    COL_MUTED,
+    1
+  );
+
+  // Card 4: FEES SAVED
+  const c4X = c3X + kpiW + kpiGap;
+  const savedCol = data.feesSavedUsdt > 0 ? COL_MINT : COL_TEXT;
+  canvas.drawGlowCard(c4X, kpiY, kpiW, kpiH, 10, COL_CARD, COL_BORDER, COL_MINT);
+  canvas.drawText(c4X + 16, kpiY + 14, "FEES SAVED VS 0.06%", COL_MUTED, 1);
+  canvas.drawText(
+    c4X + 16,
+    kpiY + 34,
+    `+${formatMoneyShort(Math.max(0, data.feesSavedUsdt))}`,
+    savedCol,
+    2
+  );
+  const modePill = normalizeAsciiText(
+    data.executionModeLabel
+      ? `${data.feeModeLabel} · ${data.executionModeLabel}`
+      : data.feeModeLabel || "MEXC AUTO"
+  )
+    .toUpperCase()
+    .slice(0, 22);
+  canvas.drawPill(c4X + 16, kpiY + 72, modePill, COL_MINT_DIM, COL_MINT, 1, 6, 4);
+  canvas.drawTextRight(
+    c4X + kpiW - 14,
+    kpiY + 76,
+    `PAID $${data.feesPaidUsdt.toFixed(2)}`,
+    COL_MUTED,
+    1
+  );
+
+  // 3. Main Split Grid
+  const gridY = 234;
+  const gridH = 412;
+
+  // Left Card: EQUITY CURVE
+  const eqCardX = 24;
+  const eqCardW = 568;
+  canvas.drawGlowCard(eqCardX, gridY, eqCardW, gridH, 12, COL_CARD, COL_BORDER, COL_MINT);
+  canvas.drawText(eqCardX + 18, gridY + 16, "EQUITY CURVE", COL_TEXT, 2);
+
+  const eqPtsRaw = data.equitySeries.filter(
+    (p) => Number.isFinite(p.ts) && Number.isFinite(p.equity)
+  );
+  const eqPts: EquityPoint[] =
+    eqPtsRaw.length >= 2
+      ? eqPtsRaw
+      : eqPtsRaw.length === 1
+      ? [
+          { ts: eqPtsRaw[0]!.ts - 3_600_000, equity: data.initialCapital },
+          eqPtsRaw[0]!,
+        ]
+      : [
+          { ts: Date.now() - 86_400_000, equity: data.initialCapital },
+          { ts: Date.now(), equity: data.equity },
+        ];
+
+  let minEq = data.initialCapital;
+  let maxEq = data.initialCapital;
+  let peakEq = data.initialCapital;
+  for (const p of eqPts) {
+    if (p.equity < minEq) minEq = p.equity;
+    if (p.equity > maxEq) maxEq = p.equity;
+    if (p.equity > peakEq) peakEq = p.equity;
+  }
+  if (data.equity > peakEq) peakEq = data.equity;
+  if (data.equity < minEq) minEq = data.equity;
+
+  // Header Start / Peak / Current mini-badges
+  canvas.drawTextRight(
+    eqCardX + eqCardW - 18,
+    gridY + 14,
+    `START ${formatMoneyShort(data.initialCapital)}  |  PEAK ${formatMoneyShort(peakEq)}  |  NOW ${formatMoneyShort(data.equity)}`,
+    COL_MUTED,
+    1
+  );
+
+  const pLeft = eqCardX + 20;
+  const pTop = gridY + 52;
+  const pRight = eqCardX + eqCardW - 84;
+  const pBottom = gridY + gridH - 36;
+  const pW = pRight - pLeft;
+  const pH = pBottom - pTop;
+
+  const eqSpanRaw = maxEq - minEq;
+  const eqPad = eqSpanRaw > 0 ? eqSpanRaw * 0.14 : Math.max(10, Math.abs(maxEq) * 0.02);
+  const yMin = minEq - eqPad;
+  const yMax = maxEq + eqPad;
+  const ySpan = Math.max(1e-9, yMax - yMin);
+  const yFor = (val: number) => pBottom - ((val - yMin) / ySpan) * pH;
+
+  // Grid
+  for (let i = 0; i <= 5; i++) {
+    const frac = i / 5;
+    const py = Math.round(pBottom - frac * pH);
+    const val = yMin + frac * ySpan;
+    canvas.drawHLine(pLeft, pRight, py, COL_GRID, 255);
+    canvas.drawText(pRight + 8, py - 3, formatMoneyShort(val), COL_MUTED, 1);
+  }
+  const minTs = eqPts[0]!.ts;
+  const maxTs = eqPts[eqPts.length - 1]!.ts;
+  const tsSpan = Math.max(1, maxTs - minTs);
+  for (let i = 0; i <= 4; i++) {
+    const frac = i / 4;
+    const px = Math.round(pLeft + frac * pW);
+    canvas.drawVLine(px, pTop, pBottom, COL_GRID, 255);
+    const label = formatTimeUtc(minTs + frac * tsSpan, tsSpan >= 24 * 3_600_000);
+    const lw = canvas.measureText(label, 1);
+    const lx = Math.max(pLeft, Math.min(pRight - lw, Math.round(px - lw / 2)));
+    canvas.drawText(lx, pBottom + 12, label, COL_MUTED, 1);
+  }
+  canvas.strokeRect(pLeft, pTop, pW + 1, pH + 1, COL_BORDER, 160);
+
+  // High-Water Peak line
+  const peakY = Math.round(yFor(peakEq));
+  if (peakY >= pTop && peakY <= pBottom) {
+    canvas.drawDashedHLine(pLeft, pRight, peakY, COL_GOLD, 6, 4, 200);
+    canvas.drawText(
+      pLeft + 8,
+      Math.max(pTop + 4, peakY - 11),
+      `HIGH-WATER PEAK ${formatMoneyShort(peakEq)}`,
+      COL_GOLD,
+      1,
+      220
+    );
+  }
+
+  const coords = eqPts.map((p, idx) => ({
+    x:
+      pLeft +
+      (tsSpan > 1
+        ? ((p.ts - minTs) / tsSpan) * pW
+        : (idx / Math.max(1, eqPts.length - 1)) * pW),
+    y: Math.max(pTop, Math.min(pBottom, yFor(p.equity))),
+  }));
+
+  // Multi-stop gradient fill under curve
+  for (let px = pLeft; px <= pRight; px++) {
+    let curveY: number | null = null;
+    for (let i = 0; i < coords.length - 1; i++) {
+      const a = coords[i]!;
+      const b = coords[i + 1]!;
+      if (px >= a.x && px <= b.x) {
+        const seg = b.x - a.x;
+        const t = seg > 0 ? (px - a.x) / seg : 0;
+        curveY = a.y + t * (b.y - a.y);
+        break;
+      }
+    }
+    if (curveY === null) continue;
+    const startY = Math.max(pTop, Math.ceil(curveY));
+    const colH = Math.max(1, pBottom - startY);
+    for (let py = startY; py < pBottom; py++) {
+      const rel = (py - startY) / colH;
+      const alpha = Math.round(98 * Math.pow(1 - rel, 1.45) + 4);
+      canvas.blendPixel(px, py, COL_MINT, alpha);
+    }
+  }
+
+  for (let i = 0; i < coords.length - 1; i++) {
+    const a = coords[i]!;
+    const b = coords[i + 1]!;
+    canvas.drawLine(a.x, a.y, b.x, b.y, COL_MINT, 2.2, 255);
+  }
+
+  const lastPt = coords[coords.length - 1]!;
+  canvas.drawCircle(lastPt.x, lastPt.y, 6, COL_MINT, 75);
+  canvas.drawCircle(lastPt.x, lastPt.y, 3, COL_MINT, 255);
+  const nowPillY = Math.max(pTop, Math.min(pBottom - 13, Math.round(lastPt.y - 6)));
+  canvas.drawPill(pRight + 4, nowPillY, formatMoneyShort(data.equity), COL_MINT, COL_OLED, 1, 5, 3, 255);
+
+  // Right Card: ASSET ATTRIBUTION & RISK METERS
+  const rCardX = 608;
+  const rCardW = 448;
+  canvas.drawGlowCard(rCardX, gridY, rCardW, gridH, 12, COL_CARD, COL_BORDER, COL_SKY);
+  canvas.drawText(rCardX + 18, gridY + 16, "ASSET ATTRIBUTION", COL_TEXT, 2);
+  canvas.drawTextRight(rCardX + rCardW - 18, gridY + 21, "NET PNL BY SYMBOL", COL_MUTED, 1);
+
+  const sortedAssets = [...data.symbolBreakdown]
+    .sort((a, b) => Math.abs(b.pnlUsdt) - Math.abs(a.pnlUsdt))
+    .slice(0, 6);
+
+  if (sortedAssets.length === 0) {
+    canvas.drawText(
+      rCardX + 18,
+      gridY + 110,
+      "NO CLOSED SYMBOL TRADES IN PERIOD YET",
+      COL_MUTED,
+      1
+    );
+  } else {
+    const maxAbsPnl = Math.max(
+      1,
+      ...sortedAssets.map((s) => Math.abs(s.pnlUsdt))
+    );
+    const barCenterX = rCardX + 215;
+    const maxHalfW = 105;
+    let rowY = gridY + 54;
+    for (const s of sortedAssets) {
+      const symLabel = normalizeAsciiText(s.symbol).replace("_USDT", "").slice(0, 8);
+      canvas.drawText(rCardX + 18, rowY + 4, symLabel, COL_TEXT, 1);
+      canvas.drawDivergingBar(
+        barCenterX,
+        rowY + 2,
+        maxHalfW,
+        12,
+        s.pnlUsdt / maxAbsPnl,
+        COL_MINT,
+        COL_CORAL
+      );
+      const pSign = s.pnlUsdt >= 0 ? "+" : "";
+      const pCol = s.pnlUsdt >= 0 ? COL_MINT : COL_CORAL;
+      canvas.drawTextRight(
+        rCardX + rCardW - 18,
+        rowY + 4,
+        `${pSign}$${s.pnlUsdt.toFixed(1)} (${s.trades})`,
+        pCol,
+        1
+      );
+      rowY += 28;
+    }
+
+    // Top Performer & Worst Asset badges
+    const byPnl = [...data.symbolBreakdown].sort((a, b) => b.pnlUsdt - a.pnlUsdt);
+    const best = byPnl[0]!;
+    const worst = byPnl[byPnl.length - 1]!;
+    const badgeRowY = gridY + 234;
+    const bestSym = normalizeAsciiText(best.symbol).replace("_USDT", "");
+    canvas.drawPill(
+      rCardX + 18,
+      badgeRowY,
+      `TOP: ${bestSym} +$${best.pnlUsdt.toFixed(1)}`,
+      COL_MINT_DIM,
+      COL_MINT,
+      1,
+      7,
+      4
+    );
+    if (worst && worst.symbol !== best.symbol) {
+      const worstSym = normalizeAsciiText(worst.symbol).replace("_USDT", "");
+      const wSign = worst.pnlUsdt >= 0 ? "+" : "";
+      const wBg = worst.pnlUsdt < 0 ? COL_CORAL_DIM : COL_CARD_HI;
+      const wFg = worst.pnlUsdt < 0 ? COL_CORAL : COL_MUTED;
+      canvas.drawPill(
+        rCardX + 235,
+        badgeRowY,
+        `LOW: ${worstSym} ${wSign}$${worst.pnlUsdt.toFixed(1)}`,
+        wBg,
+        wFg,
+        1,
+        7,
+        4
+      );
+    }
+  }
+
+  // Divider inside right card
+  canvas.drawHLine(rCardX + 18, rCardX + rCardW - 18, gridY + 272, COL_GRID, 255);
+
+  // Drawdown meter
+  const maxDdKill = Math.max(1, data.maxDrawdownKillPct ?? 20);
+  const ddFrac = Math.min(1, Math.abs(data.drawdownPct) / maxDdKill);
+  const ddCol = ddFrac >= 0.7 ? COL_CORAL : ddFrac >= 0.4 ? COL_GOLD : COL_MINT;
+  canvas.drawText(rCardX + 18, gridY + 290, "DRAWDOWN VS KILL-SWITCH", COL_MUTED, 1);
+  canvas.drawTextRight(
+    rCardX + rCardW - 18,
+    gridY + 290,
+    `-${Math.abs(data.drawdownPct).toFixed(2)}% / -${maxDdKill.toFixed(0)}%`,
+    ddCol,
+    1
+  );
+  canvas.drawHorizontalBar(
+    rCardX + 18,
+    gridY + 308,
+    rCardW - 36,
+    12,
+    ddFrac,
+    COL_GRID,
+    ddCol,
+    5
+  );
+
+  // 90D Validation progress bar
+  const valDays = Math.max(1, data.validationDays ?? 90);
+  const valFrac = Math.min(1, Math.max(0, data.daysRunning / valDays));
+  canvas.drawText(rCardX + 18, gridY + 342, `${valDays}D PAPER VALIDATION`, COL_MUTED, 1);
+  canvas.drawTextRight(
+    rCardX + rCardW - 18,
+    gridY + 342,
+    `DAY ${Math.floor(data.daysRunning)} / ${valDays} (${(valFrac * 100).toFixed(0)}%)`,
+    COL_MINT,
+    1
+  );
+  canvas.drawHorizontalBar(
+    rCardX + 18,
+    gridY + 360,
+    rCardW - 36,
+    12,
+    valFrac,
+    COL_GRID,
+    COL_MINT,
+    5
+  );
+
+  // 4. Bottom Status Strip: Active Market Regimes + UTC Timestamp
+  const stripY = 662;
+  canvas.drawGlowCard(24, stripY, 1032, 40, 8, COL_HEADER, COL_BORDER);
+  canvas.drawText(40, stripY + 16, "REGIMES:", COL_MUTED, 1);
+
+  let rx = 104;
+  const regimeEntries = Object.entries(data.regimes ?? {}).slice(0, 6);
+  if (regimeEntries.length === 0) {
+    canvas.drawText(rx, stripY + 16, "CALIBRATING LIVE MARKET REGIMES", COL_MUTED, 1);
+  } else {
+    for (const [sym, info] of regimeEntries) {
+      const sLabel = normalizeAsciiText(sym).replace("_USDT", "");
+      const rUpper = normalizeAsciiText(info.regime || "RANGING").toUpperCase();
+      const shortReg = rUpper === "TRENDING" ? "TREND" : rUpper === "HIGH_VOL" ? "H_VOL" : "RANGE";
+      const rCol =
+        rUpper === "TRENDING" ? COL_MINT : rUpper === "HIGH_VOL" ? COL_CORAL : COL_GOLD;
+      const rBg =
+        rUpper === "TRENDING" ? COL_MINT_DIM : rUpper === "HIGH_VOL" ? COL_CORAL_DIM : COL_CARD_HI;
+      const w = canvas.drawPill(rx, stripY + 12, `${sLabel}:${shortReg}`, rBg, rCol, 1, 6, 4);
+      rx += w + 8;
+      if (rx > 830) break;
+    }
+  }
+
+  const tsStr = `${formatTimeUtc(data.generatedAtMs ?? Date.now(), true)} UTC`;
+  canvas.drawTextRight(1040, stripY + 16, tsStr, COL_MUTED, 1);
 
   return canvas.toPngBuffer();
 }

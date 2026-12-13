@@ -70,6 +70,28 @@ export class PaperBroker {
     return r.takerFeeRate;
   }
 
+  /**
+   * Returns feeRate & slippageRate for an execution fill.
+   * When `orderExecutionMode === "maker_post_only"` and `!isStopOrEmergency`
+   * (normal limit entry, T1 partial, T2 take-profit), fee and slippage are 0.
+   * Stop-loss, kill-switch, and manual market close always pay real taker fee + slippage.
+   */
+  getEffectiveFeeForFill(
+    symbol: string,
+    isStopOrEmergency: boolean,
+    storedTakerFee?: number
+  ): { feeRate: number; slippageRate: number } {
+    if (this.config.risk.orderExecutionMode === "maker_post_only" && !isStopOrEmergency) {
+      return { feeRate: 0, slippageRate: 0 };
+    }
+    const feeRate =
+      storedTakerFee && storedTakerFee > 0 ? storedTakerFee : this.getEffectiveTakerFee(symbol);
+    return {
+      feeRate,
+      slippageRate: this.config.risk.slippageRate,
+    };
+  }
+
   constructor(config: BotConfig) {
     this.config = config;
     this.storage = new PaperStorage(config.dbPath, config.risk.initialCapital);
@@ -153,10 +175,11 @@ export class PaperBroker {
         };
       }
 
-      // Realistic market order entry: buy at ask1, sell at bid1, plus extra slippage buffer
+      // Realistic order entry: maker_post_only -> 0% fee & 0 slippage; taker_market -> ask1/bid1 + slippage
+      const entryFill = this.getEffectiveFeeForFill(signal.symbol, false);
       const baseFill =
         signal.side === "LONG" ? ticker.ask1 || ticker.lastPrice : ticker.bid1 || ticker.lastPrice;
-      const entryPrice = applySlippage(baseFill, signal.side, true, this.config.risk.slippageRate);
+      const entryPrice = applySlippage(baseFill, signal.side, true, entryFill.slippageRate);
 
       const stopLoss =
         signal.side === "LONG" ? entryPrice - signal.slDistance : entryPrice + signal.slDistance;
@@ -195,8 +218,8 @@ export class PaperBroker {
         return { opened: false, reason: sizing.rejectReason ?? "Rejeitado pelo Risk Manager." };
       }
 
-      const feeRate = this.getEffectiveTakerFee(signal.symbol);
-      const entryFee = sizing.notional * feeRate;
+      const takerRate = this.getEffectiveTakerFee(signal.symbol);
+      const entryFee = sizing.notional * entryFill.feeRate;
       if (state.cash < sizing.marginUsed + entryFee) {
         return { opened: false, reason: "Margem livre insuficiente após taxa de entrada." };
       }
@@ -225,7 +248,7 @@ export class PaperBroker {
         t1Hit: false,
         originalQuantity: sizing.quantity,
         partialRealizedPnlUsdt: 0,
-        effectiveTakerFeeRate: feeRate,
+        effectiveTakerFeeRate: takerRate,
       };
 
       state.cash -= pos.marginUsed + entryFee;
@@ -243,9 +266,16 @@ export class PaperBroker {
   ): ClosedTrade {
     return this.storage.runTransaction(() => {
       const state = this.storage.getState();
-      const exitPrice = applySlippage(rawExitPrice, pos.side, false, this.config.risk.slippageRate);
+      const isStopOrEmergency =
+        exitReason === "STOP_LOSS" || exitReason === "KILL_SWITCH" || exitReason === "MANUAL_CLOSE";
+      const exitFill = this.getEffectiveFeeForFill(
+        pos.symbol,
+        isStopOrEmergency,
+        pos.effectiveTakerFeeRate
+      );
+      const exitPrice = applySlippage(rawExitPrice, pos.side, false, exitFill.slippageRate);
       const exitNotional = exitPrice * pos.quantity;
-      const exitFee = exitNotional * (pos.effectiveTakerFeeRate || this.getEffectiveTakerFee(pos.symbol));
+      const exitFee = exitNotional * exitFill.feeRate;
       const grossPnl = calculateUnrealizedPnl(pos.side, pos.entryPrice, exitPrice, pos.quantity);
       const totalFees = pos.entryFeeUsdt + exitFee;
       const netPnl = grossPnl - totalFees - pos.fundingPaidUsdt + (pos.partialRealizedPnlUsdt ?? 0);
@@ -296,8 +326,9 @@ export class PaperBroker {
     if (pos.t1Hit || pos.quantity <= 0) return null;
     return this.storage.runTransaction(() => {
       const state = this.storage.getState();
-      const rate = pos.effectiveTakerFeeRate || this.getEffectiveTakerFee(pos.symbol);
-      const exitPrice = applySlippage(rawExitPrice, pos.side, false, this.config.risk.slippageRate);
+      const partialFill = this.getEffectiveFeeForFill(pos.symbol, false, pos.effectiveTakerFeeRate);
+      const rate = partialFill.feeRate;
+      const exitPrice = applySlippage(rawExitPrice, pos.side, false, partialFill.slippageRate);
       const closeQty = pos.quantity / 2;
       const gross = calculateUnrealizedPnl(pos.side, pos.entryPrice, exitPrice, closeQty);
       const exitFee = exitPrice * closeQty * rate;
@@ -312,7 +343,8 @@ export class PaperBroker {
       pos.entryFeeUsdt -= entryShare;
       pos.partialRealizedPnlUsdt = (pos.partialRealizedPnlUsdt ?? 0) + realized;
       pos.t1Hit = true;
-      const buffer = pos.entryPrice * rate * 2;
+      const bufferRate = pos.effectiveTakerFeeRate || this.getEffectiveTakerFee(pos.symbol);
+      const buffer = pos.entryPrice * bufferRate * 2;
       if (pos.side === "LONG") {
         pos.stopLoss = Math.max(pos.stopLoss, pos.entryPrice + buffer);
       } else {
@@ -327,6 +359,56 @@ export class PaperBroker {
         realizedPnlUsdt: realized,
         newStopLoss: pos.stopLoss,
       };
+    });
+  }
+
+  /** Updates Stop Loss and/or Take Profit on an open position with side-correct mark validation. */
+  updatePositionSlTp(
+    symbolRaw: string,
+    patch: { stopLoss?: number; takeProfit?: number }
+  ): Position {
+    const symbol = symbolRaw.trim().toUpperCase();
+    return this.storage.runTransaction(() => {
+      const pos = this.storage.getOpenPositions().find((p) => p.symbol === symbol);
+      if (!pos) {
+        throw new Error(`Sem posição aberta em ${symbol}.`);
+      }
+      const mark = this.getLatestPrice(symbol) ?? pos.entryPrice;
+      const nextSl =
+        patch.stopLoss !== undefined ? Number(patch.stopLoss) : pos.stopLoss;
+      const nextTp =
+        patch.takeProfit !== undefined ? Number(patch.takeProfit) : pos.takeProfit;
+
+      if (!Number.isFinite(nextSl) || nextSl <= 0) {
+        throw new Error("Stop Loss inválido.");
+      }
+      if (!Number.isFinite(nextTp) || nextTp < 0) {
+        throw new Error("Take Profit inválido.");
+      }
+
+      if (pos.side === "LONG") {
+        if (nextSl >= mark) {
+          throw new Error(`Stop Loss para LONG tem de ser inferior ao preço atual (${mark.toFixed(4)}).`);
+        }
+        if (nextTp !== 0 && nextTp <= mark) {
+          throw new Error(`Take Profit para LONG tem de ser superior ao preço atual (${mark.toFixed(4)}).`);
+        }
+      } else {
+        if (nextSl <= mark) {
+          throw new Error(`Stop Loss para SHORT tem de ser superior ao preço atual (${mark.toFixed(4)}).`);
+        }
+        if (nextTp !== 0 && nextTp >= mark) {
+          throw new Error(`Take Profit para SHORT tem de ser inferior ao preço atual (${mark.toFixed(4)}).`);
+        }
+      }
+
+      pos.stopLoss = nextSl;
+      pos.takeProfit = nextTp;
+      if (!pos.t1Hit) {
+        pos.t1Price = nextTp > 0 ? pos.entryPrice + 0.5 * (nextTp - pos.entryPrice) : 0;
+      }
+      this.storage.upsertOpenPosition(pos);
+      return pos;
     });
   }
 

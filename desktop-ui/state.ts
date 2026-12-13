@@ -7,9 +7,11 @@ import type {
   DeskReport,
   DeskResponse,
   FrontendAppState,
+  MacroStatus,
   NewsResponse,
   PreflightResponse,
   PublicSessionInfo,
+  StrategyCompareResponse,
   UpdateState,
 } from "./types.ts";
 
@@ -76,6 +78,10 @@ export const state = {
   tvSymbol: "BTC_USDT",
   tvInterval: "60",
   tvFullscreen: false,
+  tvChartMode: "tv" as "tv" | "bot",
+  botChartData: null as unknown | null,
+  botChartLoading: false,
+  botChartError: "",
   dashSubTab: "overview" as "overview" | "positions",
   termSubTab: "chart" as "chart" | "desk",
   researchSubTab: "news" as "news" | "simulator" | "glossary",
@@ -83,12 +89,19 @@ export const state = {
   newsError: "",
   newsData: null as NewsResponse | null,
   newsFilter: "all",
+  macroData: null as MacroStatus | null,
+  macroLoading: false,
+  macroError: "",
   btSymbol: "BTC_USDT",
   btStrategy: "",
   btDays: 30 as 30 | 90,
   btLoading: false,
   btError: "",
   btResult: null as BacktestResponse | null,
+  compareDays: 30 as 30 | 90,
+  compareLoading: false,
+  compareError: "",
+  compareResult: null as StrategyCompareResponse | null,
   preflightLoading: false,
   preflightResult: null as PreflightResponse | null,
   deskReports: [] as DeskReport[],
@@ -111,10 +124,20 @@ export function resetSessionState(): void {
   state.termSubTab = "chart";
   state.researchSubTab = "news";
   state.tvFullscreen = false;
+  state.tvChartMode = "tv";
+  state.botChartData = null;
+  state.botChartLoading = false;
+  state.botChartError = "";
   state.newsData = null;
   state.newsError = "";
+  state.macroData = null;
+  state.macroLoading = false;
+  state.macroError = "";
   state.btResult = null;
   state.btError = "";
+  state.compareResult = null;
+  state.compareLoading = false;
+  state.compareError = "";
   state.preflightResult = null;
   state.deskReports = [];
   state.deskUpdatedAt = 0;
@@ -154,10 +177,14 @@ export const backend = {
   getUpdateState: () => invoke<UpdateState>("updater_get_state"),
   checkForUpdates: () => invoke<UpdateState>("updater_check"),
   installUpdate: () => invoke<{ ok: boolean; message: string }>("updater_install"),
-  getCandles: (symbol: string, limit = 120) =>
-    invoke<unknown>("bot_get_candles", { symbol, limit }),
+  getCandles: (symbol: string, limit = 120, timeframe?: string) =>
+    invoke<unknown>("bot_get_candles", timeframe ? { symbol, limit, timeframe } : { symbol, limit }),
   getNews: (refresh = false) =>
     invoke<NewsResponse>("bot_get_news", { refresh }),
+  getMacro: (refresh = false) =>
+    invoke<MacroStatus & { ok?: boolean }>("bot_get_macro", { refresh }),
+  compareStrategies: (days: 30 | 90) =>
+    invoke<StrategyCompareResponse>("bot_compare_strategies", { days }),
   desk: async (symbol?: string): Promise<DeskResponse> => {
     try {
       return await invoke<DeskResponse>("bot_get_desk", symbol ? { symbol } : {});

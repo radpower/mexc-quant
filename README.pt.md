@@ -54,16 +54,18 @@
 ## Funcionalidades
 
 ### 1. Terminal Windows Nativo em Rust + Tauri v2 (~4.3 MB)
-- **5 Áreas de Trabalho & Terminal Pro Integrado (`v3.2.0`):** Barra lateral limpa com 5 áreas (**Visão Geral**, **Terminal**, **Análise & Guia**, **Telegram Bot**, **Definições**) e sub-separadores segmentados — **Visão Geral** junta-se a **Posições & Histórico**; o **Terminal** integra o gráfico **TradingView Pro** (`1m`–`1D`) com dock lateral em direto (Telemetria, Taxa real MEXC, Compra/Venda/Fecho rápido, sinal **Quant Desk**, Alerta rápido e barra inferior de posições abertas) + visão completa **Quant Desk (6)**; e **Análise & Guia** agrupa **Notícias Relevantes**, **Simulador & Backtest** e **Dicionário & Estratégias**.
+- **5 Áreas de Trabalho & Terminal Pro Integrado (`v3.3.0`):** Barra lateral limpa com 5 áreas (**Visão Geral**, **Terminal**, **Análise & Guia**, **Telegram Bot**, **Definições**) e sub-separadores segmentados — **Visão Geral** junta-se a **Posições & Histórico**; o **Terminal** alterna entre **TradingView** e **Gráfico Bot (SL/TP)** (velas SVG Obsidian interativas, volume, EMA20, linhas Entry/SL/T1/TP, marcadores históricos e edição ao vivo de SL/TP + **`SL → BE`** num clique) além da visão **Quant Desk (6)**; e **Análise & Guia** agrupa **Notícias + Calendário Macro**, **Simulador & Comparador de 12 Estratégias** e **Dicionário & Estratégias**.
 - **Interface Obsidian OLED, Temas & Atalhos:** Alterna entre os temas `OBSIDIAN`, `GRAPHITE` e `FROST`, muda instantaneamente entre **English** (por defeito) e **Português (PT-PT)**, usa o Modo Privacidade (tecla `H` ou ícone de olho para desfocar saldos) e atalhos rápidos (`1`–`5` áreas, `M` ordem manual, `R` atualizar, `Esc`).
 - **Isolamento de Contas & Segurança:** Cada utilizador tem conta própria (`scrypt` + token Bearer + base de dados SQLite isolada). **Criar Conta** aparece na primeira configuração do dispositivo; nos acessos seguintes entra com as tuas credenciais.
 - **Auto-Updater Verificado por SHA-256:** Verifica novas releases no GitHub, valida tamanho e checksum `SHA256SUMS.txt`, instala silenciosamente na tua pasta (`/D=<caminho>`) e reabre a app automaticamente.
 
-### 2. Comité Quant Desk, Regimes de Mercado & 11 Estratégias Causais
+### 2. Comité Quant Desk, Calendário Macro & 12 Estratégias Causais
 - **Comité Quant Desk & Deteção de Regime:** Classifica o regime em direto de cada ativo (`TRENDING` / `RANGING` / `HIGH_VOL` via ADX14, EMA 50/200 e ATR% vs mediana de 100 velas) e sintetiza argumentos Bull vs Bear + Juiz de Risco (`GO`, `GO SMALLER`, `NO-GO`) com confiança %, Entrada, Stop Loss, T1, T2 e R:R (`GET /api/v1/desk`).
+- **Calendário Macro Económico (FOMC / CPI / NFP) & Blackout Guard:** Acompanha eventos macro dos EUA de alto impacto (`NFP`, `CPI`, `PPI`, `PCE`, `FOMC`) via calendário determinístico + feed ao vivo (`GET /api/v1/macro`), envia pré-aviso 1h no Telegram e bloqueia novas entradas durante `±30m` (configurável `5–120m`).
 - **Notícias Relevantes ao Plano:** Recolhe notícias de cripto, metais, índices dos EUA e catalisadores macro em tempo real via RSS públicos (sem chaves pagas) e classifica cada notícia consoante os ativos e posições abertas do teu plano (`ALTO IMPACTO`, `RELEVANTE`, `MERCADO`).
-- **6 Mercados em Direto (Dados Públicos MEXC Futures):** `BTC_USDT`, `ETH_USDT`, `SOL_USDT`, `XAU_USDT`, `NAS100_USDT` e `SPX500_USDT` — sincronizados com as taxas reais por contrato da MEXC (`mexc_auto`: `0.00%–0.02%`) sem assinaturas pagas.
-- **11 Estratégias Estritamente Causais (Zero Lookahead Bias):**
+- **6 Mercados em Direto (Dados Públicos MEXC Futures):** `BTC_USDT`, `ETH_USDT`, `SOL_USDT`, `XAU_USDT`, `NAS100_USDT` e `SPX500_USDT` — sincronizados com as taxas reais por contrato da MEXC (`mexc_auto`: `0.00%–0.02%`) e modo opcional **Maker Post-Only (`0.00%` Taxa)** em entradas limit/T1/TP (aplicando taxa taker + slippage em stops e fechos de emergência).
+- **12 Estratégias Estritamente Causais (Zero Lookahead Bias):**
+  - `auto_regime_router` (Router causal de regime 1h: `trend_atr_breakout` com `ADX >= 22`, reversão à média RSI com `ADX < 19`, pausa em `HIGH_VOL`)
   - `scalp_1m_active` (1m EMA 5/15 + RSI 10 + breakout 3 velas + filtro ADX)
   - `scalp_5m_momentum` (5m EMA 9/21 + RSI + breakout 5 velas + filtro ADX)
   - `intraday_15m_momentum` (15m EMA 20/50 + RSI + breakout de 8 velas)
@@ -75,12 +77,12 @@
   - `turtle_4h_trend` (Breakout Turtle 55 velas 4h + trailing stop 4h)
   - `crypto_vol_trend` (1h EMA 20/100 + ADX >= 22 + breakout de tendência 24 velas)
   - `dual_momentum` (1h ROC 24h + inclinação EMA 50 + confirmação RSI)
-- **Saídas Parciais T1/T2 & Ordens Manuais:** Realiza automaticamente 50% em `T1` (movendo o Stop Loss para breakeven + buffer de taxas) e deixa os restantes 50% correr até `T2` com trailing stop desbloqueado apenas após `>= 0.8R` de lucro. Abre ordens manuais `LONG` ou `SHORT` no Dashboard e corre a checklist Live nas Definições.
+- **Saídas Parciais T1/T2, Edição de SL/TP & Ordens Manuais:** Realiza automaticamente 50% em `T1` (movendo o Stop Loss para breakeven + buffer de taxas) e deixa os restantes 50% correr até `T2` com trailing stop desbloqueado apenas após `>= 0.8R` de lucro. Edita SL/TP ao vivo ou move `SL → BE` no Terminal e define o **Limite Máx por Ordem Live (USDT)** nas Definições.
 
-### 3. Quality Gate de Backtest, Análise & Bot Telegram Visual
-- **Backtest Histórico, Métricas de Risco & Simulador What-If:** Descarrega velas reais da MEXC (`30D` / `90D`), analisa retorno, win rate, **Sortino**, **Sharpe**, **Calmar**, **Expectância (R)**, profit factor, drawdown e uma **Quality Checklist** de 6 pontos, aplicando parâmetros na Cloud num clique.
+### 3. Comparador de 12 Estratégias, Análise & Telegram Executivo PNG
+- **Comparador de Portfólio (12 Estratégias) & Backtest:** Classifica todas as 12 estratégias em simultâneo no teu portfólio (`30D` / `90D`) por Retorno %, Drawdown Máx, Profit Factor, **Sharpe**, **Sortino**, **Calmar**, **Expectância (R)** e **Quality Checklist** de 6 pontos, aplicando a vencedora num clique.
 - **Análise por Ativo, Calendário 90D & Diário de Trades:** PnL desagregado por símbolo, melhor hora UTC, sequências máximas de ganhos/perdas, mapa de calor diário, exportação CSV e notas editáveis por trade em SQLite.
-- **Gráficos PNG Obsidian & Espelho Telegram Interativo:** Gera gráficos PNG em modo escuro `#080A0D` de curva de equity e velas 1H com níveis Entry/SL/T1/TP diretamente no Telegram (`/chart`), usa menus interativos (`/desk`, `/news`, `/strategy`, `/risk`, `/trade`), fecha posições individuais por botão, recebe resumos semanais ao domingo e alertas automáticos de novas releases do GitHub (`ReleaseWatcher`).
+- **Relatórios PNG Executivos (`1080×720`) & Espelho Telegram Interativo:** Gera relatórios Obsidian OLED de alta resolução (`/report` sob pedido, resumo diário às `21:00 UTC` e executivo ao domingo), gráficos de equity e velas 1H (`/chart`), `/desk`, `/news`, `/strategy`, `/risk`, `/trade`, botões `SL→BE` e fecho por posição, e alertas automáticos de novas releases do GitHub (`ReleaseWatcher`).
 
 ---
 
@@ -153,9 +155,9 @@ curl http://<IP-DO-SERVIDOR>:8787/api/v1/health
 | **Kill-Switch de Emergência** | `-20%` desde o pico | Fecha todas as posições ao mercado, pausa entradas e avisa no Telegram |
 | **Limite de Perda Diária** | Configurável (`% / dia UTC`) | Bloqueia novas entradas até às `00:00 UTC` caso o limite seja atingido |
 | **Dimensionamento & Exposição** | `Fixed` (`1.0%`), `Vol-Scaled` ou `Quarter-Kelly` (`<= 1.0x`) · `3x` defeito (`1x–50x`), máx `3` pos (`1–12`), `1`/cluster (`1–6`) | Calcula tamanho pela distância ao SL evitando sobre-exposição |
-| **Leis de Trading** | Cool-off 3 perdas (`45m`), cooldown pós-SL (`15m`), Don't Chase (`<= 1 ATR`), Stop mín (`>= 0.5 ATR`), R:R mín (`>= 1.5`), Gate EV (`>= 4x` custos) | Bloqueia revenge trading, stops curtos e setups com expectativa negativa |
+| **Leis de Trading & Macro Guard** | Cool-off 3 perdas (`45m`), cooldown pós-SL (`15m`), Don't Chase (`<= 1 ATR`), Stop mín (`>= 0.5 ATR`), R:R mín (`>= 1.5`), Gate EV (`>= 4x` custos), Blackout FOMC/CPI/NFP (`±30m`) | Bloqueia revenge trading, picos macro e setups com expectativa negativa |
 | **Sessão TradFi & Spread** | Bloqueio ao fim de semana (`Sex 21:00` → `Dom 23:00 UTC`) · Spread máx `0.15%` | Evita gaps ilíquidos e spreads largos em Ouro e Índices |
-| **Custos Reais MEXC** | `mexc_auto` (`0.00%–0.02%` taxa taker real + `0.01%` slippage + funding `8h`) ou `Stress-Test (0.06%)` | Reflete as taxas reais por contrato da MEXC com opção conservadora |
+| **Custos Reais & Execução** | `mexc_auto` (`0.00%–0.02%` taker + `0.01%` slippage), `Maker Post-Only` (`0.00%` em entrada/T1/TP; taker em SL) ou `Stress-Test (0.06%)` · Cap Live `50 USDT` | Reflete taxas reais da MEXC e limita exposição em ordens Live |
 
 ---
 
@@ -168,6 +170,7 @@ curl http://<IP-DO-SERVIDOR>:8787/api/v1/health
 | Comando | Ação |
 | :--- | :--- |
 | `/status` | Equity atual, drawdown (`X% / 20%`), posições abertas, estratégia e dias ativos |
+| `/report` | Relatório executivo PNG Obsidian `1080×720` (`daily` / `weekly` / live) |
 | `/chart` | Gráficos PNG Obsidian `#080A0D` da curva de equity e velas 1H com Entry/SL/T1/TP |
 | `/desk` | Parecer do Comité Quant Desk (`GO` / `GO SMALLER` / `NO-GO`) e análise Bull/Bear |
 | `/news` | Radar de notícias ligado ao plano (`ALTO IMPACTO` / `RELEVANTE` / `MERCADO`) |

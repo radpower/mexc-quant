@@ -59,6 +59,13 @@ export interface CloudApiProfileAdapter {
     profileId: string,
     params: { symbol: string; strategyName: string; days: number }
   ) => Promise<unknown>;
+  runBacktestCompareForProfile?: (profileId: string, days: number) => Promise<unknown>;
+  getMacroForProfile?: (profileId: string, forceRefresh: boolean) => Promise<unknown>;
+  updateSlTpForProfile?: (
+    profileId: string,
+    symbol: string,
+    patch: { stopLoss?: number; takeProfit?: number }
+  ) => Promise<unknown> | unknown;
   runLivePreflightForProfile?: (
     profileId: string,
     params: { apiKey: string; apiSecret: string }
@@ -450,6 +457,65 @@ export class CloudApiServer {
             200,
             await this.adapter.runBacktestForProfile(profileId, { symbol, strategyName, days })
           );
+        } catch (err) {
+          return sendJson(res, 400, { ok: false, error: err instanceof Error ? err.message : String(err) });
+        }
+      }
+
+      if (method === "GET" && url.pathname === "/api/v1/macro") {
+        if (!this.adapter.getMacroForProfile) {
+          return sendJson(res, 501, { ok: false, error: "Macro calendar unavailable" });
+        }
+        const refresh = url.searchParams.get("refresh") === "1";
+        try {
+          return sendJson(res, 200, await this.adapter.getMacroForProfile(profileId, refresh));
+        } catch (err) {
+          return sendJson(res, 400, { ok: false, error: err instanceof Error ? err.message : String(err) });
+        }
+      }
+
+      if (method === "POST" && url.pathname === "/api/v1/update-sl-tp") {
+        if (!this.adapter.updateSlTpForProfile) {
+          return sendJson(res, 501, { ok: false, error: "SL/TP update unavailable" });
+        }
+        let body: Record<string, unknown>;
+        try {
+          body = await readJsonBody(req);
+        } catch (err) {
+          return sendJson(res, 400, { ok: false, error: err instanceof Error ? err.message : "Invalid JSON" });
+        }
+        const sym = String(body.symbol || "").trim().toUpperCase();
+        if (!sym) return sendJson(res, 400, { ok: false, error: "Missing symbol" });
+        const patch: { stopLoss?: number; takeProfit?: number } = {};
+        if (body.stopLoss !== undefined && body.stopLoss !== null && body.stopLoss !== "") {
+          patch.stopLoss = Number(body.stopLoss);
+        }
+        if (body.takeProfit !== undefined && body.takeProfit !== null && body.takeProfit !== "") {
+          patch.takeProfit = Number(body.takeProfit);
+        }
+        if (patch.stopLoss === undefined && patch.takeProfit === undefined) {
+          return sendJson(res, 400, { ok: false, error: "Provide stopLoss and/or takeProfit" });
+        }
+        try {
+          return sendJson(res, 200, await this.adapter.updateSlTpForProfile(profileId, sym, patch));
+        } catch (err) {
+          return sendJson(res, 400, { ok: false, error: err instanceof Error ? err.message : String(err) });
+        }
+      }
+
+      if (method === "POST" && url.pathname === "/api/v1/backtest-compare") {
+        if (!this.adapter.runBacktestCompareForProfile) {
+          return sendJson(res, 501, { ok: false, error: "Backtest compare unavailable" });
+        }
+        let body: Record<string, unknown>;
+        try {
+          body = await readJsonBody(req);
+        } catch (err) {
+          return sendJson(res, 400, { ok: false, error: err instanceof Error ? err.message : "Invalid JSON" });
+        }
+        const days = Number(body.days) === 90 ? 90 : 30;
+        try {
+          return sendJson(res, 200, await this.adapter.runBacktestCompareForProfile(profileId, days));
         } catch (err) {
           return sendJson(res, 400, { ok: false, error: err instanceof Error ? err.message : String(err) });
         }
