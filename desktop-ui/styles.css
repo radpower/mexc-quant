@@ -1912,7 +1912,7 @@ body.privacy-mode .money-val:hover {
 }
 .terminal-body {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 326px;
+  grid-template-columns: minmax(0, 1fr) 344px;
   gap: 10px;
   height: calc(100vh - 246px);
   min-height: 460px;
@@ -1924,6 +1924,7 @@ body.privacy-mode .money-val:hover {
   display: none;
 }
 .terminal-chart-col {
+  position: relative;
   padding: 0;
   overflow: hidden;
   background: #0a0c10;
@@ -1934,10 +1935,16 @@ body.privacy-mode .money-val:hover {
   display: flex;
   flex-direction: column;
   gap: 10px;
+  min-width: 0;
+  overflow-x: hidden;
   overflow-y: auto;
-  padding-right: 2px;
+  padding-right: 4px;
+  padding-bottom: 12px;
 }
 .terminal-dock-card {
+  flex-shrink: 0;
+  min-width: 0;
+  overflow: hidden;
   background: var(--color-surface);
   border: 1px solid var(--color-line);
   border-radius: 13px;
@@ -1960,12 +1967,15 @@ body.privacy-mode .money-val:hover {
   display: flex;
   flex-direction: column;
   gap: 2px;
+  min-width: 0;
 }
 .terminal-kv-grid > div > span:first-child {
   color: var(--color-faint);
   font-size: 10px;
 }
 .terminal-pos-box {
+  min-width: 0;
+  overflow: hidden;
   padding: 9px 10px;
   border-radius: 10px;
   background: var(--color-panel);
@@ -1974,7 +1984,7 @@ body.privacy-mode .money-val:hover {
 }
 .terminal-trade-row {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
   margin-top: 8px;
 }
@@ -1994,6 +2004,13 @@ body.privacy-mode .money-val:hover {
   display: grid;
   grid-template-columns: 58px minmax(0, 1fr) 36px;
   gap: 6px;
+}
+.terminal-dock .input,
+.terminal-dock .select {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
 }
 .select-sm, .input-sm {
   height: 30px;
@@ -2081,6 +2098,39 @@ body.privacy-mode .money-val:hover {
   touch-action: none;
 }
 
+.bot-lw-host {
+  width: 100%;
+  flex: 1;
+  min-height: 360px;
+  position: relative;
+}
+
+.tv-pos-hud {
+  position: absolute;
+  left: 12px;
+  right: 68px;
+  bottom: 42px;
+  z-index: 15;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 7px 11px;
+  border-radius: 11px;
+  background: rgb(8 10 14 / 0.86);
+  backdrop-filter: blur(10px);
+  border: 1px solid rgb(var(--ok-rgb) / 0.35);
+  box-shadow: 0 10px 28px -8px rgb(0 0 0 / 0.7);
+}
+.tv-pos-hud-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-size: 11.5px;
+}
+
 .term-sltp-edit {
   margin-top: 9px;
   padding-top: 9px;
@@ -2088,8 +2138,11 @@ body.privacy-mode .money-val:hover {
 }
 .term-sltp-inputs {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 6px;
+}
+.term-sltp-inputs > div {
+  min-width: 0;
 }
 .term-sltp-inputs label {
   display: block;

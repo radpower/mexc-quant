@@ -1,6 +1,6 @@
 {
   "name": "mexc-quant-bot",
-  "version": "3.3.1",
+  "version": "3.3.2",
   "description": "MEXC Quant — Systematic Futures Research, Walk-Forward Backtester & 24/7 Paper Trading Desktop App",
   "author": "MEXC Quant",
   "repository": {
@@ -74,6 +74,7 @@
   },
   "dependencies": {
     "@tauri-apps/api": "^2.13.0",
-    "@tauri-apps/plugin-shell": "^2.6.0"
+    "@tauri-apps/plugin-shell": "^2.6.0",
+    "lightweight-charts": "^5.4.0"
   }
 }

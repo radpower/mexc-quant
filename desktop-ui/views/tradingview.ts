@@ -1,7 +1,10 @@
+import { mountOrUpdateBotLwChart, destroyBotLwChart, type BotLwCandle, type BotLwTradeMark } from "../botLwChart.ts";
 import { esc, fmtMoney, fmtPrice, ICONS, shortSym } from "../format.ts";
 import { getLang, t } from "../i18n.ts";
 import { state } from "../state.ts";
 import type { CloudSnapshot, DeskReport, MarketCardSnapshot, OpenPositionWithMark } from "../types.ts";
+
+export { destroyBotLwChart };
 
 export interface TvSymbolSpec {
   botSymbol: string;
@@ -152,6 +155,13 @@ export function handleBotChartPointerMove(e: PointerEvent): void {
   if (readout && lastBotCandles[idx]) readout.innerHTML = formatReadoutHtml(lastBotCandles[idx]!);
 }
 
+function fmtInputPrice(v: number): string {
+  if (!Number.isFinite(v) || v <= 0) return "0";
+  if (v >= 100) return v.toFixed(2);
+  if (v >= 1) return v.toFixed(4);
+  return v.toFixed(6);
+}
+
 function buildBotChartInnerHtml(snap: CloudSnapshot): string {
   const sym = state.tvSymbol;
   const tf = TV_TO_MEXC_TF[state.tvInterval] || "Min60";
@@ -161,187 +171,108 @@ function buildBotChartInnerHtml(snap: CloudSnapshot): string {
         <span class="badge badge-ok mono">${esc(shortSym(sym))} · ${esc(tf)}</span>
         <span id="botChartReadout" class="mono candle-readout" style="margin-top:0;">${esc(t("candle.loading"))}</span>
       </div>
-      <span class="mono text-faint" style="font-size:10.5px;">${esc(t("term.botChartTfNote", { tf }))}</span>
+      <span class="mono text-faint" style="font-size:10.5px;">EMA20 · ${esc(t("term.botChartTfNote", { tf }))}</span>
     </div>`;
 
   if (state.botChartLoading && !state.botChartData) {
-    lastBotCandles = [];
-    return `${headerBar}<div class="candle-loading" style="height:calc(100% - 42px);"><span class="spinner"></span> ${esc(t("candle.loading"))}</div>`;
+    destroyBotLwChart();
+    return `${headerBar}<div class="candle-loading" style="flex:1;min-height:300px;"><span class="spinner"></span> ${esc(t("candle.loading"))}</div>`;
   }
   if (state.botChartError && !state.botChartData) {
-    lastBotCandles = [];
-    return `${headerBar}<div class="candle-loading text-bad" style="height:calc(100% - 42px);">${esc(state.botChartError)}</div>`;
+    destroyBotLwChart();
+    return `${headerBar}<div class="candle-loading text-bad" style="flex:1;min-height:300px;">${esc(state.botChartError)}</div>`;
   }
 
   const raw = state.botChartData;
   const candles = parseBotCandles(raw);
-  lastBotCandles = candles;
   if (candles.length < 2) {
-    return `${headerBar}<div class="candle-loading text-muted" style="height:calc(100% - 42px);">${esc(t("candle.empty", { sym: shortSym(sym) }))}</div>`;
+    destroyBotLwChart();
+    return `${headerBar}<div class="candle-loading text-muted" style="flex:1;min-height:300px;">${esc(t("candle.empty", { sym: shortSym(sym) }))}</div>`;
   }
+
+  return `${headerBar}<div id="botLwChartHost" class="bot-lw-host"></div>`;
+}
+
+function renderBotChartSeries(snap: CloudSnapshot): void {
+  const host = document.getElementById("botLwChartHost");
+  if (!host) return;
+  const sym = state.tvSymbol;
+  const tf = TV_TO_MEXC_TF[state.tvInterval] || "Min60";
+  const raw = state.botChartData;
+  const candles: BotLwCandle[] = parseBotCandles(raw);
+  if (candles.length < 2) return;
 
   const resp = (raw && typeof raw === "object" ? raw : {}) as {
-    openPosition?: Record<string, unknown> | null;
     recentTrades?: Array<Record<string, unknown>>;
   };
-  const snapPos = snap.openPositionsWithMark.find((p) => p.symbol === sym);
-  const deskRep = state.deskReports.find((r) => r.symbol === sym);
+  const snapPos = snap.openPositionsWithMark.find((p) => p.symbol === sym) ?? null;
+  const deskRep = state.deskReports.find((r) => r.symbol === sym) ?? null;
 
-  const levels: Array<{ label: string; price: number; color: string; dash?: boolean }> = [];
-  const marks: Array<{ t: number; price: number; kind: "entry" | "exit"; side: string; win?: boolean }> = [];
-
-  if (snapPos) {
-    levels.push({ label: `ENTRY ${snapPos.side}`, price: snapPos.entryPrice, color: "#7aa2ff" });
-    if (snapPos.stopLoss > 0) levels.push({ label: "SL", price: snapPos.stopLoss, color: "#f08a8f" });
-    if (snapPos.t1Price && snapPos.t1Price > 0) {
-      levels.push({ label: snapPos.t1Hit ? "T1 ✓" : "T1 (50%)", price: snapPos.t1Price, color: "#f2c477", dash: true });
-    }
-    if (snapPos.takeProfit > 0) levels.push({ label: "TP (T2)", price: snapPos.takeProfit, color: "#7fe3c4" });
-    marks.push({ t: bcNormTs(snapPos.entryTime), price: snapPos.entryPrice, kind: "entry", side: snapPos.side });
-  } else if (resp.openPosition) {
-    const op = resp.openPosition;
-    const en = bcNum(op.entryPrice);
-    const sl = bcNum(op.stopLoss);
-    const tp = bcNum(op.takeProfit);
-    if (en > 0) levels.push({ label: `ENTRY ${String(op.side || "")}`, price: en, color: "#7aa2ff" });
-    if (sl > 0) levels.push({ label: "SL", price: sl, color: "#f08a8f" });
-    if (tp > 0) levels.push({ label: "TP", price: tp, color: "#7fe3c4" });
-  } else if (deskRep) {
-    if (deskRep.entry > 0) levels.push({ label: "DESK ENTRY", price: deskRep.entry, color: "#7aa2ff", dash: true });
-    if (deskRep.stopLoss > 0) levels.push({ label: "DESK SL", price: deskRep.stopLoss, color: "#f08a8f", dash: true });
-    if (deskRep.target1 > 0) levels.push({ label: "DESK T1", price: deskRep.target1, color: "#f2c477", dash: true });
-    if (deskRep.target2 > 0) levels.push({ label: "DESK T2", price: deskRep.target2, color: "#7fe3c4", dash: true });
-  }
-
-  const trades = (
+  const rawTrades = (
     resp.recentTrades && resp.recentTrades.length
       ? resp.recentTrades
       : (snap.closedTrades.filter((tr) => tr.symbol === sym) as unknown as Array<Record<string, unknown>>)
   ).slice(0, 20);
-  for (const tr of trades) {
+  const recentTrades: BotLwTradeMark[] = [];
+  for (const tr of rawTrades) {
     const side = String(tr.side ?? "");
     const pnl = bcNum(tr.pnl ?? tr.netPnlUsdt);
-    marks.push({ t: bcNormTs(bcNum(tr.entryTime)), price: bcNum(tr.entryPrice), kind: "entry", side });
-    marks.push({ t: bcNormTs(bcNum(tr.exitTime)), price: bcNum(tr.exitPrice), kind: "exit", side, win: pnl >= 0 });
+    const et = bcNormTs(bcNum(tr.entryTime));
+    const ep = bcNum(tr.entryPrice);
+    const xt = bcNormTs(bcNum(tr.exitTime));
+    const xp = bcNum(tr.exitPrice);
+    if (et > 0 && ep > 0) recentTrades.push({ t: et, price: ep, kind: "entry", side });
+    if (xt > 0 && xp > 0) recentTrades.push({ t: xt, price: xp, kind: "exit", side, win: pnl >= 0 });
   }
 
-  let lo = Math.min(...candles.map((c) => c.l));
-  let hi = Math.max(...candles.map((c) => c.h));
-  const span0 = hi - lo || hi * 0.01;
-  for (const lv of levels) {
-    if (lv.price > hi && lv.price < hi + span0 * 1.4) hi = lv.price;
-    if (lv.price < lo && lv.price > lo - span0 * 1.4) lo = lv.price;
-  }
-  const pad = (hi - lo) * 0.06;
-  lo -= pad;
-  hi += pad;
-  lastBotLo = lo;
-  lastBotHi = hi;
-
-  const n = candles.length;
-  const maxV = Math.max(...candles.map((c) => c.v), 1);
-  const plotW = BC_W - BC_PAD_R - BC_PAD_L;
-  const slot = plotW / n;
-  const bw = Math.max(2, slot * 0.64);
-  const xAt = (i: number): number => BC_PAD_L + slot * (i + 0.5);
-  const yAt = (p: number): number => 10 + ((hi - p) / (hi - lo || 1)) * (BC_PRICE_B - 10);
-
-  // EMA 20 curve
-  const k = 2 / 21;
-  let emaVal = candles[0]!.c;
-  const emaPts = candles.map((c, i) => {
-    emaVal = i === 0 ? c.c : c.c * k + emaVal * (1 - k);
-    return `${i === 0 ? "M" : "L"}${xAt(i).toFixed(1)},${yAt(emaVal).toFixed(1)}`;
+  mountOrUpdateBotLwChart(host, {
+    symbol: sym,
+    timeframe: tf,
+    theme: state.theme,
+    candles,
+    openPosition: snapPos,
+    recentTrades,
+    deskReport: deskRep,
   });
-
-  const grid: string[] = [];
-  for (let g = 0; g <= 5; g++) {
-    const p = lo + ((hi - lo) * g) / 5;
-    const y = yAt(p);
-    grid.push(`<line x1="${BC_PAD_L}" x2="${BC_W - BC_PAD_R}" y1="${y.toFixed(1)}" y2="${y.toFixed(1)}" class="cg-grid"/>`);
-    grid.push(`<text x="${BC_W - BC_PAD_R + 6}" y="${(y + 3.5).toFixed(1)}" class="cg-axis">${fmtPrice(p)}</text>`);
-  }
-  const step = Math.max(1, Math.round(n / 6));
-  for (let i = 0; i < n; i += step) {
-    grid.push(`<text x="${xAt(i).toFixed(1)}" y="${BC_H - 4}" class="cg-axis" text-anchor="middle">${fmtBcTime(candles[i]!.t).slice(0, 5)}</text>`);
-  }
-
-  const bars = candles
-    .map((c, i) => {
-      const up = c.c >= c.o;
-      const col = up ? "#7fe3c4" : "#f08a8f";
-      const x = xAt(i);
-      const yo = yAt(c.o);
-      const yc = yAt(c.c);
-      const vh = (c.v / maxV) * (BC_VOL_B - BC_VOL_T);
-      return `<g>
-        <line x1="${x.toFixed(1)}" x2="${x.toFixed(1)}" y1="${yAt(c.h).toFixed(1)}" y2="${yAt(c.l).toFixed(1)}" stroke="${col}" stroke-width="1.2"/>
-        <rect x="${(x - bw / 2).toFixed(1)}" y="${Math.min(yo, yc).toFixed(1)}" width="${bw.toFixed(1)}" height="${Math.max(1.2, Math.abs(yc - yo)).toFixed(1)}" fill="${col}" rx="1"/>
-        <rect x="${(x - bw / 2).toFixed(1)}" y="${(BC_VOL_B - vh).toFixed(1)}" width="${bw.toFixed(1)}" height="${vh.toFixed(1)}" fill="${col}" opacity="0.3" rx="1"/>
-      </g>`;
-    })
-    .join("");
-
-  const lvSvg = levels
-    .map((lv) => {
-      const y = yAt(lv.price);
-      if (y < 4 || y > BC_PRICE_B + 4) return "";
-      return `<line x1="${BC_PAD_L}" x2="${BC_W - BC_PAD_R}" y1="${y.toFixed(1)}" y2="${y.toFixed(1)}" stroke="${lv.color}" stroke-width="1.3" ${lv.dash ? 'stroke-dasharray="5 4"' : ""} opacity="0.9"/>
-        <rect x="${BC_W - BC_PAD_R}" y="${(y - 9).toFixed(1)}" width="${BC_PAD_R - 2}" height="18" rx="4" fill="${lv.color}"/>
-        <text x="${BC_W - BC_PAD_R + 5}" y="${(y + 3.5).toFixed(1)}" class="cg-tag">${fmtPrice(lv.price)}</text>
-        <text x="${BC_PAD_L + 6}" y="${(y - 4).toFixed(1)}" class="cg-lvl" fill="${lv.color}">${esc(lv.label)}</text>`;
-    })
-    .join("");
-
-  const t0 = candles[0]!.t;
-  const tN = candles[n - 1]!.t + (candles[n - 1]!.t - candles[n - 2]!.t);
-  const markSvg = marks
-    .filter((m) => m.t >= t0 && m.t <= tN && m.price > 0)
-    .map((m) => {
-      let idx = 0;
-      for (let i = 0; i < n; i++) if (candles[i]!.t <= m.t) idx = i;
-      const x = xAt(idx);
-      const y = yAt(m.price);
-      if (y < 4 || y > BC_PRICE_B) return "";
-      if (m.kind === "entry") {
-        const up = m.side === "LONG";
-        const d = up
-          ? `M${x - 6},${y + 11} L${x + 6},${y + 11} L${x},${y + 1} Z`
-          : `M${x - 6},${y - 11} L${x + 6},${y - 11} L${x},${y - 1} Z`;
-        return `<path d="${d}" fill="#7aa2ff" stroke="#0a0a0a" stroke-width="1"><title>${esc(m.side)} @ ${fmtPrice(m.price)}</title></path>`;
-      }
-      const col = m.win ? "#7fe3c4" : "#f08a8f";
-      return `<g><circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="5.5" fill="${col}" stroke="#0a0a0a" stroke-width="1.5"/><text x="${x.toFixed(1)}" y="${(y + 3).toFixed(1)}" text-anchor="middle" font-size="8" font-weight="700" fill="#0a0a0a">✓</text><title>Exit @ ${fmtPrice(m.price)}</title></g>`;
-    })
-    .join("");
-
-  const lastBar = candles[n - 1]!;
-  return `
-    <div class="bot-chart-bar">
-      <div style="display:flex;align-items:center;gap:8px;min-width:0;">
-        <span class="badge badge-ok mono">${esc(shortSym(sym))} · ${esc(tf)}</span>
-        <span id="botChartReadout" class="mono candle-readout" style="margin-top:0;">${formatReadoutHtml(lastBar)}</span>
-      </div>
-      <span class="mono text-faint" style="font-size:10.5px;">EMA20 · ${esc(t("term.botChartTfNote", { tf }))}</span>
-    </div>
-    <svg id="botChartSvg" viewBox="0 0 ${BC_W} ${BC_H}" class="bot-chart-svg">
-      ${grid.join("")}
-      <line x1="${BC_PAD_L}" x2="${BC_W - BC_PAD_R}" y1="${BC_VOL_T - 6}" y2="${BC_VOL_T - 6}" class="cg-grid"/>
-      <path d="${emaPts.join(" ")}" fill="none" stroke="#f2c477" stroke-width="1.4" opacity="0.8"/>
-      ${bars}${lvSvg}${markSvg}
-      <g id="bcCross" style="opacity:0;pointer-events:none">
-        <line id="bcV" y1="6" y2="${BC_VOL_B}" class="cg-cross"/>
-        <line id="bcH" x1="${BC_PAD_L}" x2="${BC_W - BC_PAD_R}" class="cg-cross"/>
-        <rect id="bcPriceBox" x="${BC_W - BC_PAD_R}" width="${BC_PAD_R - 2}" height="18" rx="4" fill="#fff"/>
-        <text id="bcPriceTxt" x="${BC_W - BC_PAD_R + 5}" class="cg-tag"></text>
-      </g>
-    </svg>`;
 }
 
 export function patchBotChartBox(snap: CloudSnapshot): void {
   const box = document.getElementById("botChartContainer");
   if (!box) return;
+  const raw = state.botChartData;
+  const candles = parseBotCandles(raw);
+  const existingHost = document.getElementById("botLwChartHost");
+  if (existingHost && candles.length >= 2) {
+    renderBotChartSeries(snap);
+    return;
+  }
   box.innerHTML = buildBotChartInnerHtml(snap);
+  if (candles.length >= 2) {
+    renderBotChartSeries(snap);
+  }
+}
+
+function buildTvHudHtml(snap: CloudSnapshot, sym: string): string {
+  const pos = snap.openPositionsWithMark.find((p) => p.symbol === sym);
+  if (!pos) return "";
+  const tpTxt = pos.takeProfit > 0 ? fmtPrice(pos.takeProfit) : "Trailing";
+  const t1Txt = pos.t1Price && pos.t1Price > 0 ? ` · T1 ${fmtPrice(pos.t1Price)}${pos.t1Hit ? " ✓" : ""}` : "";
+  return `
+    <div id="tvPositionHud" class="tv-pos-hud">
+      <div class="tv-pos-hud-left mono">
+        <span class="badge ${pos.side === "LONG" ? "badge-ok" : "badge-bad"}">${pos.side} ${pos.leverage}x</span>
+        <span>E <b>${fmtPrice(pos.entryPrice)}</b></span>
+        <span class="text-bad">SL <b>${fmtPrice(pos.stopLoss)}</b></span>
+        <span class="text-ok">TP <b>${tpTxt}</b>${esc(t1Txt)}</span>
+        <span class="money-val ${pos.unrealizedPnl >= 0 ? "text-ok" : "text-bad"}" style="font-weight:700;">
+          ${fmtMoney(pos.unrealizedPnl, true)} USDT
+        </span>
+      </div>
+      <button type="button" class="btn btn-primary btn-sm" data-chart-mode="bot" title="${esc(t("term.tvHudNote"))}">
+        ${esc(t("term.viewLines"))}
+      </button>
+    </div>
+  `;
 }
 
 export function resolveTvSymbol(botSymbol: string): TvSymbolSpec {
@@ -458,11 +389,11 @@ function buildDockPositionHtml(sym: string, pos?: OpenPositionWithMark): string 
           <div class="term-sltp-inputs">
             <div>
               <label for="termEditSl">${esc(t("term.slLabel"))}</label>
-              <input id="termEditSl" type="number" step="any" min="0" class="input input-sm mono" value="${pos.stopLoss}" />
+              <input id="termEditSl" type="number" step="any" min="0" class="input input-sm mono" value="${esc(fmtInputPrice(pos.stopLoss))}" />
             </div>
             <div>
               <label for="termEditTp">${esc(t("term.tpLabel"))}</label>
-              <input id="termEditTp" type="number" step="any" min="0" class="input input-sm mono" value="${pos.takeProfit}" />
+              <input id="termEditTp" type="number" step="any" min="0" class="input input-sm mono" value="${esc(fmtInputPrice(pos.takeProfit))}" />
             </div>
           </div>
           <div class="terminal-trade-row" style="margin-top:6px;">
@@ -721,7 +652,7 @@ export function renderTerminalHtml(snap: CloudSnapshot): string {
             frameborder="0"
             scrolling="no"
             allowfullscreen
-          ></iframe>`;
+          ></iframe><div id="tvPositionHudSlot">${buildTvHudHtml(snap, state.tvSymbol)}</div>`;
 
   return `
     ${subBar}
@@ -793,6 +724,9 @@ export function patchTerminalInPlace(snap: CloudSnapshot): boolean {
   }
   if (state.tvChartMode === "bot") {
     patchBotChartBox(snap);
+  } else {
+    const hudSlot = document.getElementById("tvPositionHudSlot");
+    if (hudSlot) hudSlot.innerHTML = buildTvHudHtml(snap, state.tvSymbol);
   }
   return true;
 }

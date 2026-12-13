@@ -57,7 +57,7 @@ import {
 import { patchTelegramInPlace, renderTelegramHtml } from "./views/telegram.ts";
 import {
   buildTradingViewUrl,
-  handleBotChartPointerMove,
+  destroyBotLwChart,
   patchBotChartBox,
   patchTerminalDeskOnly,
   patchTerminalInPlace,
@@ -391,11 +391,15 @@ function renderActiveTab(
   if (
     state.activeTab === "terminal" &&
     state.termSubTab === "chart" &&
-    state.tvChartMode === "bot" &&
-    !state.botChartData &&
-    !state.botChartLoading
+    state.tvChartMode === "bot"
   ) {
-    void loadBotChart();
+    if (!state.botChartData && !state.botChartLoading) {
+      void loadBotChart();
+    } else if (state.botChartData) {
+      requestAnimationFrame(() => {
+        if (state.app?.snapshot) patchBotChartBox(state.app.snapshot);
+      });
+    }
   }
   if (state.activeTab === "terminal" && state.deskReports.length === 0 && !state.deskLoading) {
     void loadDeskReports();
@@ -619,6 +623,7 @@ async function runUpdateInstall(): Promise<void> {
 
 function switchTab(nextTab: TabId): void {
   if (nextTab === state.activeTab) return;
+  if (state.activeTab === "terminal") destroyBotLwChart();
   state.activeTab = nextTab;
   state.settingsDirty = false;
   renderAll(true);
@@ -724,7 +729,6 @@ document.addEventListener(
 );
 
 document.addEventListener("pointermove", (e) => {
-  handleBotChartPointerMove(e);
   const card = (e.target as HTMLElement | null)?.closest<HTMLElement>(".gauge-card, .market-card, .hero-chart-card");
   if (!card) return;
   const r = card.getBoundingClientRect();
@@ -882,7 +886,7 @@ document.addEventListener("click", async (e) => {
   }
 
   const el = rawTarget.closest<HTMLElement>(
-    "[data-tab],[data-subtab],[data-open-terminal],[data-quick-trade],[data-action],[data-win],[data-close-symbol],[data-auth-mode],[data-copy],[data-chart-symbol],[data-chart-mode],[data-tv-symbol],[data-tv-interval],[data-tg-cb],[data-feed-filter],[data-news-filter],[data-open-url],[data-bt-days],[data-compare-days],[data-apply-strategy],[data-delete-alert],[data-edit-note],[data-set-lang],[data-fee-preset],[data-exec-mode],[data-glossary-cat]"
+    "[data-tab],[data-subtab],[data-open-terminal],[data-open-terminal-pos],[data-quick-trade],[data-action],[data-win],[data-close-symbol],[data-auth-mode],[data-copy],[data-chart-symbol],[data-chart-mode],[data-tv-symbol],[data-tv-interval],[data-tg-cb],[data-feed-filter],[data-news-filter],[data-open-url],[data-bt-days],[data-compare-days],[data-apply-strategy],[data-delete-alert],[data-edit-note],[data-set-lang],[data-fee-preset],[data-exec-mode],[data-glossary-cat]"
   );
   if (!el) return;
 
@@ -1026,6 +1030,17 @@ document.addEventListener("click", async (e) => {
       return;
     }
 
+    const openTermPosSym = el.dataset.openTerminalPos;
+    if (openTermPosSym) {
+      state.tvSymbol = openTermPosSym;
+      state.termSubTab = "chart";
+      state.tvChartMode = "bot";
+      state.botChartData = null;
+      if (state.activeTab === "terminal") renderAll(true);
+      else switchTab("terminal");
+      return;
+    }
+
     const openTermSym = el.dataset.openTerminal;
     if (openTermSym) {
       state.tvSymbol = openTermSym;
@@ -1041,6 +1056,7 @@ document.addEventListener("click", async (e) => {
         state.dashSubTab = sub;
         renderActiveTab(state.app.snapshot, "enter");
       } else if (group === "term" && (sub === "chart" || sub === "desk")) {
+        if (sub === "desk") destroyBotLwChart();
         state.termSubTab = sub;
         renderActiveTab(state.app.snapshot, "enter");
         if (sub === "desk" && state.deskReports.length === 0 && !state.deskLoading) {
@@ -1075,6 +1091,7 @@ document.addEventListener("click", async (e) => {
 
     const chartMode = el.dataset.chartMode as "tv" | "bot" | undefined;
     if (chartMode && chartMode !== state.tvChartMode && state.app?.snapshot) {
+      if (chartMode === "tv") destroyBotLwChart();
       state.tvChartMode = chartMode;
       renderActiveTab(state.app.snapshot, "none");
       if (chartMode === "bot") void loadBotChart();
