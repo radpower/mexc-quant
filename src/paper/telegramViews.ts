@@ -205,6 +205,7 @@ export function buildPositionsView(ctx: TelegramProfileViewContext): TelegramVie
     return [
       `${dot} <b>${escapeHtml(shortSym(p.symbol))}</b> · ${p.side} (${p.leverage}x)`,
       `${fmtPrice(p.entryPrice)} → ${fmtPrice(mark)} (${fmtPct(movePct)})`,
+      `Investido: <b>${fmtMoney(p.marginUsed)}</b> · Exposição: ${fmtMoney(p.notional)}`,
       `PnL: <b>${fmtMoney(upnl, true)}</b>`,
       `Stop: ${fmtPrice(p.stopLoss)}${secured ? " · 🛡️ Protegido" : " · Trailing"}${t1Tag}`,
     ].join("\n");
@@ -600,15 +601,19 @@ export function formatOpenAlert(p: Position, profileLabel?: string): TelegramVie
     : `🔴 <b>Venda aberta · ${escapeHtml(shortSym(p.symbol))}</b>`;
   const title = profileLabel ? `${baseTitle} <i>(${escapeHtml(profileLabel)})</i>` : baseTitle;
   const slPct = Math.abs((p.stopLoss - p.entryPrice) / p.entryPrice) * 100;
+  const tpLine =
+    p.takeProfit > 0 ? `Take Profit: <b>${fmtPrice(p.takeProfit)}</b>` : `Take Profit: Trailing`;
 
   return {
     text: [
       title,
       ``,
       `Direção: ${p.side} (${p.leverage}x)`,
+      `Investido (Margem): <b>${fmtMoney(p.marginUsed)}</b>`,
+      `Exposição (${p.leverage}x): ${fmtMoney(p.notional)} · Risco ~${p.initialRiskUsdt.toFixed(0)} USDT`,
       `Entrada: <b>${fmtPrice(p.entryPrice)}</b>`,
       `Stop Loss: ${fmtPrice(p.stopLoss)} (-${slPct.toFixed(2)}%)`,
-      `Tamanho: ${fmtMoney(p.notional)} · Risco ~${p.initialRiskUsdt.toFixed(0)} USDT`,
+      tpLine,
     ].join("\n"),
     keyboard: [
       [

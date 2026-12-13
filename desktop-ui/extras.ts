@@ -125,12 +125,13 @@ export function detectTradeAlerts(prev: CloudSnapshot | null, next: CloudSnapsho
 
   for (const p of opened.slice(0, 3)) {
     const sym = p.symbol.replace("_USDT", "");
+    const invested = `${t("notif.invested")} ${fmtMoney(p.marginUsed)} USDT (${p.leverage}x)`;
     fireAlert(
       t("notif.opened", { sym }),
-      `${p.side} ${p.leverage}x @ ${fmtPrice(p.entryPrice)} · SL ${fmtPrice(p.stopLoss)}`,
+      `${p.side} @ ${fmtPrice(p.entryPrice)} · ${invested} · SL ${fmtPrice(p.stopLoss)}`,
       "open"
     );
-    showToast(`${t("notif.opened", { sym })}: ${p.side}`);
+    showToast(`${t("notif.opened", { sym })}: ${p.side} · ${invested}`);
   }
   for (const tClosed of closed.slice(0, 3)) {
     const sym = tClosed.symbol.replace("_USDT", "");

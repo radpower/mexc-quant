@@ -106,10 +106,12 @@ function buildMarketPosHtml(hasPos: OpenPositionWithMark | undefined): string {
     : hasPos.t1Price && hasPos.t1Price > 0
     ? `<span class="mono text-muted" style="font-size:10px;">T1 ${fmtPrice(hasPos.t1Price)}</span>`
     : "";
+  const investChip = `<span class="mono text-muted money-val" style="font-size:10px;">${fmtMoney(hasPos.marginUsed)} USDT</span>`;
   return `
     <div style="display:flex;align-items:center;justify-content:space-between;width:100%;gap:6px;">
       <div style="display:flex;align-items:center;gap:5px;min-width:0;">
         <span class="badge ${hasPos.side === "LONG" ? "badge-ok" : "badge-bad"}">${hasPos.side} ${hasPos.leverage}x</span>
+        ${investChip}
         ${t1Badge}
       </div>
       <span class="mono money-val ${hasPos.unrealizedPnl >= 0 ? "text-ok" : "text-bad"}" style="font-weight:600;font-size:11.5px;">

@@ -446,10 +446,12 @@ function buildDockPositionHtml(sym: string, pos?: OpenPositionWithMark): string 
           </span>
         </div>
         <div class="terminal-kv-grid mono" style="margin-top:8px;">
+          <div><span>${esc(t("notif.invested"))}</span><b class="money-val">${fmtMoney(pos.marginUsed)} USDT</b></div>
           <div><span>Entry</span><b>${fmtPrice(pos.entryPrice)}</b></div>
           <div><span>SL</span><b class="text-bad">${fmtPrice(pos.stopLoss)}</b></div>
           <div><span>T1</span><b class="${pos.t1Hit ? "text-ok" : ""}">${pos.t1Price ? fmtPrice(pos.t1Price) : "—"} ${pos.t1Hit ? "✓" : ""}</b></div>
           <div><span>TP</span><b class="text-ok">${pos.takeProfit > 0 ? fmtPrice(pos.takeProfit) : "Trailing"}</b></div>
+          <div><span>Notional</span><b class="money-val">${fmtMoney(pos.notional)}</b></div>
         </div>
         <div class="term-sltp-edit">
           <div class="label-sm" style="margin-bottom:5px;">${esc(t("term.editSlTp"))}</div>

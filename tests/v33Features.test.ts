@@ -7,6 +7,7 @@ import { DEFAULT_RISK_CONFIG } from "../src/config.ts";
 import type { LiveTicker } from "../src/exchange/mexcPublic.ts";
 import { evaluateMacroBlackout } from "../src/macro/macroCalendar.ts";
 import { PaperBroker } from "../src/paper/paperBroker.ts";
+import { buildPositionsView, formatOpenAlert } from "../src/paper/telegramViews.ts";
 import { getStrategy, listPrimaryStrategies } from "../src/strategies/index.ts";
 import { renderPerformanceReportPng } from "../src/telegram/chartPng.ts";
 import type { BotConfig, Candle, MacroEvent, Signal } from "../src/types.ts";
@@ -350,4 +351,79 @@ test("renderPerformanceReportPng emits 1080x720 valid PNG with non-empty IDAT", 
   }
   assert.ok(idatBytes > 1000, `expected non-empty IDAT (>1000 bytes), got ${idatBytes}`);
   assert.equal(hasIend, true);
+});
+
+test("formatOpenAlert and buildPositionsView show invested margin amount cleanly", () => {
+  const alert = formatOpenAlert(
+    {
+      id: "POS-1",
+      symbol: "BTC_USDT",
+      side: "LONG",
+      strategy: "trend_atr_breakout",
+      entryTime: 1_700_000_000_000,
+      entryPrice: 50000,
+      quantity: 0.01,
+      notional: 500,
+      marginUsed: 100,
+      leverage: 5,
+      stopLoss: 49000,
+      takeProfit: 52500,
+      initialRiskUsdt: 10,
+      entryFeeUsdt: 0.05,
+      fundingPaidUsdt: 0,
+      lastFundingTime: 1_700_000_000_000,
+      reason: "test",
+    },
+    "Demo"
+  );
+  assert.match(alert.text, /Investido \(Margem\): <b>100\.00 USDT<\/b>/);
+  assert.match(alert.text, /Exposição \(5x\): 500\.00 USDT/);
+  assert.match(alert.text, /Take Profit: <b>52,500\.00<\/b>/);
+
+  const posView = buildPositionsView({
+    stats: {
+      equity: 1000,
+      cash: 900,
+      peakEquity: 1000,
+      drawdownPct: 0,
+      netProfitUsdt: 0,
+      netReturnPct: 0,
+      closedCount: 0,
+      winRatePct: 0,
+      profitFactor: 0,
+      totalFeesUsdt: 0.05,
+      totalFundingUsdt: 0,
+      daysRunning: 1,
+      paused: false,
+      killSwitch: false,
+      throttled: false,
+      openPositions: [
+        {
+          id: "POS-1",
+          symbol: "BTC_USDT",
+          side: "LONG",
+          strategy: "trend_atr_breakout",
+          entryTime: 1_700_000_000_000,
+          entryPrice: 50000,
+          quantity: 0.01,
+          notional: 500,
+          marginUsed: 100,
+          leverage: 5,
+          stopLoss: 49000,
+          takeProfit: 52500,
+          initialRiskUsdt: 10,
+          entryFeeUsdt: 0.05,
+          fundingPaidUsdt: 0,
+          lastFundingTime: 1_700_000_000_000,
+          reason: "test",
+        },
+      ],
+    },
+    risk: DEFAULT_RISK_CONFIG,
+    symbols: ["BTC_USDT"],
+    latestTickers: new Map(),
+    getLatestPrice: () => 50200,
+    recentTrades: [],
+  });
+  assert.match(posView.text, /Investido: <b>100\.00 USDT<\/b> · Exposição: 500\.00 USDT/);
 });

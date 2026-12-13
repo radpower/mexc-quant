@@ -338,8 +338,8 @@ export class MultiProfileRunner {
         symbol: pos.symbol,
         side: pos.side,
         price: pos.entryPrice,
-        detail: `SL ${fmtPrice(pos.stopLoss)} · TP ${fmtPrice(pos.takeProfit)} · ${pos.leverage}x`,
-        text: `Entrada ${pos.symbol} ${pos.side} @ ${fmtPrice(pos.entryPrice)}`,
+        detail: `Investido ${fmtMoney(pos.marginUsed)} (${pos.leverage}x · Exp. ${fmtMoney(pos.notional)}) · SL ${fmtPrice(pos.stopLoss)} · TP ${fmtPrice(pos.takeProfit)}`,
+        text: `Entrada ${pos.symbol} ${pos.side} @ ${fmtPrice(pos.entryPrice)} (${fmtMoney(pos.marginUsed)})`,
       });
     }
     for (const tr of broker.storage.getClosedTrades(6)) {
@@ -1454,13 +1454,13 @@ export class MultiProfileRunner {
     this.logFor(
       rt,
       "ok",
-      `Ordem Manual ${res.position.symbol} ${res.position.side} @ ${fmtPrice(res.position.entryPrice)}`,
+      `Ordem Manual ${res.position.symbol} ${res.position.side} @ ${fmtPrice(res.position.entryPrice)} (${fmtMoney(res.position.marginUsed)})`,
       {
         kind: res.position.side === "LONG" ? "buy" : "sell",
         symbol: res.position.symbol,
         side: res.position.side,
         price: res.position.entryPrice,
-        detail: `SL ${fmtPrice(res.position.stopLoss)} · TP ${fmtPrice(res.position.takeProfit)} · ${res.position.leverage}x`,
+        detail: `Investido ${fmtMoney(res.position.marginUsed)} (${res.position.leverage}x · Exp. ${fmtMoney(res.position.notional)}) · SL ${fmtPrice(res.position.stopLoss)} · TP ${fmtPrice(res.position.takeProfit)}`,
       }
     );
     const alert = formatOpenAlert(res.position, rt.spec.name);
@@ -1980,13 +1980,13 @@ export class MultiProfileRunner {
             this.logFor(
               rt,
               "ok",
-              `Entrada ${res.position.symbol} ${res.position.side} @ ${fmtPrice(res.position.entryPrice)}`,
+              `Entrada ${res.position.symbol} ${res.position.side} @ ${fmtPrice(res.position.entryPrice)} (${fmtMoney(res.position.marginUsed)})`,
               {
                 kind: res.position.side === "LONG" ? "buy" : "sell",
                 symbol: res.position.symbol,
                 side: res.position.side,
                 price: res.position.entryPrice,
-                detail: `SL ${fmtPrice(res.position.stopLoss)} · TP ${fmtPrice(res.position.takeProfit)} · ${strat.name}`,
+                detail: `Investido ${fmtMoney(res.position.marginUsed)} (${res.position.leverage}x · Exp. ${fmtMoney(res.position.notional)}) · SL ${fmtPrice(res.position.stopLoss)} · TP ${fmtPrice(res.position.takeProfit)} · ${strat.name}`,
               }
             );
             await this.notifyProfile(rt, alert.text, alert.keyboard);

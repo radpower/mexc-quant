@@ -500,6 +500,7 @@ const DICT = {
 
     // Native notifications
     "notif.opened": "Trade Opened · {sym}",
+    "notif.invested": "Invested",
     "notif.closed": "Trade Closed · {sym}",
     "notif.win": "Profit",
     "notif.loss": "Loss",
@@ -1023,6 +1024,7 @@ const DICT = {
 
     // Native notifications
     "notif.opened": "Trade aberto · {sym}",
+    "notif.invested": "Investido",
     "notif.closed": "Trade fechado · {sym}",
     "notif.win": "Lucro",
     "notif.loss": "Perda",
