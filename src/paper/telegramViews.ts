@@ -8,7 +8,16 @@ import {
   type InlineKeyboard,
   type TelegramView,
 } from "../telegram/bot.ts";
-import type { ClosedTrade, DeskReport, Position, RiskConfig } from "../types.ts";
+import type {
+  ClosedTrade,
+  DeskReport,
+  MacroStatus,
+  NotificationPrefs,
+  Position,
+  PriceAlert,
+  RiskConfig,
+  SystemHealthInfo,
+} from "../types.ts";
 import type { PaperStats } from "./paperBroker.ts";
 
 export function fmtMoney(v: number, signed = false): string {
@@ -98,11 +107,17 @@ export function buildMainKeyboard(
     [
       { text: "📊 Relatório PNG", callback_data: "report" },
       { text: "📰 Notícias", callback_data: "news" },
-      { text: "⚙️ Estratégia", callback_data: "strategy" },
+      { text: "🗓️ Macro", callback_data: "macro" },
     ],
     [
+      { text: "🔔 Alertas", callback_data: "alerts" },
+      { text: "⚙️ Estratégia", callback_data: "strategy" },
       { text: "🛡️ Risco", callback_data: "risk" },
+    ],
+    [
       { text: "⚡ Trade", callback_data: "trade_menu" },
+      { text: "🔕 Notif.", callback_data: "notify" },
+      { text: "🩺 Saúde", callback_data: "health" },
     ],
     [
       { text: "📜 Histórico", callback_data: "history" },
@@ -239,19 +254,30 @@ export function buildPositionsView(ctx: TelegramProfileViewContext): TelegramVie
     ].join("\n");
   });
 
-  const closeRows: InlineKeyboard = positions.map((p) => [
-    {
-      text: `❌ Fechar ${shortSym(p.symbol)}`,
-      callback_data: `close_pos:${p.symbol}`,
-    },
-    {
-      text: `🛡️ SL→BE ${shortSym(p.symbol)}`,
-      callback_data: `be_pos:${p.symbol}`,
-    },
-    {
-      text: `📈 Gráfico ${shortSym(p.symbol)}`,
-      callback_data: `chart:${p.symbol}`,
-    },
+  const closeRows: InlineKeyboard = positions.flatMap((p) => [
+    [
+      {
+        text: `❌ Fechar ${shortSym(p.symbol)}`,
+        callback_data: `close_pos:${p.symbol}`,
+      },
+      {
+        text: `✂️ 50%`,
+        callback_data: `partial_pos:${p.symbol}:50`,
+      },
+      {
+        text: `🛡️ SL→BE`,
+        callback_data: `be_pos:${p.symbol}`,
+      },
+      {
+        text: `📈 Gráfico`,
+        callback_data: `chart:${p.symbol}:Min60`,
+      },
+    ],
+    [
+      { text: `SL -0.5%`, callback_data: `nudge_sl:${p.symbol}:-0.5` },
+      { text: `SL +0.5%`, callback_data: `nudge_sl:${p.symbol}:+0.5` },
+      { text: `TP +1%`, callback_data: `nudge_tp:${p.symbol}:+1` },
+    ],
   ]);
 
   return {
@@ -315,14 +341,18 @@ export function buildChartMenuView(ctx: TelegramProfileViewContext): TelegramVie
   const labelSuffix = ctx.profileLabel ? ` · ${escapeHtml(ctx.profileLabel)}` : "";
   const keyboard: InlineKeyboard = [
     [
-      { text: "📊 Curva de Equity (PNG)", callback_data: "chart:equity" },
-      { text: "📊 Relatório PNG", callback_data: "report" },
+      { text: "📊 Equity (PNG)", callback_data: "chart:equity" },
+      { text: "📉 Drawdown (PNG)", callback_data: "chart:dd" },
+    ],
+    [
+      { text: "📊 PnL Ativos (PNG)", callback_data: "chart:assets" },
+      { text: "📋 Relatório PNG", callback_data: "report" },
     ],
   ];
 
   const symButtons = ctx.symbols.map((sym) => ({
     text: `📈 ${shortSym(sym)}`,
-    callback_data: `chart:${sym}`,
+    callback_data: `chart:${sym}:Min60`,
   }));
   for (let i = 0; i < symButtons.length; i += 3) {
     keyboard.push(symButtons.slice(i, i + 3));
@@ -337,8 +367,8 @@ export function buildChartMenuView(ctx: TelegramProfileViewContext): TelegramVie
       `<b>📈 Gráficos${labelSuffix}</b>`,
       ``,
       `Escolhe um gráfico para gerar em alta definição (PNG):`,
-      `• <b>Equity</b>: evolução da conta, peak e KPIs`,
-      `• <b>Velas 1H</b>: candlesticks + EMA20 + níveis Entrada / SL / T1 / TP`,
+      `• <b>Equity / Drawdown / PnL Ativos</b>: métricas da conta`,
+      `• <b>Velas (15m / 1H / 4H)</b>: candlesticks + EMA20 + Entrada / SL / T1 / TP / Pendentes`,
     ].join("\n"),
     keyboard,
   };
@@ -715,6 +745,189 @@ export function formatExtremeFundingAlert(
       [
         { text: "📂 Posições", callback_data: "positions" },
         { text: `📈 Gráfico ${sym}`, callback_data: `chart:${symbol}` },
+      ],
+    ],
+  };
+}
+
+export function buildAlertsView(
+  alerts: PriceAlert[],
+  latestTickers: Map<string, LiveTicker>,
+  symbols: string[],
+  profileLabel?: string
+): TelegramView {
+  const labelSuffix = profileLabel ? ` · ${escapeHtml(profileLabel)}` : "";
+  const active = alerts.filter((a) => !a.triggeredAt);
+  const triggered = alerts.filter((a) => Boolean(a.triggeredAt)).slice(0, 4);
+
+  const lines: string[] = [
+    `<b>🔔 Alertas de Preço${labelSuffix} (${active.length} ativos)</b>`,
+    ``,
+    `Cria alertas por comando: <code>/alerts BTC &gt; 105000</code> ou <code>/alerts XAU &lt; 2600</code>`,
+  ];
+
+  if (active.length === 0 && triggered.length === 0) {
+    lines.push(``, `Sem alertas configurados. Usa os atalhos ±2% abaixo ou escreve /alerts.`);
+  } else {
+    if (active.length > 0) {
+      lines.push(``);
+      for (const a of active.slice(0, 10)) {
+        const cur = latestTickers.get(a.symbol)?.lastPrice;
+        const op = a.direction === "above" ? "&gt;" : "&lt;";
+        const dist =
+          cur && cur > 0 ? ` (${(((a.targetPrice - cur) / cur) * 100).toFixed(2)}%)` : "";
+        const note = a.note ? ` — <i>${escapeHtml(a.note)}</i>` : "";
+        lines.push(`• <b>${escapeHtml(shortSym(a.symbol))}</b> ${op} <b>${fmtPrice(a.targetPrice)}</b>${dist}${note}`);
+      }
+    }
+    if (triggered.length > 0) {
+      lines.push(``, `<b>Disparados recentemente:</b>`);
+      for (const a of triggered) {
+        const op = a.direction === "above" ? "&gt;" : "&lt;";
+        lines.push(
+          `✅ ${escapeHtml(shortSym(a.symbol))} ${op} ${fmtPrice(a.targetPrice)} @ ${fmtPrice(a.triggeredPrice ?? a.targetPrice)}`
+        );
+      }
+    }
+  }
+
+  const keyboard: InlineKeyboard = [];
+  for (const a of active.slice(0, 6)) {
+    const op = a.direction === "above" ? ">" : "<";
+    keyboard.push([
+      {
+        text: `🗑️ Remover ${shortSym(a.symbol)} ${op} ${fmtPrice(a.targetPrice)}`,
+        callback_data: `alert_del:${a.id}`,
+      },
+    ]);
+  }
+  const quickSyms = symbols.slice(0, 3);
+  if (quickSyms.length > 0) {
+    keyboard.push(
+      quickSyms.map((s) => ({
+        text: `🔔 ${shortSym(s)} +2%`,
+        callback_data: `alert_quick:${s}:+2`,
+      }))
+    );
+    keyboard.push(
+      quickSyms.map((s) => ({
+        text: `🔔 ${shortSym(s)} -2%`,
+        callback_data: `alert_quick:${s}:-2`,
+      }))
+    );
+  }
+  keyboard.push([
+    { text: "🔄 Atualizar", callback_data: "alerts" },
+    { text: "⬅️ Menu", callback_data: "status" },
+  ]);
+
+  return { text: lines.join("\n"), keyboard };
+}
+
+export function buildMacroView(status: MacroStatus, profileLabel?: string): TelegramView {
+  const labelSuffix = profileLabel ? ` · ${escapeHtml(profileLabel)}` : "";
+  const guardState = status.inBlackout
+    ? `🔴 <b>BLACKOUT ATIVO</b> — ${escapeHtml(status.blackoutReason)}`
+    : `🟢 <b>Sem blackout</b> (janela ±${status.guardMinutes} min)`;
+
+  const nextLine = status.nextEvent
+    ? `Próximo evento: <b>${escapeHtml(status.nextEvent.title)}</b> (${new Date(status.nextEvent.timestamp).toISOString().slice(0, 16).replace("T", " ")} UTC · em ${status.minutesToNext ?? "?"} min)`
+    : `Sem eventos US de alto impacto nas próximas horas.`;
+
+  const listLines = status.upcoming.slice(0, 6).map((ev) => {
+    const icon = ev.impact === "HIGH" ? "🔴" : "🟡";
+    const ts = new Date(ev.timestamp).toISOString().slice(5, 16).replace("T", " ");
+    return `${icon} <code>${ts} UTC</code> · ${escapeHtml(ev.title)}`;
+  });
+
+  return {
+    text: [
+      `<b>🗓️ Calendário Macro (US)${labelSuffix}</b>`,
+      ``,
+      guardState,
+      nextLine,
+      ``,
+      ...(listLines.length ? listLines : [`Sem eventos agendados.`]),
+    ].join("\n"),
+    keyboard: [
+      [
+        { text: "🔄 Atualizar Macro", callback_data: "macro" },
+        { text: "📰 Notícias", callback_data: "news" },
+      ],
+      [{ text: "⬅️ Menu", callback_data: "status" }],
+    ],
+  };
+}
+
+export function buildNotifyView(prefs: NotificationPrefs, profileLabel?: string): TelegramView {
+  const labelSuffix = profileLabel ? ` · ${escapeHtml(profileLabel)}` : "";
+  const icon = (v: boolean) => (v ? "🟢" : "⚪");
+  const quietStr = prefs.quietHoursEnabled
+    ? `Ativo (${String(prefs.quietStartUtc).padStart(2, "0")}:00–${String(prefs.quietEndUtc).padStart(2, "0")}:00 UTC)`
+    : `Desligado`;
+
+  return {
+    text: [
+      `<b>🔕 Preferências de Notificação${labelSuffix}</b>`,
+      ``,
+      `${icon(prefs.entries)} Entradas (Auto &amp; Limit)`,
+      `${icon(prefs.exits)} Fechos de Posição`,
+      `${icon(prefs.partials)} Saídas Parciais / SL→BE`,
+      `${icon(prefs.priceAlerts)} Alertas de Preço`,
+      `${icon(prefs.macroAlerts)} Alertas Macro (FOMC/CPI/NFP)`,
+      `${icon(prefs.fundingAlerts)} Funding Extremo`,
+      `${icon(prefs.regimeAlerts)} Mudança de Regime`,
+      `${icon(prefs.watchdogAlerts)} Watchdog Servidor / WS`,
+      `🌙 Silêncio: <b>${quietStr}</b> (Kill-Switch passa sempre)`,
+    ].join("\n"),
+    keyboard: [
+      [
+        { text: `${icon(prefs.entries)} Entradas`, callback_data: "notify_toggle:entries" },
+        { text: `${icon(prefs.exits)} Fechos`, callback_data: "notify_toggle:exits" },
+        { text: `${icon(prefs.partials)} Parciais`, callback_data: "notify_toggle:partials" },
+      ],
+      [
+        { text: `${icon(prefs.priceAlerts)} Preços`, callback_data: "notify_toggle:priceAlerts" },
+        { text: `${icon(prefs.macroAlerts)} Macro`, callback_data: "notify_toggle:macroAlerts" },
+        { text: `${icon(prefs.fundingAlerts)} Funding`, callback_data: "notify_toggle:fundingAlerts" },
+      ],
+      [
+        { text: `${icon(prefs.regimeAlerts)} Regimes`, callback_data: "notify_toggle:regimeAlerts" },
+        { text: `${icon(prefs.watchdogAlerts)} Watchdog`, callback_data: "notify_toggle:watchdogAlerts" },
+      ],
+      [
+        {
+          text: prefs.quietHoursEnabled ? "🌙 Silêncio 23-07: ON" : "🌙 Silêncio 23-07: OFF",
+          callback_data: "notify_toggle:quietHoursEnabled",
+        },
+        { text: "⬅️ Menu", callback_data: "status" },
+      ],
+    ],
+  };
+}
+
+export function buildHealthView(health: SystemHealthInfo, profileLabel?: string): TelegramView {
+  const labelSuffix = profileLabel ? ` · ${escapeHtml(profileLabel)}` : "";
+  const upH = Math.floor(health.uptimeSec / 3600);
+  const upM = Math.floor((health.uptimeSec % 3600) / 60);
+  const wsBadge = health.wsConnected
+    ? `🟢 Conectado (${health.wsLastTickAgoSec ?? 0}s atrás)`
+    : `🔴 Desconectado`;
+
+  return {
+    text: [
+      `<b>🩺 Saúde do Motor Cloud${labelSuffix}</b>`,
+      ``,
+      `Versão: <code>v${escapeHtml(health.version)}</code>`,
+      `WebSocket MEXC: ${wsBadge}`,
+      `Uptime: <b>${upH}h ${upM}m</b>`,
+      `Memória RSS: <b>${health.memRssMb.toFixed(1)} MB</b>`,
+      `Perfis ativos: <b>${health.activeProfiles}</b>`,
+    ].join("\n"),
+    keyboard: [
+      [
+        { text: "🔄 Atualizar", callback_data: "health" },
+        { text: "⬅️ Menu", callback_data: "status" },
       ],
     ],
   };

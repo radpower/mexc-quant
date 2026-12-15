@@ -18,6 +18,10 @@ pub struct SessionConfig {
     pub username: String,
     #[serde(default)]
     pub saved_token: String,
+    #[serde(default)]
+    pub minimize_to_tray: bool,
+    #[serde(default)]
+    pub sound_muted: bool,
 }
 
 fn default_true() -> bool {
@@ -36,6 +40,8 @@ impl Default for SessionConfig {
             server_url: DEFAULT_CLOUD_URL.to_string(),
             username: String::new(),
             saved_token: String::new(),
+            minimize_to_tray: false,
+            sound_muted: false,
         }
     }
 }
@@ -48,6 +54,8 @@ pub struct PublicSessionInfo {
     pub remember_me: bool,
     pub server_url: String,
     pub username: String,
+    pub minimize_to_tray: bool,
+    pub sound_muted: bool,
 }
 
 impl SessionConfig {
@@ -58,6 +66,8 @@ impl SessionConfig {
             remember_me: self.remember_me,
             server_url: self.server_url.clone(),
             username: self.username.clone(),
+            minimize_to_tray: self.minimize_to_tray,
+            sound_muted: self.sound_muted,
         }
     }
 }
@@ -134,6 +144,8 @@ mod tests {
             server_url: DEFAULT_CLOUD_URL.to_string(),
             username: "trader01".to_string(),
             saved_token: "mq_secret".to_string(),
+            minimize_to_tray: false,
+            sound_muted: false,
         };
         save_session_to(&path, &updated).unwrap();
 
@@ -158,11 +170,34 @@ mod tests {
             server_url: DEFAULT_CLOUD_URL.to_string(),
             username: "trader02".to_string(),
             saved_token: "mq_token123".to_string(),
+            minimize_to_tray: true,
+            sound_muted: true,
         };
         save_session_to(&path, &cfg).unwrap();
         let reloaded = load_session_from(&path);
         assert_eq!(reloaded.saved_token, "mq_token123");
         assert_eq!(reloaded.username, "trader02");
+        assert!(reloaded.minimize_to_tray);
+        assert!(reloaded.sound_muted);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn legacy_session_json_without_desktop_prefs_deserializes_cleanly() {
+        let dir = std::env::temp_dir().join(format!("mq-leg-{}", std::process::id()));
+        let path = dir.join("session.json");
+        let _ = fs::create_dir_all(&dir);
+        fs::write(
+            &path,
+            r#"{"hasAccountOnDevice":true,"rememberMe":true,"serverUrl":"http://127.0.0.1:8787","username":"legacy","savedToken":"mq_abc"}"#,
+        )
+        .unwrap();
+
+        let reloaded = load_session_from(&path);
+        assert!(reloaded.has_account_on_device);
+        assert!(!reloaded.minimize_to_tray);
+        assert!(!reloaded.sound_muted);
 
         let _ = fs::remove_dir_all(&dir);
     }

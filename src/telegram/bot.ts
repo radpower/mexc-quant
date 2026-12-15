@@ -50,6 +50,14 @@ export interface TelegramCommandHandlers {
     chatId: string,
     period?: "daily" | "weekly"
   ) => Promise<TelegramPhotoResponse | TelegramView> | TelegramPhotoResponse | TelegramView;
+  /** Optional: price alerts manager */
+  onAlerts?: (chatId: string, arg?: string) => Promise<TelegramView> | TelegramView;
+  /** Optional: macro calendar & blackout status */
+  onMacro?: (chatId: string) => Promise<TelegramView> | TelegramView;
+  /** Optional: notification preferences & quiet hours */
+  onNotify?: (chatId: string) => Promise<TelegramView> | TelegramView;
+  /** Optional: cloud VM & WS health telemetry */
+  onHealth?: (chatId: string) => Promise<TelegramView> | TelegramView;
   /** Optional: custom authorization check for multi-profile mode */
   isAuthorized?: (chatId: string) => boolean;
   /** Optional: handles `/link <CODE>` from any user (including already-linked accounts) */
@@ -181,7 +189,11 @@ export class TelegramController {
             { command: "desk", description: "Quant Desk — análise Bull vs Bear" },
             { command: "positions", description: "Posições abertas e fecho rápido" },
             { command: "markets", description: "Preços e sessões" },
+            { command: "alerts", description: "Alertas de preço" },
+            { command: "macro", description: "Calendário macro FOMC/CPI/NFP" },
             { command: "news", description: "Notícias filtradas" },
+            { command: "notify", description: "Filtros de notificação e silêncio" },
+            { command: "health", description: "Saúde do servidor e WebSocket" },
             { command: "strategy", description: "Escolher estratégia" },
             { command: "risk", description: "Configurar risco e alavancagem" },
             { command: "trade", description: "Menu de trade manual" },
@@ -615,6 +627,30 @@ export class TelegramController {
         await this.deliverView(chatId, messageId, v, isPhotoMsg);
         break;
       }
+      case "alerts": {
+        await this.answerCallback(callbackId);
+        const v = h.onAlerts ? await h.onAlerts(chatId) : h.onStatus(chatId);
+        await this.deliverView(chatId, messageId, v, isPhotoMsg);
+        break;
+      }
+      case "macro": {
+        await this.answerCallback(callbackId);
+        const v = h.onMacro ? await h.onMacro(chatId) : h.onStatus(chatId);
+        await this.deliverView(chatId, messageId, v, isPhotoMsg);
+        break;
+      }
+      case "notify": {
+        await this.answerCallback(callbackId);
+        const v = h.onNotify ? await h.onNotify(chatId) : h.onStatus(chatId);
+        await this.deliverView(chatId, messageId, v, isPhotoMsg);
+        break;
+      }
+      case "health": {
+        await this.answerCallback(callbackId);
+        const v = h.onHealth ? await h.onHealth(chatId) : h.onStatus(chatId);
+        await this.deliverView(chatId, messageId, v, isPhotoMsg);
+        break;
+      }
       case "pause": {
         await this.answerCallback(callbackId, "Bot pausado");
         const v = h.onPause(chatId);
@@ -740,6 +776,26 @@ export class TelegramController {
       }
       case "/trade": {
         const v = h.onTradeMenu ? await h.onTradeMenu(chatId) : h.onStatus(chatId);
+        await this.sendMessageTo(chatId, v.text, v.keyboard);
+        break;
+      }
+      case "/alerts": {
+        const v = h.onAlerts ? await h.onAlerts(chatId, arg || undefined) : h.onStatus(chatId);
+        await this.sendMessageTo(chatId, v.text, v.keyboard);
+        break;
+      }
+      case "/macro": {
+        const v = h.onMacro ? await h.onMacro(chatId) : h.onStatus(chatId);
+        await this.sendMessageTo(chatId, v.text, v.keyboard);
+        break;
+      }
+      case "/notify": {
+        const v = h.onNotify ? await h.onNotify(chatId) : h.onStatus(chatId);
+        await this.sendMessageTo(chatId, v.text, v.keyboard);
+        break;
+      }
+      case "/health": {
+        const v = h.onHealth ? await h.onHealth(chatId) : h.onStatus(chatId);
         await this.sendMessageTo(chatId, v.text, v.keyboard);
         break;
       }

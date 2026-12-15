@@ -1,3 +1,4 @@
+import { computeRiskCalculatorPreview } from "../../src/engine/analytics.ts";
 import {
   mountOrUpdateBotLwChart,
   destroyBotLwChart,
@@ -232,8 +233,11 @@ function renderBotChartSeries(snap: CloudSnapshot): void {
     const ep = bcNum(tr.entryPrice);
     const xt = bcNormTs(bcNum(tr.exitTime));
     const xp = bcNum(tr.exitPrice);
+    const rMult = tr.rMultiple !== undefined ? bcNum(tr.rMultiple) : undefined;
     if (et > 0 && ep > 0) recentTrades.push({ t: et, price: ep, kind: "entry", side });
-    if (xt > 0 && xp > 0) recentTrades.push({ t: xt, price: xp, kind: "exit", side, win: pnl >= 0 });
+    if (xt > 0 && xp > 0) {
+      recentTrades.push({ t: xt, price: xp, kind: "exit", side, win: pnl >= 0, rMultiple: rMult });
+    }
   }
 
   mountOrUpdateBotLwChart(host, {
@@ -242,6 +246,7 @@ function renderBotChartSeries(snap: CloudSnapshot): void {
     theme: state.theme,
     candles,
     openPosition: snapPos,
+    pendingOrders: snap.pendingOrders ?? [],
     recentTrades,
     deskReport: deskRep,
     onDragSlTpCommit: dragHandler,
@@ -399,7 +404,71 @@ function buildDockTelemetryHtml(snap: CloudSnapshot, sym: string, mkt?: MarketCa
   `;
 }
 
-function buildDockPositionHtml(sym: string, pos?: OpenPositionWithMark): string {
+function ensureCalcDefaults(snap: CloudSnapshot, sym: string, curPrice: number): void {
+  if (state.calcSymbol !== sym && curPrice > 0) {
+    state.calcSymbol = sym;
+    state.calcEntry = fmtInputPrice(curPrice);
+    const slDist = curPrice * 0.012;
+    const isLong = state.calcSide === "LONG";
+    state.calcSl = fmtInputPrice(isLong ? curPrice - slDist : curPrice + slDist);
+    state.calcTp = fmtInputPrice(isLong ? curPrice + slDist * 2 : curPrice - slDist * 2);
+  }
+  if (!state.calcRiskPct) state.calcRiskPct = String(snap.config.risk.riskPerTradePct || 1);
+  if (!state.calcLeverage) state.calcLeverage = String(snap.config.risk.maxLeverage || 3);
+}
+
+export function buildCalcPreviewHtml(snap: CloudSnapshot): string {
+  const sym = state.tvSymbol;
+  const mkt = snap.markets.find((m) => m.symbol === sym);
+  const curPrice = mkt?.lastPrice ?? 0;
+  const entry =
+    state.calcOrderType === "MARKET"
+      ? curPrice
+      : Number(state.calcEntry) || curPrice;
+  const sl = Number(state.calcSl);
+  const tp = Number(state.calcTp) || 0;
+  const riskPct = Number(state.calcRiskPct) || snap.config.risk.riskPerTradePct;
+  const lev = Number(state.calcLeverage) || snap.config.risk.maxLeverage;
+  const feeRate =
+    state.calcOrderType === "LIMIT" && snap.config.risk.orderExecutionMode === "maker_post_only"
+      ? 0
+      : effectiveTakerFee(snap, sym);
+
+  const prev = computeRiskCalculatorPreview({
+    equity: snap.stats.equity,
+    side: state.calcSide,
+    entryPrice: entry,
+    stopLoss: sl,
+    takeProfit: tp,
+    riskPct,
+    maxLeverage: lev,
+    feeRate,
+    slippageRate: snap.config.risk.slippageRate,
+  });
+
+  if (!prev.valid) {
+    return `<div class="text-warn mono" style="font-size:11px;padding:6px 0;">${esc(prev.error || "—")}</div>`;
+  }
+
+  return `
+    <div class="terminal-kv-grid mono" style="margin-top:6px;">
+      <div><span>${esc(t("calc.notional"))}</span><b>${fmtMoney(prev.notionalUsdt)}</b></div>
+      <div><span>${esc(t("calc.margin"))}</span><b>${fmtMoney(prev.marginUsdt)}</b></div>
+      <div><span>${esc(t("calc.effLev"))}</span><b>${prev.effectiveLeverage}x</b></div>
+      <div><span>${esc(t("calc.rr"))}</span><b class="${prev.rrRatio >= 1.5 ? "text-ok" : "text-warn"}">${prev.rrRatio > 0 ? `${prev.rrRatio.toFixed(2)}x` : "—"}</b></div>
+      <div><span>${esc(t("calc.estRisk"))}</span><b class="text-bad">-${fmtMoney(prev.riskUsdt)}</b></div>
+      <div><span>${esc(t("calc.estReward"))}</span><b class="text-ok">${prev.rewardUsdt > 0 ? `+${fmtMoney(prev.rewardUsdt)}` : "—"}</b></div>
+      <div><span>${esc(t("term.liqPrice"))}</span><b class="text-bad">${fmtPrice(prev.liquidationPrice)}</b></div>
+      <div><span>${esc(t("calc.estFees"))}</span><b>${prev.estRoundTripFeeUsdt.toFixed(2)} USDT</b></div>
+    </div>
+  `;
+}
+
+function buildDockPositionHtml(snap: CloudSnapshot, sym: string, pos?: OpenPositionWithMark): string {
+  const mkt = snap.markets.find((m) => m.symbol === sym);
+  const curPrice = mkt?.lastPrice ?? 0;
+  ensureCalcDefaults(snap, sym, curPrice);
+
   const posBody = pos
     ? `
       <div class="terminal-pos-box">
@@ -431,28 +500,108 @@ function buildDockPositionHtml(sym: string, pos?: OpenPositionWithMark): string 
               <input id="termEditTp" type="number" step="any" min="0" class="input input-sm mono" value="${esc(fmtInputPrice(pos.takeProfit))}" />
             </div>
           </div>
+          <div style="margin-top:6px;">
+            <label for="termEditTrail" style="font-size:10.5px;color:var(--color-muted);display:block;margin-bottom:2px;">${esc(t("pos.trailLabel"))}</label>
+            <input id="termEditTrail" type="number" step="any" min="0" class="input input-sm mono" value="${esc(String(pos.trailingDist ?? 0))}" />
+          </div>
           <div class="terminal-trade-row" style="margin-top:6px;">
             <button class="btn btn-primary btn-sm" data-action="saveTerminalSlTp">${esc(t("term.saveSlTp"))}</button>
             <button class="btn btn-sm" data-action="moveTerminalSlBe">${esc(t("term.slToBe"))}</button>
           </div>
         </div>
-        <button class="btn btn-danger btn-sm" style="width:100%;margin-top:9px;" data-close-symbol="${esc(sym)}">
+        <div class="terminal-trade-row" style="margin-top:7px;">
+          <button class="btn btn-sm" data-partial-close="${esc(sym)}:0.25">${esc(t("pos.close25"))}</button>
+          <button class="btn btn-sm" data-partial-close="${esc(sym)}:0.5">${esc(t("pos.close50"))}</button>
+        </div>
+        <button class="btn btn-danger btn-sm" style="width:100%;margin-top:6px;" data-close-symbol="${esc(sym)}">
           ${esc(t("pos.closeBtn"))} · ${esc(shortSym(sym))}
         </button>
       </div>`
-    : `<div class="text-muted" style="font-size:11.5px;line-height:1.45;">${esc(t("term.noPos", { sym: shortSym(sym) }))}</div>`;
+    : `
+      <div class="calc-ticket">
+        <div class="calc-tabs">
+          <button type="button" class="filter-chip ${state.calcOrderType === "MARKET" ? "active" : ""}" data-calc-type="MARKET">${esc(t("calc.market"))}</button>
+          <button type="button" class="filter-chip ${state.calcOrderType === "LIMIT" ? "active" : ""}" data-calc-type="LIMIT">${esc(t("calc.limit"))}</button>
+          <button type="button" class="filter-chip ${state.calcOrderType === "STOP_ENTRY" ? "active" : ""}" data-calc-type="STOP_ENTRY">${esc(t("calc.stopEntry"))}</button>
+        </div>
+        <div class="terminal-trade-row" style="margin-top:6px;">
+          <button type="button" class="btn btn-sm ${state.calcSide === "LONG" ? "btn-ok" : ""}" data-calc-side="LONG">LONG</button>
+          <button type="button" class="btn btn-sm ${state.calcSide === "SHORT" ? "btn-danger" : ""}" data-calc-side="SHORT">SHORT</button>
+        </div>
+        <div class="term-sltp-inputs" style="margin-top:6px;">
+          <div>
+            <label for="calcEntry">${esc(t("calc.entry"))}</label>
+            <input id="calcEntry" type="number" step="any" min="0" class="input input-sm mono" value="${esc(state.calcOrderType === "MARKET" ? fmtInputPrice(curPrice) : state.calcEntry)}" ${state.calcOrderType === "MARKET" ? "disabled" : ""} />
+          </div>
+          <div>
+            <label for="calcRiskPct">${esc(t("calc.riskPct"))}</label>
+            <input id="calcRiskPct" type="number" step="0.1" min="0.1" max="5" class="input input-sm mono" value="${esc(state.calcRiskPct)}" />
+          </div>
+          <div>
+            <label for="calcSl">${esc(t("calc.sl"))}</label>
+            <input id="calcSl" type="number" step="any" min="0" class="input input-sm mono" value="${esc(state.calcSl)}" />
+          </div>
+          <div>
+            <label for="calcTp">${esc(t("calc.tp"))}</label>
+            <input id="calcTp" type="number" step="any" min="0" class="input input-sm mono" value="${esc(state.calcTp)}" />
+          </div>
+          <div>
+            <label for="calcLev">${esc(t("calc.lev"))}</label>
+            <input id="calcLev" type="number" step="1" min="1" max="${snap.config.risk.maxLeverage}" class="input input-sm mono" value="${esc(state.calcLeverage)}" />
+          </div>
+          ${
+            state.calcOrderType !== "MARKET"
+              ? `<div>
+                  <label for="calcExpiry">${esc(t("calc.expiry"))}</label>
+                  <select id="calcExpiry" class="select select-sm">
+                    <option value="0" ${state.calcExpiryHours === "0" ? "selected" : ""}>${esc(t("calc.expiryGtc"))}</option>
+                    <option value="4" ${state.calcExpiryHours === "4" ? "selected" : ""}>4h</option>
+                    <option value="24" ${state.calcExpiryHours === "24" ? "selected" : ""}>24h</option>
+                    <option value="72" ${state.calcExpiryHours === "72" ? "selected" : ""}>72h</option>
+                  </select>
+                </div>`
+              : `<div></div>`
+          }
+        </div>
+        <div id="calcPreviewGrid">${buildCalcPreviewHtml(snap)}</div>
+        <button type="button" class="btn btn-sm ${state.calcSide === "LONG" ? "btn-ok" : "btn-danger"}" style="width:100%;margin-top:8px;" data-action="submitCalcOrder">
+          ${
+            state.calcOrderType === "MARKET"
+              ? esc(t("calc.submitMarket", { side: state.calcSide }))
+              : esc(t("calc.submitPending", { type: state.calcOrderType === "LIMIT" ? "LIMIT" : "STOP", side: state.calcSide }))
+          }
+        </button>
+      </div>`;
+
+  const pendingList = (snap.pendingOrders ?? []).filter((o) => o.status === "OPEN");
+  const pendingHtml =
+    pendingList.length === 0
+      ? ""
+      : `
+      <div style="margin-top:10px;padding-top:8px;border-top:1px solid var(--color-line);">
+        <div class="label-sm" style="margin-bottom:5px;">${esc(t("pend.title", { n: pendingList.length }))}</div>
+        ${pendingList
+          .map(
+            (o) => `
+          <div class="pending-order-row mono">
+            <div>
+              <span class="badge ${o.side === "LONG" ? "badge-ok" : "badge-bad"}">${o.orderType === "LIMIT" ? "LMT" : "STP"} ${o.side}</span>
+              <b>${esc(shortSym(o.symbol))}</b> @ ${fmtPrice(o.triggerPrice)}
+            </div>
+            <button type="button" class="btn btn-sm btn-danger" data-cancel-pending="${esc(o.id)}" title="${esc(t("common.cancel"))}">✕</button>
+          </div>`
+          )
+          .join("")}
+      </div>`;
 
   return `
     <div class="terminal-dock-card">
       <div class="terminal-dock-head" style="margin-bottom:6px;">
-        <span class="label-sm">${esc(t("term.quickTrade"))}</span>
+        <span class="label-sm">${pos ? esc(t("term.quickTrade")) : esc(t("calc.title"))}</span>
         <span class="badge mono">${esc(shortSym(sym))}</span>
       </div>
       ${posBody}
-      <div class="terminal-trade-row">
-        <button class="btn btn-ok btn-sm" data-quick-trade="${esc(sym)}:LONG">${esc(t("term.buyLong"))}</button>
-        <button class="btn btn-danger btn-sm" data-quick-trade="${esc(sym)}:SHORT">${esc(t("term.sellShort"))}</button>
-      </div>
+      ${pendingHtml}
     </div>
   `;
 }
@@ -530,7 +679,7 @@ function buildTerminalDockHtml(snap: CloudSnapshot, sym: string): string {
   const pos = snap.openPositionsWithMark.find((p) => p.symbol === sym);
   return [
     buildDockTelemetryHtml(snap, sym, mkt),
-    buildDockPositionHtml(sym, pos),
+    buildDockPositionHtml(snap, sym, pos),
     buildDockDeskHtml(sym),
     buildDockAlertHtml(sym, mkt?.lastPrice ?? 0),
   ].join("");
@@ -713,6 +862,7 @@ export function renderTerminalHtml(snap: CloudSnapshot): string {
         <aside id="terminalDock" class="terminal-dock scroll-thin">
           ${buildDockTelemetryHtml(snap, state.tvSymbol, mktMap.get(state.tvSymbol))}
           ${buildDockPositionHtml(
+            snap,
             state.tvSymbol,
             snap.openPositionsWithMark.find((p) => p.symbol === state.tvSymbol)
           )}

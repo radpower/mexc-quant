@@ -5,6 +5,7 @@ use std::time::Duration;
 #[derive(Debug, Clone)]
 pub struct CloudClient {
     http: reqwest::Client,
+    sse_http: reqwest::Client,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -34,7 +35,12 @@ impl CloudClient {
             .user_agent(concat!("MEXC-Quant-Rust/", env!("CARGO_PKG_VERSION")))
             .build()
             .expect("failed to build reqwest client");
-        Self { http }
+        let sse_http = reqwest::Client::builder()
+            .connect_timeout(Duration::from_secs(10))
+            .user_agent(concat!("MEXC-Quant-Rust/", env!("CARGO_PKG_VERSION")))
+            .build()
+            .expect("failed to build reqwest sse client");
+        Self { http, sse_http }
     }
 
     fn clean_url(base: &str) -> String {
@@ -225,6 +231,55 @@ impl CloudClient {
         res.text()
             .await
             .map_err(|e| CloudRequestError::Other(format!("Erro ao ler CSV: {e}")))
+    }
+
+    pub async fn fetch_backup(&self, server_url: &str, token: &str) -> Result<String, CloudRequestError> {
+        let url = format!("{}/api/v1/backup", Self::clean_url(server_url));
+        let res = self
+            .http
+            .get(&url)
+            .bearer_auth(token)
+            .send()
+            .await
+            .map_err(|e| CloudRequestError::Other(format!("Falha de rede: {e}")))?;
+        let status = res.status();
+        if status.as_u16() == 401 || status.as_u16() == 403 {
+            return Err(CloudRequestError::Unauthorized(
+                "Sessão expirada ou inválida.".to_string(),
+            ));
+        }
+        if !status.is_success() {
+            return Err(CloudRequestError::Other(format!("Cloud HTTP {status}")));
+        }
+        res.text()
+            .await
+            .map_err(|e| CloudRequestError::Other(format!("Erro ao ler backup: {e}")))
+    }
+
+    pub async fn open_sse_stream(
+        &self,
+        server_url: &str,
+        token: &str,
+    ) -> Result<reqwest::Response, CloudRequestError> {
+        let url = format!("{}/api/v1/events", Self::clean_url(server_url));
+        let res = self
+            .sse_http
+            .get(&url)
+            .header("Accept", "text/event-stream")
+            .bearer_auth(token)
+            .send()
+            .await
+            .map_err(|e| CloudRequestError::Other(format!("SSE sem ligação: {e}")))?;
+        let status = res.status();
+        if status.as_u16() == 401 || status.as_u16() == 403 {
+            return Err(CloudRequestError::Unauthorized(
+                "Sessão expirada ou inválida.".to_string(),
+            ));
+        }
+        if !status.is_success() {
+            return Err(CloudRequestError::Other(format!("SSE HTTP {status}")));
+        }
+        Ok(res)
     }
 
     async fn call_authed(

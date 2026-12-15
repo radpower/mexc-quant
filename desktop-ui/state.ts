@@ -130,6 +130,24 @@ export const state = {
   optLoading: false,
   optError: "",
   optResult: null as AutoOptimizeResponse | null,
+  cmdPaletteOpen: false,
+  cmdPaletteQuery: "",
+  cmdPaletteIndex: 0,
+  histFilterSymbol: "ALL",
+  histFilterStrategy: "ALL",
+  histFilterSide: "ALL",
+  histFilterTag: "ALL",
+  histFilterOutcome: "ALL",
+  calcOrderType: "MARKET" as "MARKET" | "LIMIT" | "STOP_ENTRY",
+  calcSide: "LONG" as "LONG" | "SHORT",
+  calcSymbol: "",
+  calcEntry: "",
+  calcSl: "",
+  calcTp: "",
+  calcRiskPct: "",
+  calcLeverage: "",
+  calcExpiryHours: "24",
+  modalTags: [] as string[],
 };
 
 export function resetSessionState(): void {
@@ -172,6 +190,16 @@ export function resetSessionState(): void {
   state.optLoading = false;
   state.optError = "";
   state.optResult = null;
+  state.cmdPaletteOpen = false;
+  state.cmdPaletteQuery = "";
+  state.cmdPaletteIndex = 0;
+  state.histFilterSymbol = "ALL";
+  state.histFilterStrategy = "ALL";
+  state.histFilterSide = "ALL";
+  state.histFilterTag = "ALL";
+  state.histFilterOutcome = "ALL";
+  state.calcSymbol = "";
+  state.modalTags = [];
 }
 
 const win = getCurrentWindow();
@@ -201,8 +229,26 @@ export const backend = {
   logout: () => invoke<FrontendAppState>("auth_logout"),
   botAction: (action: string, payload?: unknown) =>
     invoke<FrontendAppState>("bot_action", { action, payload }),
+  partialClose: (symbol: string, fraction: number, moveSlToBe = false) =>
+    invoke<FrontendAppState>("bot_action", {
+      action: "partial-close",
+      payload: { symbol, fraction, moveSlToBe },
+    }),
+  managePendingOrders: (payload: Record<string, unknown>) =>
+    invoke<FrontendAppState>("bot_action", { action: "pending-orders", payload }),
+  restoreBackup: (bundle: Record<string, unknown>) =>
+    invoke<FrontendAppState>("bot_action", { action: "restore", payload: bundle }),
+  setDesktopPrefs: (prefs: { minimizeToTray?: boolean; soundMuted?: boolean }) =>
+    invoke<FrontendAppState>("set_desktop_prefs", {
+      minimizeToTray: prefs.minimizeToTray,
+      soundMuted: prefs.soundMuted,
+    }),
   exportCsv: () =>
     invoke<{ ok: boolean; filePath?: string; message: string }>("bot_export_csv"),
+  exportBackup: () =>
+    invoke<{ ok: boolean; filePath?: string; message: string }>("bot_export_backup"),
+  exportReport: (html: string) =>
+    invoke<{ ok: boolean; filePath?: string; message: string }>("bot_export_report", { html }),
   getUpdateState: () => invoke<UpdateState>("updater_get_state"),
   checkForUpdates: () => invoke<UpdateState>("updater_check"),
   installUpdate: () => invoke<{ ok: boolean; message: string }>("updater_install"),
@@ -251,6 +297,8 @@ export const backend = {
   openExternalUrl: (url: string) => invoke<void>("open_external_url", { url }),
   onBotUpdate: (cb: (s: FrontendAppState) => void): Promise<UnlistenFn> =>
     listen<FrontendAppState>("bot:update", (ev) => cb(ev.payload)),
+  onNavTab: (cb: (tab: string) => void): Promise<UnlistenFn> =>
+    listen<string>("nav:tab", (ev) => cb(ev.payload)),
   onUpdateState: async (cb: (u: UpdateState) => void): Promise<UnlistenFn> => {
     const a = await listen<UpdateState>("updater:changed", (ev) => cb(ev.payload));
     const b = await listen<UpdateState>("updater-changed", (ev) => cb(ev.payload));
@@ -268,5 +316,7 @@ export function fallbackSession(): PublicSessionInfo {
     rememberMe: true,
     serverUrl: "http://127.0.0.1:8787",
     username: "",
+    minimizeToTray: false,
+    soundMuted: false,
   };
 }

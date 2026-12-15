@@ -314,3 +314,103 @@ export interface BacktestMetrics {
   buyAndHoldReturnPct?: number;
   buyAndHoldMaxDdPct?: number;
 }
+
+export type PendingOrderType = "LIMIT" | "STOP_ENTRY";
+export type PendingOrderStatus = "OPEN" | "FILLED" | "CANCELLED" | "EXPIRED";
+
+export interface PendingOrder {
+  id: string;
+  symbol: string;
+  side: Side;
+  orderType: PendingOrderType;
+  triggerPrice: number;
+  stopLoss: number;
+  takeProfit: number;
+  riskPct?: number;
+  leverage?: number;
+  note?: string;
+  createdAt: number;
+  expiresAt?: number;
+  status: PendingOrderStatus;
+  filledAt?: number;
+  filledPrice?: number;
+  cancelReason?: string;
+}
+
+export interface NotificationPrefs {
+  entries: boolean;
+  exits: boolean;
+  partials: boolean;
+  priceAlerts: boolean;
+  macroAlerts: boolean;
+  fundingAlerts: boolean;
+  regimeAlerts: boolean;
+  watchdogAlerts: boolean;
+  quietHoursEnabled: boolean;
+  quietStartUtc: number;
+  quietEndUtc: number;
+}
+
+export interface ShadowPosition {
+  symbol: string;
+  side: Side;
+  entryTime: number;
+  entryPrice: number;
+  quantity: number;
+  notional: number;
+  marginUsed: number;
+  stopLoss: number;
+  takeProfit: number;
+  initialRiskUsdt: number;
+  entryFeeUsdt: number;
+  lastCandleTs: number;
+}
+
+export interface ShadowStrategySnapshot {
+  strategyName: string;
+  equity: number;
+  initialCapital: number;
+  netReturnPct: number;
+  maxDrawdownPct: number;
+  tradeCount: number;
+  winCount: number;
+  winRatePct: number;
+  openPositionsCount: number;
+  lastUpdatedAt: number;
+}
+
+export interface EdgeAttributionBucket {
+  key: string;
+  label: string;
+  trades: number;
+  wins: number;
+  winRatePct: number;
+  netPnlUsdt: number;
+  avgR: number;
+  profitFactor: number;
+}
+
+export interface EdgeAttribution {
+  sampleSize: number;
+  bySession: EdgeAttributionBucket[];
+  byDayOfWeek: EdgeAttributionBucket[];
+  byHourUtc: Array<{
+    hour: number;
+    trades: number;
+    netPnlUsdt: number;
+    winRatePct: number;
+  }>;
+  byStrategy: EdgeAttributionBucket[];
+  byTag: EdgeAttributionBucket[];
+}
+
+export interface SystemHealthInfo {
+  ok: boolean;
+  version: string;
+  uptimeSec: number;
+  wsConnected: boolean;
+  wsLastTickAgoSec: number | null;
+  memRssMb: number;
+  activeProfiles: number;
+}
+

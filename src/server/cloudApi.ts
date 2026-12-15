@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import http from "node:http";
 import { promisify } from "node:util";
+import type { SystemHealthInfo } from "../types.ts";
 
 const scryptAsync = promisify(crypto.scrypt);
 
@@ -32,8 +33,25 @@ export interface CloudApiProfileAdapter {
   openManualTradeForProfile?: (
     profileId: string,
     symbol: string,
-    side: "LONG" | "SHORT"
+    side: "LONG" | "SHORT",
+    options?: { stopLoss?: number; takeProfit?: number; riskPct?: number; leverage?: number }
   ) => Promise<unknown>;
+  partialCloseForProfile?: (
+    profileId: string,
+    symbol: string,
+    fraction: number,
+    moveSlToBe: boolean
+  ) => unknown | Promise<unknown>;
+  managePendingOrdersForProfile?: (
+    profileId: string,
+    body: Record<string, unknown>
+  ) => unknown | Promise<unknown>;
+  exportBackupForProfile?: (profileId: string) => Record<string, unknown>;
+  restoreBackupForProfile?: (
+    profileId: string,
+    bundle: Record<string, unknown>
+  ) => unknown | Promise<unknown>;
+  getSystemHealth?: () => SystemHealthInfo;
   resetProfile: (profileId: string) => unknown | Promise<unknown>;
   updateProfileSettings: (profileId: string, patch: Record<string, unknown>) => unknown | Promise<unknown>;
   runCycleNowForProfile: (profileId: string) => Promise<unknown>;
@@ -53,7 +71,8 @@ export interface CloudApiProfileAdapter {
   setTradeNoteForProfile?: (
     profileId: string,
     tradeId: string,
-    note: string
+    note: string,
+    tags?: string[]
   ) => unknown | Promise<unknown>;
   runBacktestForProfile?: (
     profileId: string,
@@ -64,7 +83,7 @@ export interface CloudApiProfileAdapter {
   updateSlTpForProfile?: (
     profileId: string,
     symbol: string,
-    patch: { stopLoss?: number; takeProfit?: number }
+    patch: { stopLoss?: number; takeProfit?: number; trailingDist?: number }
   ) => Promise<unknown> | unknown;
   runLivePreflightForProfile?: (
     profileId: string,
@@ -158,11 +177,43 @@ export class CloudApiServer {
   private readonly host: string;
   private server: http.Server | null = null;
   private readonly rateHits = new Map<string, number[]>();
+  private readonly sseClients = new Map<string, Set<http.ServerResponse>>();
+  private readonly ssePendingPush = new Map<string, NodeJS.Timeout>();
+  private sseKeepaliveTimer: NodeJS.Timeout | null = null;
 
   constructor(adapter: CloudApiProfileAdapter, port = 8787, host = "0.0.0.0") {
     this.adapter = adapter;
     this.port = port;
     this.host = host;
+  }
+
+  /**
+   * Pushes a debounced snapshot event to connected SSE clients for a profile (max 1/sec).
+   */
+  notifyProfile(profileId: string): void {
+    const clients = this.sseClients.get(profileId);
+    if (!clients || clients.size === 0) return;
+    if (this.ssePendingPush.has(profileId)) return;
+    const timer = setTimeout(() => {
+      this.ssePendingPush.delete(profileId);
+      const set = this.sseClients.get(profileId);
+      if (!set || set.size === 0) return;
+      try {
+        const snap = this.adapter.getSnapshotForProfile(profileId);
+        const frame = `event: snapshot\ndata: ${JSON.stringify(snap)}\n\n`;
+        for (const res of set) {
+          try {
+            res.write(frame);
+          } catch {
+            set.delete(res);
+          }
+        }
+      } catch {
+        // Ignore deleted/unmounted profile
+      }
+    }, 350);
+    timer.unref();
+    this.ssePendingPush.set(profileId, timer);
   }
 
   private checkRateLimit(key: string, maxReq: number, windowMs: number): boolean {
@@ -194,6 +245,20 @@ export class CloudApiServer {
       srv.on("error", reject);
       srv.listen(this.port, this.host, () => {
         this.server = srv;
+        if (!this.sseKeepaliveTimer) {
+          this.sseKeepaliveTimer = setInterval(() => {
+            for (const set of this.sseClients.values()) {
+              for (const r of set) {
+                try {
+                  r.write(`: keepalive ${Date.now()}\n\n`);
+                } catch {
+                  set.delete(r);
+                }
+              }
+            }
+          }, 15_000);
+          this.sseKeepaliveTimer.unref();
+        }
         const addr = srv.address();
         const boundPort = typeof addr === "object" && addr ? addr.port : this.port;
         console.log(`[CLOUD-API] Listening on http://${this.host}:${boundPort}`);
@@ -203,6 +268,23 @@ export class CloudApiServer {
   }
 
   stop(): void {
+    if (this.sseKeepaliveTimer) {
+      clearInterval(this.sseKeepaliveTimer);
+      this.sseKeepaliveTimer = null;
+    }
+    for (const timer of this.ssePendingPush.values()) clearTimeout(timer);
+    this.ssePendingPush.clear();
+    for (const set of this.sseClients.values()) {
+      for (const r of set) {
+        try {
+          r.end();
+        } catch {
+          // ignore
+        }
+      }
+      set.clear();
+    }
+    this.sseClients.clear();
     this.server?.closeAllConnections?.();
     this.server?.close();
     this.server = null;
@@ -216,7 +298,22 @@ export class CloudApiServer {
       const clientIp = req.socket.remoteAddress || "unknown";
 
       if (method === "GET" && url.pathname === "/api/v1/health") {
-        return sendJson(res, 200, { ok: true, service: "mexc-quant-cloud", timestamp: Date.now() });
+        const health = this.adapter.getSystemHealth
+          ? this.adapter.getSystemHealth()
+          : {
+              ok: true,
+              version: "3.6.0",
+              uptimeSec: Math.floor(process.uptime()),
+              wsConnected: false,
+              wsLastTickAgoSec: null,
+              memRssMb: Math.round((process.memoryUsage().rss / (1024 * 1024)) * 10) / 10,
+              activeProfiles: 0,
+            };
+        return sendJson(res, 200, {
+          ...health,
+          service: "mexc-quant-cloud",
+          timestamp: Date.now(),
+        });
       }
 
       const isAuthRoute = url.pathname.startsWith("/api/v1/auth/");
@@ -282,6 +379,54 @@ export class CloudApiServer {
 
       if (method === "GET" && (url.pathname === "/api/v1/snapshot" || url.pathname === "/api/v1/auth/me")) {
         return sendJson(res, 200, this.adapter.getSnapshotForProfile(profileId));
+      }
+
+      if (method === "GET" && url.pathname === "/api/v1/events") {
+        req.setTimeout(0);
+        res.setTimeout(0);
+        res.writeHead(200, {
+          "Content-Type": "text/event-stream; charset=utf-8",
+          "Cache-Control": "no-cache, no-transform",
+          Connection: "keep-alive",
+          "X-Accel-Buffering": "no",
+        });
+        let set = this.sseClients.get(profileId);
+        if (!set) {
+          set = new Set<http.ServerResponse>();
+          this.sseClients.set(profileId, set);
+        }
+        set.add(res);
+        const snap = this.adapter.getSnapshotForProfile(profileId);
+        res.write(`event: snapshot\ndata: ${JSON.stringify(snap)}\n\n`);
+        req.on("close", () => {
+          set?.delete(res);
+          if (set && set.size === 0) this.sseClients.delete(profileId);
+        });
+        return;
+      }
+
+      if (method === "GET" && url.pathname === "/api/v1/backup") {
+        if (!this.adapter.exportBackupForProfile) {
+          return sendJson(res, 501, { ok: false, error: "Backup unavailable" });
+        }
+        return sendJson(res, 200, this.adapter.exportBackupForProfile(profileId));
+      }
+
+      if (method === "POST" && url.pathname === "/api/v1/restore") {
+        if (!this.adapter.restoreBackupForProfile) {
+          return sendJson(res, 501, { ok: false, error: "Restore unavailable" });
+        }
+        let body: Record<string, unknown>;
+        try {
+          body = await readJsonBody(req);
+        } catch (err) {
+          return sendJson(res, 400, { ok: false, error: err instanceof Error ? err.message : "Invalid JSON" });
+        }
+        try {
+          return sendJson(res, 200, await this.adapter.restoreBackupForProfile(profileId, body));
+        } catch (err) {
+          return sendJson(res, 400, { ok: false, error: err instanceof Error ? err.message : String(err) });
+        }
       }
 
       if (method === "GET" && url.pathname === "/api/v1/candles") {
@@ -361,14 +506,75 @@ export class CloudApiServer {
         if (!sym || (sideRaw !== "LONG" && sideRaw !== "SHORT")) {
           return sendJson(res, 400, { ok: false, error: "Invalid symbol or side (LONG/SHORT)" });
         }
+        const opts: { stopLoss?: number; takeProfit?: number; riskPct?: number; leverage?: number } = {};
+        if (body.stopLoss !== undefined && body.stopLoss !== null && body.stopLoss !== "") {
+          opts.stopLoss = Number(body.stopLoss);
+        }
+        if (body.takeProfit !== undefined && body.takeProfit !== null && body.takeProfit !== "") {
+          opts.takeProfit = Number(body.takeProfit);
+        }
+        if (body.riskPct !== undefined && body.riskPct !== null && body.riskPct !== "") {
+          opts.riskPct = Number(body.riskPct);
+        }
+        if (body.leverage !== undefined && body.leverage !== null && body.leverage !== "") {
+          opts.leverage = Number(body.leverage);
+        }
         try {
-          const snap = await this.adapter.openManualTradeForProfile(profileId, sym, sideRaw);
+          const snap = await this.adapter.openManualTradeForProfile(profileId, sym, sideRaw, opts);
           return sendJson(res, 200, snap);
         } catch (err) {
           return sendJson(res, 400, {
             ok: false,
             error: err instanceof Error ? err.message : String(err),
           });
+        }
+      }
+
+      if (method === "POST" && url.pathname === "/api/v1/partial-close") {
+        if (!this.adapter.partialCloseForProfile) {
+          return sendJson(res, 501, { ok: false, error: "Partial close unavailable" });
+        }
+        let body: Record<string, unknown>;
+        try {
+          body = await readJsonBody(req);
+        } catch (err) {
+          return sendJson(res, 400, { ok: false, error: err instanceof Error ? err.message : "Invalid JSON" });
+        }
+        const sym = String(body.symbol || "").trim().toUpperCase();
+        const fraction = Number(body.fraction ?? 0.5);
+        const moveSlToBe = Boolean(body.moveSlToBe);
+        if (!sym || !Number.isFinite(fraction)) {
+          return sendJson(res, 400, { ok: false, error: "Invalid symbol or fraction" });
+        }
+        try {
+          return sendJson(
+            res,
+            200,
+            await this.adapter.partialCloseForProfile(profileId, sym, fraction, moveSlToBe)
+          );
+        } catch (err) {
+          return sendJson(res, 400, { ok: false, error: err instanceof Error ? err.message : String(err) });
+        }
+      }
+
+      if (method === "POST" && url.pathname === "/api/v1/pending-orders") {
+        if (!this.adapter.managePendingOrdersForProfile) {
+          return sendJson(res, 501, { ok: false, error: "Pending orders unavailable" });
+        }
+        let body: Record<string, unknown>;
+        try {
+          body = await readJsonBody(req);
+        } catch (err) {
+          return sendJson(res, 400, { ok: false, error: err instanceof Error ? err.message : "Invalid JSON" });
+        }
+        try {
+          return sendJson(
+            res,
+            200,
+            await this.adapter.managePendingOrdersForProfile(profileId, body)
+          );
+        } catch (err) {
+          return sendJson(res, 400, { ok: false, error: err instanceof Error ? err.message : String(err) });
         }
       }
 
@@ -438,10 +644,17 @@ export class CloudApiServer {
         }
         const tradeId = String(body.tradeId || "").trim();
         const note = String(body.note ?? "");
+        const tags = Array.isArray(body.tags)
+          ? body.tags.map((x) => String(x))
+          : undefined;
         if (!tradeId) {
           return sendJson(res, 400, { ok: false, error: "Missing tradeId" });
         }
-        return sendJson(res, 200, await this.adapter.setTradeNoteForProfile(profileId, tradeId, note));
+        return sendJson(
+          res,
+          200,
+          await this.adapter.setTradeNoteForProfile(profileId, tradeId, note, tags)
+        );
       }
 
       if (method === "POST" && url.pathname === "/api/v1/backtest") {
@@ -495,15 +708,22 @@ export class CloudApiServer {
         }
         const sym = String(body.symbol || "").trim().toUpperCase();
         if (!sym) return sendJson(res, 400, { ok: false, error: "Missing symbol" });
-        const patch: { stopLoss?: number; takeProfit?: number } = {};
+        const patch: { stopLoss?: number; takeProfit?: number; trailingDist?: number } = {};
         if (body.stopLoss !== undefined && body.stopLoss !== null && body.stopLoss !== "") {
           patch.stopLoss = Number(body.stopLoss);
         }
         if (body.takeProfit !== undefined && body.takeProfit !== null && body.takeProfit !== "") {
           patch.takeProfit = Number(body.takeProfit);
         }
-        if (patch.stopLoss === undefined && patch.takeProfit === undefined) {
-          return sendJson(res, 400, { ok: false, error: "Provide stopLoss and/or takeProfit" });
+        if (body.trailingDist !== undefined && body.trailingDist !== null && body.trailingDist !== "") {
+          patch.trailingDist = Number(body.trailingDist);
+        }
+        if (
+          patch.stopLoss === undefined &&
+          patch.takeProfit === undefined &&
+          patch.trailingDist === undefined
+        ) {
+          return sendJson(res, 400, { ok: false, error: "Provide stopLoss, takeProfit and/or trailingDist" });
         }
         try {
           return sendJson(res, 200, await this.adapter.updateSlTpForProfile(profileId, sym, patch));

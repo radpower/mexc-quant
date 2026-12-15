@@ -1,7 +1,17 @@
 import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import type { ClosedTrade, Position, PriceAlert, Side } from "../types.ts";
+import { DEFAULT_NOTIFICATION_PREFS } from "../config.ts";
+import type {
+  ClosedTrade,
+  NotificationPrefs,
+  PendingOrder,
+  PendingOrderStatus,
+  PendingOrderType,
+  Position,
+  PriceAlert,
+  Side,
+} from "../types.ts";
 
 export interface BotStateRow {
   cash: number;
@@ -134,8 +144,28 @@ export class PaperStorage {
         value TEXT NOT NULL
       );
 
+      CREATE TABLE IF NOT EXISTS pending_orders (
+        id TEXT PRIMARY KEY,
+        symbol TEXT NOT NULL,
+        side TEXT NOT NULL,
+        order_type TEXT NOT NULL,
+        trigger_price REAL NOT NULL,
+        stop_loss REAL NOT NULL,
+        take_profit REAL NOT NULL,
+        risk_pct REAL,
+        leverage REAL,
+        note TEXT DEFAULT '',
+        created_at INTEGER NOT NULL,
+        expires_at INTEGER DEFAULT 0,
+        status TEXT NOT NULL DEFAULT 'OPEN',
+        filled_at INTEGER DEFAULT 0,
+        filled_price REAL DEFAULT 0,
+        cancel_reason TEXT DEFAULT ''
+      );
+
       CREATE INDEX IF NOT EXISTS idx_closed_trades_exit ON closed_trades(exit_time);
       CREATE INDEX IF NOT EXISTS idx_equity_snapshots_ts ON equity_snapshots(timestamp);
+      CREATE INDEX IF NOT EXISTS idx_pending_orders_status ON pending_orders(status);
     `);
 
     for (const col of [
@@ -246,6 +276,230 @@ export class PaperStorage {
     }
     this.setMeta("trade_notes", JSON.stringify(notes));
     return notes;
+  }
+
+  getTradeTags(): Record<string, string[]> {
+    const raw = this.getMeta("trade_tags");
+    if (!raw) return {};
+    try {
+      const parsed: unknown = JSON.parse(raw);
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+      const out: Record<string, string[]> = {};
+      for (const [k, v] of Object.entries(parsed)) {
+        if (Array.isArray(v)) {
+          const clean = v
+            .map((item) => String(item).trim().slice(0, 24))
+            .filter(Boolean)
+            .slice(0, 6);
+          if (clean.length) out[k] = clean;
+        }
+      }
+      return out;
+    } catch {
+      return {};
+    }
+  }
+
+  setTradeTags(tradeId: string, tags: string[]): Record<string, string[]> {
+    const cleanId = tradeId.trim();
+    if (!cleanId) return this.getTradeTags();
+    const map = this.getTradeTags();
+    const cleanTags = Array.from(
+      new Set(tags.map((t) => String(t).trim().slice(0, 24)).filter(Boolean))
+    ).slice(0, 6);
+    if (cleanTags.length === 0) {
+      delete map[cleanId];
+    } else {
+      map[cleanId] = cleanTags;
+    }
+    this.setMeta("trade_tags", JSON.stringify(map));
+    return map;
+  }
+
+  getNotifyPrefs(): NotificationPrefs {
+    const raw = this.getMeta("tg_notify_prefs");
+    if (!raw) return { ...DEFAULT_NOTIFICATION_PREFS };
+    try {
+      const p = JSON.parse(raw) as Partial<NotificationPrefs>;
+      const numHour = (v: unknown, def: number): number => {
+        const n = Math.floor(Number(v));
+        return Number.isFinite(n) && n >= 0 && n <= 23 ? n : def;
+      };
+      return {
+        entries: typeof p.entries === "boolean" ? p.entries : DEFAULT_NOTIFICATION_PREFS.entries,
+        exits: typeof p.exits === "boolean" ? p.exits : DEFAULT_NOTIFICATION_PREFS.exits,
+        partials: typeof p.partials === "boolean" ? p.partials : DEFAULT_NOTIFICATION_PREFS.partials,
+        priceAlerts:
+          typeof p.priceAlerts === "boolean" ? p.priceAlerts : DEFAULT_NOTIFICATION_PREFS.priceAlerts,
+        macroAlerts:
+          typeof p.macroAlerts === "boolean" ? p.macroAlerts : DEFAULT_NOTIFICATION_PREFS.macroAlerts,
+        fundingAlerts:
+          typeof p.fundingAlerts === "boolean"
+            ? p.fundingAlerts
+            : DEFAULT_NOTIFICATION_PREFS.fundingAlerts,
+        regimeAlerts:
+          typeof p.regimeAlerts === "boolean" ? p.regimeAlerts : DEFAULT_NOTIFICATION_PREFS.regimeAlerts,
+        watchdogAlerts:
+          typeof p.watchdogAlerts === "boolean"
+            ? p.watchdogAlerts
+            : DEFAULT_NOTIFICATION_PREFS.watchdogAlerts,
+        quietHoursEnabled:
+          typeof p.quietHoursEnabled === "boolean"
+            ? p.quietHoursEnabled
+            : DEFAULT_NOTIFICATION_PREFS.quietHoursEnabled,
+        quietStartUtc: numHour(p.quietStartUtc, DEFAULT_NOTIFICATION_PREFS.quietStartUtc),
+        quietEndUtc: numHour(p.quietEndUtc, DEFAULT_NOTIFICATION_PREFS.quietEndUtc),
+      };
+    } catch {
+      return { ...DEFAULT_NOTIFICATION_PREFS };
+    }
+  }
+
+  setNotifyPrefs(patch: Partial<NotificationPrefs>): NotificationPrefs {
+    const cur = this.getNotifyPrefs();
+    const numHour = (v: unknown, def: number): number => {
+      const n = Math.floor(Number(v));
+      return Number.isFinite(n) && n >= 0 && n <= 23 ? n : def;
+    };
+    const next: NotificationPrefs = {
+      entries: typeof patch.entries === "boolean" ? patch.entries : cur.entries,
+      exits: typeof patch.exits === "boolean" ? patch.exits : cur.exits,
+      partials: typeof patch.partials === "boolean" ? patch.partials : cur.partials,
+      priceAlerts: typeof patch.priceAlerts === "boolean" ? patch.priceAlerts : cur.priceAlerts,
+      macroAlerts: typeof patch.macroAlerts === "boolean" ? patch.macroAlerts : cur.macroAlerts,
+      fundingAlerts:
+        typeof patch.fundingAlerts === "boolean" ? patch.fundingAlerts : cur.fundingAlerts,
+      regimeAlerts: typeof patch.regimeAlerts === "boolean" ? patch.regimeAlerts : cur.regimeAlerts,
+      watchdogAlerts:
+        typeof patch.watchdogAlerts === "boolean" ? patch.watchdogAlerts : cur.watchdogAlerts,
+      quietHoursEnabled:
+        typeof patch.quietHoursEnabled === "boolean"
+          ? patch.quietHoursEnabled
+          : cur.quietHoursEnabled,
+      quietStartUtc:
+        patch.quietStartUtc !== undefined
+          ? numHour(patch.quietStartUtc, cur.quietStartUtc)
+          : cur.quietStartUtc,
+      quietEndUtc:
+        patch.quietEndUtc !== undefined
+          ? numHour(patch.quietEndUtc, cur.quietEndUtc)
+          : cur.quietEndUtc,
+    };
+    this.setMeta("tg_notify_prefs", JSON.stringify(next));
+    return next;
+  }
+
+  getShadowArenaRaw(): string | null {
+    const raw = this.getMeta("shadow_arena_v1");
+    return raw ? raw : null;
+  }
+
+  setShadowArenaRaw(json: string): void {
+    this.setMeta("shadow_arena_v1", json);
+  }
+
+  getPendingOrders(includeHistory = false): PendingOrder[] {
+    const sql = includeHistory
+      ? "SELECT * FROM pending_orders ORDER BY created_at DESC LIMIT 100"
+      : "SELECT * FROM pending_orders WHERE status = 'OPEN' ORDER BY created_at DESC";
+    const rows = this.db.prepare(sql).all() as Array<Record<string, unknown>>;
+    return rows.map((r) => ({
+      id: String(r.id),
+      symbol: String(r.symbol),
+      side: String(r.side) as Side,
+      orderType: String(r.order_type) as PendingOrderType,
+      triggerPrice: Number(r.trigger_price),
+      stopLoss: Number(r.stop_loss),
+      takeProfit: Number(r.take_profit),
+      riskPct: r.risk_pct !== null && r.risk_pct !== undefined ? Number(r.risk_pct) : undefined,
+      leverage: r.leverage !== null && r.leverage !== undefined ? Number(r.leverage) : undefined,
+      note: r.note ? String(r.note) : undefined,
+      createdAt: Number(r.created_at),
+      expiresAt: Number(r.expires_at ?? 0) || undefined,
+      status: String(r.status) as PendingOrderStatus,
+      filledAt: Number(r.filled_at ?? 0) || undefined,
+      filledPrice: Number(r.filled_price ?? 0) || undefined,
+      cancelReason: r.cancel_reason ? String(r.cancel_reason) : undefined,
+    }));
+  }
+
+  upsertPendingOrder(order: PendingOrder): void {
+    this.db
+      .prepare(
+        `INSERT INTO pending_orders (
+          id, symbol, side, order_type, trigger_price, stop_loss, take_profit,
+          risk_pct, leverage, note, created_at, expires_at, status,
+          filled_at, filled_price, cancel_reason
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET
+          trigger_price = excluded.trigger_price,
+          stop_loss = excluded.stop_loss,
+          take_profit = excluded.take_profit,
+          risk_pct = excluded.risk_pct,
+          leverage = excluded.leverage,
+          note = excluded.note,
+          expires_at = excluded.expires_at,
+          status = excluded.status,
+          filled_at = excluded.filled_at,
+          filled_price = excluded.filled_price,
+          cancel_reason = excluded.cancel_reason`
+      )
+      .run(
+        order.id,
+        order.symbol,
+        order.side,
+        order.orderType,
+        order.triggerPrice,
+        order.stopLoss,
+        order.takeProfit,
+        order.riskPct ?? null,
+        order.leverage ?? null,
+        order.note ?? "",
+        order.createdAt,
+        order.expiresAt ?? 0,
+        order.status,
+        order.filledAt ?? 0,
+        order.filledPrice ?? 0,
+        order.cancelReason ?? ""
+      );
+  }
+
+  deletePendingOrder(id: string): boolean {
+    const res = this.db.prepare("DELETE FROM pending_orders WHERE id = ?").run(id.trim());
+    return Number(res.changes ?? 0) > 0;
+  }
+
+  getEquitySnapshots(limit = 500): Array<{ timestamp: number; equity: number; cash: number; drawdownPct: number }> {
+    const rows = this.db
+      .prepare(
+        "SELECT timestamp, equity, cash, drawdown_pct FROM equity_snapshots ORDER BY timestamp DESC LIMIT ?"
+      )
+      .all(limit) as Array<Record<string, unknown>>;
+    return rows
+      .map((r) => ({
+        timestamp: Number(r.timestamp),
+        equity: Number(r.equity),
+        cash: Number(r.cash),
+        drawdownPct: Number(r.drawdown_pct),
+      }))
+      .reverse();
+  }
+
+  exportAccountBackup(meta: Record<string, unknown> = {}): Record<string, unknown> {
+    return {
+      schemaVersion: 1,
+      exportedAt: Date.now(),
+      meta,
+      botState: this.getState(),
+      openPositions: this.getOpenPositions(),
+      closedTrades: this.getClosedTrades(),
+      pendingOrders: this.getPendingOrders(true),
+      priceAlerts: this.getPriceAlerts(),
+      tradeNotes: this.getTradeNotes(),
+      tradeTags: this.getTradeTags(),
+      notifyPrefs: this.getNotifyPrefs(),
+      equitySnapshots: this.getEquitySnapshots(500),
+    };
   }
 
   getState(): BotStateRow {

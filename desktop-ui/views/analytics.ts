@@ -6,6 +6,7 @@ import type {
   ClosedTrade,
   CloudSnapshot,
   MonteCarloResult,
+  ShadowStrategySnapshot,
 } from "../types.ts";
 
 /* ───────────── Daily PnL calendar ───────────── */
@@ -669,9 +670,54 @@ export function renderSimulatorHtml(snap: CloudSnapshot): string {
       </div>
     </div>
     ${buildBacktestCardHtml(snap)}
+    ${buildShadowArenaCardHtml(snap)}
     ${buildCompareCardHtml(snap)}
     ${buildMonteCarloCardHtml(snap)}
     ${buildCorrelationCardHtml()}`;
+}
+
+function buildShadowArenaCardHtml(snap: CloudSnapshot): string {
+  const shadows: ShadowStrategySnapshot[] = snap.shadowArena ?? [];
+  const activeStrat = snap.config.strategyName;
+
+  const cardsHtml =
+    shadows.length === 0
+      ? `<div class="feed-empty" style="padding:14px 8px;">${esc(t("shadow.desc"))}</div>`
+      : `<div class="shadow-grid">
+          ${shadows
+            .map((s) => {
+              const isCurrent = s.strategyName === activeStrat;
+              return `
+                <div class="shadow-card ${isCurrent ? "is-active" : ""}">
+                  <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;">
+                    <span class="mono" style="font-weight:700;font-size:12.5px;">${esc(s.strategyName)}</span>
+                    <span class="badge mono">${esc(t("shadow.openPos", { n: s.openPositionsCount }))}</span>
+                  </div>
+                  <div class="terminal-kv-grid mono">
+                    <div><span>Return</span><b class="${s.netReturnPct >= 0 ? "text-ok" : "text-bad"}">${fmtPct(s.netReturnPct)}</b></div>
+                    <div><span>Win Rate</span><b>${s.winRatePct.toFixed(0)}% (${s.tradeCount})</b></div>
+                    <div><span>Equity</span><b>${fmtMoney(s.equity)}</b></div>
+                    <div><span>Max DD</span><b class="text-bad">-${s.maxDrawdownPct.toFixed(2)}%</b></div>
+                  </div>
+                  <button type="button" class="btn btn-sm ${isCurrent ? "" : "btn-primary"}" style="width:100%;margin-top:8px;" data-promote-shadow="${esc(s.strategyName)}" ${isCurrent ? "disabled" : ""}>
+                    ${isCurrent ? "ACTIVE" : esc(t("shadow.promote"))}
+                  </button>
+                </div>`;
+            })
+            .join("")}
+        </div>`;
+
+  return `
+    <div class="card" id="shadowArenaCard" style="margin-top:14px;">
+      <div class="card-header">
+        <div>
+          <div class="card-title">${esc(t("shadow.title"))}</div>
+          <div class="text-muted" style="font-size:11.5px;margin-top:2px;">${esc(t("shadow.desc"))}</div>
+        </div>
+        <span class="badge badge-ok mono">${shadows.length} live</span>
+      </div>
+      ${cardsHtml}
+    </div>`;
 }
 
 export function patchSimulator(snap: CloudSnapshot): boolean {

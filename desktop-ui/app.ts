@@ -1,6 +1,11 @@
 import { installChartCrosshair } from "./charts.ts";
 import { closeCandleModal, isCandleModalOpen, openCandleModal } from "./chartModal.ts";
 import {
+  buildPaletteCommands,
+  filterPaletteCommands,
+  renderCommandPaletteHtml,
+} from "./commandPalette.ts";
+import {
   animateNumber,
   detectTradeAlerts,
   fireAlert,
@@ -31,7 +36,11 @@ import {
   syncAuthShellUi,
 } from "./views/auth.ts";
 import { patchDashboardInPlace, renderDashboardHtml } from "./views/dashboard.ts";
-import { patchPositionsInPlace, renderPositionsHtml } from "./views/positions.ts";
+import {
+  JOURNAL_TAG_PRESETS,
+  patchPositionsInPlace,
+  renderPositionsHtml,
+} from "./views/positions.ts";
 import {
   patchBacktestCard,
   patchCompareCard,
@@ -59,6 +68,7 @@ import {
 } from "./views/settings.ts";
 import { patchTelegramInPlace, renderTelegramHtml } from "./views/telegram.ts";
 import {
+  buildCalcPreviewHtml,
   destroyBotLwChart,
   patchBotChartBox,
   patchTerminalDeskOnly,
@@ -151,6 +161,10 @@ function mountAppShell(snap: CloudSnapshot): void {
           </div>
 
           <div class="topbar-right">
+            <button type="button" class="btn btn-sm cmd-trigger-btn" data-action="openCmdPalette" title="Ctrl+K">
+              <span>${esc(t("cmd.btnLabel"))}</span>
+              <span class="mono cmd-kbd-mini">Ctrl+K</span>
+            </button>
             <div id="topbarUpdateSlot"></div>
             <div id="topbarScan" class="scan-pill" title="${esc(t("topbar.scanTitle"))}">
               <span id="topbarWsDot" class="status-dot ok" style="display:none;width:6px;height:6px;margin-right:2px;"></span>
@@ -197,6 +211,7 @@ function mountAppShell(snap: CloudSnapshot): void {
     <div id="modalBackdrop" class="modal-backdrop" role="dialog" aria-modal="true">
       <div id="modalCard" class="modal-card"></div>
     </div>
+    <div id="cmdPaletteSlot"></div>
   `;
 
   syncShellChrome(snap);
@@ -791,6 +806,30 @@ document.addEventListener("input", (e) => {
     if (state.app?.snapshot) patchSimulator(state.app.snapshot);
     return;
   }
+  if (target.id === "cmdPaletteInput") {
+    state.cmdPaletteQuery = (target as HTMLInputElement).value;
+    state.cmdPaletteIndex = 0;
+    syncCommandPalette(false);
+    return;
+  }
+  if (
+    target.id === "calcEntry" ||
+    target.id === "calcSl" ||
+    target.id === "calcTp" ||
+    target.id === "calcRiskPct" ||
+    target.id === "calcLev"
+  ) {
+    if (target.id === "calcEntry") state.calcEntry = (target as HTMLInputElement).value;
+    if (target.id === "calcSl") state.calcSl = (target as HTMLInputElement).value;
+    if (target.id === "calcTp") state.calcTp = (target as HTMLInputElement).value;
+    if (target.id === "calcRiskPct") state.calcRiskPct = (target as HTMLInputElement).value;
+    if (target.id === "calcLev") state.calcLeverage = (target as HTMLInputElement).value;
+    const prevEl = document.getElementById("calcPreviewGrid");
+    if (prevEl && state.app?.snapshot) {
+      prevEl.innerHTML = buildCalcPreviewHtml(state.app.snapshot);
+    }
+    return;
+  }
   if (target.id === "cfgAlerts") {
     const on = (target as HTMLInputElement).checked;
     setAlertsEnabled(on);
@@ -815,7 +854,52 @@ document.addEventListener("input", (e) => {
 });
 
 document.addEventListener("change", (e) => {
-  const inp = e.target as HTMLInputElement | null;
+  const target = e.target as HTMLElement | null;
+  if (!target) return;
+
+  if (target instanceof HTMLSelectElement && target.dataset.histFilter) {
+    const kind = target.dataset.histFilter;
+    if (kind === "symbol") state.histFilterSymbol = target.value;
+    else if (kind === "strategy") state.histFilterStrategy = target.value;
+    else if (kind === "side") state.histFilterSide = target.value;
+    else if (kind === "outcome") state.histFilterOutcome = target.value;
+    else if (kind === "tag") state.histFilterTag = target.value;
+    if (state.app?.snapshot) patchPositionsInPlace(state.app.snapshot);
+    return;
+  }
+
+  if (target.id === "calcExpiry" && target instanceof HTMLSelectElement) {
+    state.calcExpiryHours = target.value;
+    return;
+  }
+
+  if (target.id === "cfgMinimizeTray" || target.id === "cfgMuteSounds") {
+    const minTray = (document.getElementById("cfgMinimizeTray") as HTMLInputElement | null)?.checked;
+    const muted = (document.getElementById("cfgMuteSounds") as HTMLInputElement | null)?.checked;
+    void backend.setDesktopPrefs({ minimizeToTray: minTray, soundMuted: muted }).then((next) => {
+      state.app = next;
+    });
+    return;
+  }
+
+  if (target.id === "restoreBackupFile" && target instanceof HTMLInputElement) {
+    const file = target.files?.[0];
+    target.value = "";
+    if (!file) return;
+    void file.text().then(async (txt) => {
+      try {
+        const parsed = JSON.parse(txt) as Record<string, unknown>;
+        state.app = await backend.restoreBackup(parsed);
+        showToast(t("set.restoreDone"));
+        renderAll(false);
+      } catch (err) {
+        showToast(t("common.error", { msg: err instanceof Error ? err.message : String(err) }));
+      }
+    });
+    return;
+  }
+
+  const inp = target instanceof HTMLInputElement ? target : null;
   if (!inp || inp.id !== "presetFileInput") return;
   const file = inp.files?.[0];
   inp.value = "";
@@ -835,7 +919,188 @@ document.addEventListener("change", (e) => {
   });
 });
 
+function syncCommandPalette(focusInput = true): void {
+  const slot = document.getElementById("cmdPaletteSlot");
+  if (!slot) return;
+  if (!state.cmdPaletteOpen) {
+    slot.innerHTML = "";
+    return;
+  }
+  const activeInp = document.activeElement as HTMLInputElement | null;
+  if (activeInp && activeInp.id === "cmdPaletteInput" && !focusInput) {
+    const listEl = document.getElementById("cmdPaletteList");
+    if (listEl) {
+      const tmp = document.createElement("div");
+      tmp.innerHTML = renderCommandPaletteHtml(state.app?.snapshot ?? null);
+      const nextList = tmp.querySelector("#cmdPaletteList");
+      if (nextList) listEl.innerHTML = nextList.innerHTML;
+      return;
+    }
+  }
+  slot.innerHTML = renderCommandPaletteHtml(state.app?.snapshot ?? null);
+  if (focusInput) {
+    const inp = document.getElementById("cmdPaletteInput") as HTMLInputElement | null;
+    if (inp) {
+      inp.focus();
+      inp.select();
+    }
+  }
+}
+
+async function executePaletteCommand(cmdId: string): Promise<void> {
+  state.cmdPaletteOpen = false;
+  syncCommandPalette(false);
+  const snap = state.app?.snapshot;
+
+  if (cmdId.startsWith("nav:")) {
+    const dest = cmdId.slice(4);
+    if (dest === "positions" || dest === "desk" || dest === "news" || dest === "simulator" || dest === "glossary" || dest === "tradingview") {
+      navigateTo(dest as "positions" | "desk" | "news" | "simulator" | "glossary" | "tradingview");
+    } else {
+      switchTab(dest as TabId);
+    }
+    return;
+  }
+  if (cmdId.startsWith("sym:")) {
+    state.tvSymbol = cmdId.slice(4);
+    state.termSubTab = "chart";
+    state.botChartData = null;
+    switchTab("terminal");
+    return;
+  }
+  if (cmdId.startsWith("pos_close:") && snap) {
+    const sym = cmdId.slice("pos_close:".length);
+    state.app = await backend.botAction("close-position", { symbol: sym });
+    showToast(t("pos.closeModal.done", { symbol: sym }));
+    renderAll(false);
+    return;
+  }
+  if (cmdId.startsWith("pos_be:") && snap) {
+    const sym = cmdId.slice("pos_be:".length);
+    const pos = snap.openPositionsWithMark.find((p) => p.symbol === sym);
+    if (pos) {
+      state.app = await backend.botAction("update-sl-tp", {
+        symbol: sym,
+        stopLoss: pos.entryPrice,
+        takeProfit: pos.takeProfit,
+      });
+      showToast(t("term.slBeMoved", { sym }));
+      renderAll(false);
+    }
+    return;
+  }
+  if (cmdId === "bot:pause") {
+    state.app = await backend.botAction("pause");
+    showToast(t("dash.toast.paused"));
+    renderAll(false);
+    return;
+  }
+  if (cmdId === "bot:resume") {
+    state.app = await backend.botAction("resume");
+    showToast(t("dash.toast.resumed"));
+    renderAll(false);
+    return;
+  }
+  if (cmdId === "bot:cycle") {
+    state.app = await backend.botAction("cycle");
+    showToast(t("dash.toast.refreshed"));
+    renderAll(false);
+    return;
+  }
+  if (cmdId === "bot:chartmode" && snap) {
+    state.tvChartMode = state.tvChartMode === "tv" ? "bot" : "tv";
+    if (state.tvChartMode === "tv") destroyBotLwChart();
+    switchTab("terminal");
+    if (state.tvChartMode === "bot") void loadBotChart();
+    return;
+  }
+  if (cmdId === "pref:theme") {
+    const order: ThemeId[] = ["obsidian", "graphite", "frost"];
+    const next = order[(order.indexOf(state.theme) + 1) % order.length]!;
+    applyTheme(next);
+    showToast(t("toast.theme", { theme: next.toUpperCase() }));
+    return;
+  }
+  if (cmdId === "pref:lang") {
+    switchLanguage(getLang() === "en" ? "pt" : "en");
+    return;
+  }
+  if (cmdId === "pref:privacy") {
+    applyPrivacyMode(!state.privacyMode);
+    showToast(state.privacyMode ? t("toast.privacyOn") : t("toast.privacyOff"));
+    return;
+  }
+  if (cmdId === "export:csv") {
+    const res = await backend.exportCsv();
+    showToast(res.message);
+    return;
+  }
+  if (cmdId === "export:backup") {
+    const res = await backend.exportBackup();
+    showToast(t("set.backupDone", { path: res.filePath ?? res.message }));
+    return;
+  }
+  if (cmdId === "export:report" && snap) {
+    const html = buildPrintableHtmlReport(snap);
+    const res = await backend.exportReport(html);
+    showToast(t("set.reportDone", { path: res.filePath ?? res.message }));
+  }
+}
+
+function buildPrintableHtmlReport(snap: CloudSnapshot): string {
+  const rows = snap.closedTrades
+    .slice(0, 120)
+    .map(
+      (tr) =>
+        `<tr><td>${new Date(tr.exitTime).toISOString().slice(0, 16).replace("T", " ")}</td><td>${esc(tr.symbol)}</td><td>${tr.side} ${tr.leverage}x</td><td>${tr.entryPrice.toFixed(4)} → ${tr.exitPrice.toFixed(4)}</td><td style="color:${tr.netPnlUsdt >= 0 ? "#0d8a5e" : "#c7384d"}">${tr.netPnlUsdt >= 0 ? "+" : ""}${tr.netPnlUsdt.toFixed(2)}</td><td>${tr.rMultiple.toFixed(2)}R</td><td>${esc(tr.exitReason)}</td></tr>`
+    )
+    .join("");
+  return `<!doctype html><html><head><meta charset="utf-8"><title>MEXC Quant Performance Report</title><style>body{font-family:system-ui,-apple-system,sans-serif;max-width:960px;margin:28px auto;padding:0 18px;color:#111}h1{margin-bottom:4px}.kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin:18px 0}.kpi{border:1px solid #ddd;border-radius:8px;padding:12px}table{width:100%;border-collapse:collapse;font-size:12.5px}th,td{border-bottom:1px solid #eee;padding:7px 8px;text-align:left}@media print{.noprint{display:none}}</style></head><body><h1>MEXC Quant — ${esc(snap.profileName)}</h1><div style="color:#666;font-size:13px;">Strategy: ${esc(snap.config.strategyName)} · Generated ${new Date().toISOString()}</div><div class="kpis"><div class="kpi"><div>Equity</div><strong>${snap.stats.equity.toFixed(2)} USDT</strong></div><div class="kpi"><div>Net Return</div><strong>${snap.stats.netReturnPct >= 0 ? "+" : ""}${snap.stats.netReturnPct.toFixed(2)}%</strong></div><div class="kpi"><div>Win Rate</div><strong>${snap.stats.winRatePct.toFixed(1)}% (${snap.stats.closedCount})</strong></div><div class="kpi"><div>Profit Factor</div><strong>${snap.stats.profitFactor.toFixed(2)}</strong></div></div><table><thead><tr><th>Exit UTC</th><th>Symbol</th><th>Side</th><th>Entry → Exit</th><th>Net PnL</th><th>R</th><th>Reason</th></tr></thead><tbody>${rows}</tbody></table></body></html>`;
+}
+
 document.addEventListener("keydown", (e) => {
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+    if (!state.app?.authenticated) return;
+    e.preventDefault();
+    state.cmdPaletteOpen = !state.cmdPaletteOpen;
+    state.cmdPaletteQuery = "";
+    state.cmdPaletteIndex = 0;
+    syncCommandPalette(true);
+    return;
+  }
+
+  if (state.cmdPaletteOpen) {
+    if (e.key === "Escape") {
+      e.preventDefault();
+      state.cmdPaletteOpen = false;
+      syncCommandPalette(false);
+      return;
+    }
+    const items = filterPaletteCommands(
+      buildPaletteCommands(state.app?.snapshot ?? null),
+      state.cmdPaletteQuery
+    );
+    if (e.key === "ArrowDown" && items.length > 0) {
+      e.preventDefault();
+      state.cmdPaletteIndex = (state.cmdPaletteIndex + 1) % items.length;
+      syncCommandPalette(false);
+      return;
+    }
+    if (e.key === "ArrowUp" && items.length > 0) {
+      e.preventDefault();
+      state.cmdPaletteIndex = (state.cmdPaletteIndex - 1 + items.length) % items.length;
+      syncCommandPalette(false);
+      return;
+    }
+    if (e.key === "Enter" && items.length > 0) {
+      e.preventDefault();
+      const chosen = items[state.cmdPaletteIndex];
+      if (chosen) void executePaletteCommand(chosen.id);
+      return;
+    }
+    return;
+  }
+
   if (e.key === "Escape") {
     if (isCandleModalOpen()) {
       closeCandleModal();
@@ -1080,7 +1345,21 @@ document.addEventListener("click", async (e) => {
     if (editTradeId && state.app?.snapshot) {
       const tr = state.app.snapshot.closedTrades.find((x) => x.id === editTradeId);
       const existingNote = state.app.snapshot.tradeNotes?.[editTradeId] ?? "";
+      const existingTags = state.app.snapshot.tradeTags?.[editTradeId] ?? [];
+      state.modalTags = [...existingTags];
       const symLabel = tr ? tr.symbol : editTradeId;
+      const presetChips = JOURNAL_TAG_PRESETS.map(
+        (tag) =>
+          `<button type="button" class="filter-chip ${state.modalTags.includes(tag) ? "active" : ""}" data-modal-tag="${esc(tag)}">${esc(tag)}</button>`
+      ).join("");
+      const customExtras = state.modalTags
+        .filter((tg) => !(JOURNAL_TAG_PRESETS as readonly string[]).includes(tg))
+        .map(
+          (tg) =>
+            `<button type="button" class="filter-chip active" data-modal-tag="${esc(tg)}">${esc(tg)} ✕</button>`
+        )
+        .join("");
+
       state.confirmModal = {
         title: t("pos.noteModal.title", { symbol: symLabel }),
         body: "",
@@ -1088,18 +1367,108 @@ document.addEventListener("click", async (e) => {
         confirmLabel: "",
         bodyHtml: `
           <div class="field" style="margin-top:10px;">
+            <label>${esc(t("pos.tagsLabel"))}</label>
+            <div id="modalTagsWrap" style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px;">${presetChips}${customExtras}</div>
+            <div style="display:flex;gap:6px;">
+              <input id="customTagInput" class="input input-sm" maxlength="24" placeholder="${esc(t("pos.customTagPh"))}" />
+              <button type="button" class="btn btn-sm" data-action="addCustomModalTag">+</button>
+            </div>
+          </div>
+          <div class="field" style="margin-top:10px;">
             <label for="tradeNoteInput">${esc(t("pos.noteModal.label"))}</label>
             <textarea id="tradeNoteInput" class="input" rows="3" maxlength="280" placeholder="${esc(t("pos.noteModal.ph"))}" style="height:auto;padding:10px;resize:vertical;">${esc(existingNote)}</textarea>
           </div>
           <div class="btn-row" style="justify-content:flex-end;margin-top:16px;gap:8px;">
             <button class="btn" data-action="cancelModal">${esc(t("common.cancel"))}</button>
-            ${existingNote ? `<button class="btn btn-danger" data-action="clearTradeNote" data-note-id="${esc(editTradeId)}">${esc(t("common.clear"))}</button>` : ""}
+            ${existingNote || existingTags.length ? `<button class="btn btn-danger" data-action="clearTradeNote" data-note-id="${esc(editTradeId)}">${esc(t("common.clear"))}</button>` : ""}
             <button class="btn btn-primary" data-action="saveTradeNote" data-note-id="${esc(editTradeId)}">${esc(t("common.save"))}</button>
           </div>
         `,
         onConfirm: async () => {},
       };
       syncModal();
+      return;
+    }
+
+    const modalTag = el.dataset.modalTag;
+    if (modalTag) {
+      const idx = state.modalTags.indexOf(modalTag);
+      if (idx >= 0) state.modalTags.splice(idx, 1);
+      else if (state.modalTags.length < 6) state.modalTags.push(modalTag);
+      el.classList.toggle("active", state.modalTags.includes(modalTag));
+      return;
+    }
+
+    const cmdId = el.dataset.cmdId;
+    if (cmdId) {
+      void executePaletteCommand(cmdId);
+      return;
+    }
+    if ((e.target as HTMLElement)?.id === "cmdPaletteBackdrop") {
+      state.cmdPaletteOpen = false;
+      syncCommandPalette(false);
+      return;
+    }
+
+    const partialRaw = el.dataset.partialClose;
+    if (partialRaw) {
+      const [sym, fracStr] = partialRaw.split(":");
+      const frac = Number(fracStr) || 0.5;
+      if (sym) {
+        state.app = await backend.partialClose(sym, frac, frac >= 0.45);
+        showToast(
+          t("pos.partialDone", {
+            pct: Math.round(frac * 100),
+            sym,
+            pnl: "",
+          }).replace(" ()", "")
+        );
+        renderAll(false);
+      }
+      return;
+    }
+
+    const calcType = el.dataset.calcType as "MARKET" | "LIMIT" | "STOP_ENTRY" | undefined;
+    if (calcType && state.app?.snapshot) {
+      state.calcOrderType = calcType;
+      patchTerminalInPlace(state.app.snapshot);
+      return;
+    }
+
+    const calcSide = el.dataset.calcSide as "LONG" | "SHORT" | undefined;
+    if (calcSide && state.app?.snapshot) {
+      state.calcSide = calcSide;
+      const curPrice =
+        state.app.snapshot.markets.find((m) => m.symbol === state.tvSymbol)?.lastPrice ?? 0;
+      const entry = Number(state.calcEntry) || curPrice;
+      if (entry > 0) {
+        const dist = entry * 0.012;
+        state.calcSl = (calcSide === "LONG" ? entry - dist : entry + dist).toFixed(entry >= 100 ? 2 : 4);
+        state.calcTp = (calcSide === "LONG" ? entry + dist * 2 : entry - dist * 2).toFixed(entry >= 100 ? 2 : 4);
+      }
+      patchTerminalInPlace(state.app.snapshot);
+      return;
+    }
+
+    const cancelPendingId = el.dataset.cancelPending;
+    if (cancelPendingId) {
+      state.app = await backend.managePendingOrders({ op: "cancel", id: cancelPendingId });
+      showToast(t("calc.cancelled"));
+      renderAll(false);
+      return;
+    }
+
+    const promoteShadow = el.dataset.promoteShadow;
+    if (promoteShadow && state.app?.snapshot) {
+      const cur = state.app.snapshot;
+      state.app = await backend.botAction("settings", {
+        instanceName: cur.profileName,
+        strategyName: promoteShadow,
+        symbols: cur.config.symbols,
+        risk: cur.config.risk,
+      });
+      showToast(t("shadow.promoted", { strat: promoteShadow }));
+      renderAll(false);
       return;
     }
 
@@ -1312,6 +1681,31 @@ document.addEventListener("click", async (e) => {
     const action = el.dataset.action;
     if (!action) return;
 
+    if (action === "openCmdPalette") {
+      state.cmdPaletteOpen = true;
+      state.cmdPaletteQuery = "";
+      state.cmdPaletteIndex = 0;
+      syncCommandPalette(true);
+      return;
+    }
+    if (action === "addCustomModalTag") {
+      const inp = document.getElementById("customTagInput") as HTMLInputElement | null;
+      const val = inp?.value.trim().slice(0, 24) ?? "";
+      if (val && !state.modalTags.includes(val) && state.modalTags.length < 6) {
+        state.modalTags.push(val);
+        const wrap = document.getElementById("modalTagsWrap");
+        if (wrap) {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "filter-chip active";
+          btn.dataset.modalTag = val;
+          btn.textContent = `${val} ✕`;
+          wrap.appendChild(btn);
+        }
+        if (inp) inp.value = "";
+      }
+      return;
+    }
     if (action === "toggleLang") {
       switchLanguage(getLang() === "en" ? "pt" : "en");
       return;
@@ -1424,7 +1818,7 @@ document.addEventListener("click", async (e) => {
         return;
       }
       const preset = {
-        version: "3.5.0",
+        version: "3.6.0",
         strategyName: collected.patch.strategyName,
         symbols: collected.patch.symbols,
         symbolStrategies: collected.patch.symbolStrategies,
@@ -1540,14 +1934,17 @@ document.addEventListener("click", async (e) => {
           action === "clearTradeNote"
             ? ""
             : (document.getElementById("tradeNoteInput") as HTMLTextAreaElement | null)?.value ?? "";
+        const tags = action === "clearTradeNote" ? [] : [...state.modalTags];
         state.confirmModal = null;
         syncModal();
-        state.app = await backend.botAction("trade-note", { tradeId, note });
+        state.app = await backend.botAction("trade-note", { tradeId, note, tags });
         showToast(t("pos.noteModal.saved"));
         renderAll(false);
       } else if (action === "saveTerminalSlTp" && state.app?.snapshot) {
         const sl = Number((document.getElementById("termEditSl") as HTMLInputElement | null)?.value);
         const tp = Number((document.getElementById("termEditTp") as HTMLInputElement | null)?.value);
+        const trailEl = document.getElementById("termEditTrail") as HTMLInputElement | null;
+        const trailingDist = trailEl ? Number(trailEl.value) : undefined;
         if (!Number.isFinite(sl) || sl <= 0 || !Number.isFinite(tp) || tp < 0) {
           showToast(t("term.invalidSlTp"));
           return;
@@ -1556,9 +1953,84 @@ document.addEventListener("click", async (e) => {
           symbol: state.tvSymbol,
           stopLoss: sl,
           takeProfit: tp,
+          ...(trailingDist !== undefined && Number.isFinite(trailingDist) && trailingDist >= 0
+            ? { trailingDist }
+            : {}),
         });
         showToast(t("term.slTpSaved", { sym: state.tvSymbol }));
         renderAll(false);
+      } else if (action === "submitCalcOrder" && state.app?.snapshot) {
+        const sym = state.tvSymbol;
+        const side = state.calcSide;
+        const sl = Number((document.getElementById("calcSl") as HTMLInputElement | null)?.value ?? state.calcSl);
+        const tp = Number((document.getElementById("calcTp") as HTMLInputElement | null)?.value ?? state.calcTp) || 0;
+        const riskPct = Number((document.getElementById("calcRiskPct") as HTMLInputElement | null)?.value ?? state.calcRiskPct);
+        const lev = Number((document.getElementById("calcLev") as HTMLInputElement | null)?.value ?? state.calcLeverage);
+        if (state.calcOrderType === "MARKET") {
+          state.app = await backend.botAction("open-manual", {
+            symbol: sym,
+            side,
+            stopLoss: sl,
+            takeProfit: tp,
+            riskPct,
+            leverage: lev,
+          });
+          showToast(t("dash.manualModal.opened", { side, symbol: sym }));
+        } else {
+          const triggerPrice = Number(
+            (document.getElementById("calcEntry") as HTMLInputElement | null)?.value ?? state.calcEntry
+          );
+          const expiryHours = Number(
+            (document.getElementById("calcExpiry") as HTMLSelectElement | null)?.value ?? state.calcExpiryHours
+          );
+          state.app = await backend.managePendingOrders({
+            op: "add",
+            symbol: sym,
+            side,
+            orderType: state.calcOrderType,
+            triggerPrice,
+            stopLoss: sl,
+            takeProfit: tp,
+            riskPct,
+            leverage: lev,
+            expiryHours,
+          });
+          showToast(t("calc.placed", { type: state.calcOrderType, sym }));
+        }
+        renderAll(false);
+      } else if (action === "saveNotifyPrefs" && state.app?.snapshot) {
+        const cur = state.app.snapshot;
+        const notifyPatch: Record<string, unknown> = {};
+        document.querySelectorAll<HTMLInputElement>(".notify-pref-chk").forEach((chk) => {
+          const k = chk.dataset.notifyKey;
+          if (k) notifyPatch[k] = chk.checked;
+        });
+        notifyPatch.quietHoursEnabled =
+          (document.getElementById("cfgQuietEnabled") as HTMLInputElement | null)?.checked ?? false;
+        notifyPatch.quietStartUtc = Number(
+          (document.getElementById("cfgQuietStart") as HTMLInputElement | null)?.value ?? 23
+        );
+        notifyPatch.quietEndUtc = Number(
+          (document.getElementById("cfgQuietEnd") as HTMLInputElement | null)?.value ?? 7
+        );
+        state.app = await backend.botAction("settings", {
+          instanceName: cur.profileName,
+          strategyName: cur.config.strategyName,
+          symbols: cur.config.symbols,
+          risk: cur.config.risk,
+          notifyPrefs: notifyPatch,
+        });
+        showToast(t("set.notifySaved"));
+        renderAll(false);
+      } else if (action === "exportBackup") {
+        const res = await backend.exportBackup();
+        showToast(t("set.backupDone", { path: res.filePath ?? res.message }));
+      } else if (action === "restoreBackup") {
+        (document.getElementById("restoreBackupFile") as HTMLInputElement | null)?.click();
+      } else if (action === "exportHtmlReport" && state.app?.snapshot) {
+        const html = buildPrintableHtmlReport(state.app.snapshot);
+        const res = await backend.exportReport(html);
+        showToast(t("set.reportDone", { path: res.filePath ?? res.message }));
       } else if (action === "moveTerminalSlBe" && state.app?.snapshot) {
         const pos = state.app.snapshot.openPositionsWithMark.find(
           (p) => p.symbol === state.tvSymbol
@@ -1808,6 +2280,15 @@ async function bootstrap(): Promise<void> {
       return;
     }
     renderAll(false);
+  });
+
+  await backend.onNavTab((tab) => {
+    if (!state.app?.authenticated) return;
+    if (tab === "positions" || tab === "desk" || tab === "news" || tab === "simulator" || tab === "glossary" || tab === "tradingview") {
+      navigateTo(tab);
+    } else if (TAB_ORDER.includes(tab as TabId)) {
+      switchTab(tab as TabId);
+    }
   });
 
   await backend.onUpdateState((nextUpd) => {

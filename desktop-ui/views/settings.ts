@@ -396,6 +396,75 @@ export function renderSettingsHtml(snap: CloudSnapshot): string {
 
         ${buildPreflightSectionHtml()}
       </div>
+
+      <div class="card">
+        <div class="card-header">
+          <div class="card-title">${esc(t("set.notifyTitle"))}</div>
+        </div>
+        <div class="notify-grid">
+          ${(
+            [
+              ["entries", "set.notify.entries"],
+              ["exits", "set.notify.exits"],
+              ["partials", "set.notify.partials"],
+              ["priceAlerts", "set.notify.priceAlerts"],
+              ["macroAlerts", "set.notify.macroAlerts"],
+              ["fundingAlerts", "set.notify.fundingAlerts"],
+              ["regimeAlerts", "set.notify.regimeAlerts"],
+              ["watchdogAlerts", "set.notify.watchdogAlerts"],
+            ] as const
+          )
+            .map(([k, lblKey]) => {
+              const on = snap.notifyPrefs ? snap.notifyPrefs[k] : k !== "regimeAlerts";
+              return `
+                <label class="check-row" style="margin-top:2px;">
+                  <input type="checkbox" class="notify-pref-chk" data-notify-key="${k}" ${on ? "checked" : ""} />
+                  <span>${esc(t(lblKey))}</span>
+                </label>`;
+            })
+            .join("")}
+        </div>
+        <div class="field-row" style="margin-top:10px;align-items:end;">
+          <label class="check-row" style="margin-top:0;">
+            <input id="cfgQuietEnabled" type="checkbox" ${snap.notifyPrefs?.quietHoursEnabled ? "checked" : ""} />
+            <span>${esc(t("set.notify.quietHours"))}</span>
+          </label>
+          <div class="field"><label for="cfgQuietStart">${esc(t("set.notify.quietStart"))}</label><input id="cfgQuietStart" type="number" min="0" max="23" class="input input-sm mono" value="${snap.notifyPrefs?.quietStartUtc ?? 23}" /></div>
+          <div class="field"><label for="cfgQuietEnd">${esc(t("set.notify.quietEnd"))}</label><input id="cfgQuietEnd" type="number" min="0" max="23" class="input input-sm mono" value="${snap.notifyPrefs?.quietEndUtc ?? 7}" /></div>
+        </div>
+        <div style="margin-top:10px;display:flex;justify-content:flex-end;">
+          <button type="button" class="btn btn-sm btn-primary" data-action="saveNotifyPrefs">${esc(t("common.save"))}</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <div class="card-title">${esc(t("set.opsTitle"))}</div>
+          ${
+            snap.systemHealth
+              ? `<span class="badge ${snap.systemHealth.wsConnected ? "badge-ok" : "badge-warn"} mono">${
+                  snap.systemHealth.wsConnected
+                    ? esc(t("set.healthOk", { ram: snap.systemHealth.memRssMb.toFixed(0), ver: snap.systemHealth.version }))
+                    : esc(t("set.healthWarn", { up: Math.floor(snap.systemHealth.uptimeSec / 60), ram: snap.systemHealth.memRssMb.toFixed(0) }))
+                }</span>`
+              : ""
+          }
+        </div>
+        <label class="check-row">
+          <input id="cfgMinimizeTray" type="checkbox" ${state.app?.session.minimizeToTray ? "checked" : ""} />
+          <span>${esc(t("set.minimizeTray"))}</span>
+        </label>
+        <label class="check-row">
+          <input id="cfgMuteSounds" type="checkbox" ${state.app?.session.soundMuted ? "checked" : ""} />
+          <span>${esc(t("set.muteSounds"))}</span>
+        </label>
+        <div class="btn-row" style="margin-top:12px;">
+          <button type="button" class="btn btn-sm" data-action="exportBackup">${esc(t("set.exportBackup"))}</button>
+          <button type="button" class="btn btn-sm" data-action="restoreBackup">${esc(t("set.restoreBackup"))}</button>
+          <button type="button" class="btn btn-sm btn-primary" data-action="exportHtmlReport">${esc(t("set.exportHtmlReport"))}</button>
+          <input id="restoreBackupFile" type="file" accept="application/json,.json" hidden />
+        </div>
+      </div>
     </div>
   `;
 }

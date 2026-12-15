@@ -109,7 +109,9 @@ export function fireAlert(
   kind: "open" | "close-win" | "close-loss" | "update"
 ): void {
   if (!alertsEnabled()) return;
-  playChime(kind);
+  if (!state.app?.session.soundMuted) {
+    playChime(kind);
+  }
   backend.notifyNative(title, body).catch(() => {
     // native notification unavailable — in-app toast fallback
     showToast(`${title} — ${body}`);

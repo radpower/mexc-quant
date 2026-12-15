@@ -173,6 +173,10 @@ export function renderTelegramHtml(snap: CloudSnapshot): string {
           <button class="tg-cmd-item" data-tg-cb="positions"><span class="mono">/positions</span><span>${esc(t("tg.cmd.positions"))}</span></button>
           <button class="tg-cmd-item" data-tg-cb="markets"><span class="mono">/markets</span><span>${esc(t("tg.cmd.markets"))}</span></button>
           <button class="tg-cmd-item" data-tg-cb="pnl"><span class="mono">/pnl</span><span>${esc(t("tg.cmd.pnl"))}</span></button>
+          <button class="tg-cmd-item" data-tg-cb="alerts"><span class="mono">/alerts</span><span>Alerts</span></button>
+          <button class="tg-cmd-item" data-tg-cb="macro"><span class="mono">/macro</span><span>Macro</span></button>
+          <button class="tg-cmd-item" data-tg-cb="notify"><span class="mono">/notify</span><span>Notify</span></button>
+          <button class="tg-cmd-item" data-tg-cb="health"><span class="mono">/health</span><span>Health</span></button>
           <button class="tg-cmd-item" data-tg-cb="export"><span class="mono">/export</span><span>${esc(t("tg.cmd.export"))}</span></button>
         </div>
 

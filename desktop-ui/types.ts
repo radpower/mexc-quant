@@ -178,6 +178,88 @@ export interface CloudSnapshot {
   symbolStrategies?: Record<string, string>;
   realtimeWs?: boolean;
   autopsy?: TradeAutopsySummary;
+  pendingOrders?: PendingOrder[];
+  tradeTags?: Record<string, string[]>;
+  notifyPrefs?: NotificationPrefs;
+  shadowArena?: ShadowStrategySnapshot[];
+  edgeAttribution?: EdgeAttribution;
+  systemHealth?: SystemHealthInfo;
+}
+
+export interface PendingOrder {
+  id: string;
+  symbol: string;
+  side: "LONG" | "SHORT";
+  orderType: "LIMIT" | "STOP_ENTRY";
+  triggerPrice: number;
+  stopLoss: number;
+  takeProfit: number;
+  riskPct?: number;
+  leverage?: number;
+  note?: string;
+  createdAt: number;
+  expiresAt?: number;
+  status: "OPEN" | "FILLED" | "CANCELLED" | "EXPIRED";
+  filledAt?: number;
+  filledPrice?: number;
+  cancelReason?: string;
+}
+
+export interface NotificationPrefs {
+  entries: boolean;
+  exits: boolean;
+  partials: boolean;
+  priceAlerts: boolean;
+  macroAlerts: boolean;
+  fundingAlerts: boolean;
+  regimeAlerts: boolean;
+  watchdogAlerts: boolean;
+  quietHoursEnabled: boolean;
+  quietStartUtc: number;
+  quietEndUtc: number;
+}
+
+export interface ShadowStrategySnapshot {
+  strategyName: string;
+  equity: number;
+  initialCapital: number;
+  netReturnPct: number;
+  maxDrawdownPct: number;
+  tradeCount: number;
+  winCount: number;
+  winRatePct: number;
+  openPositionsCount: number;
+  lastUpdatedAt: number;
+}
+
+export interface EdgeAttributionBucket {
+  key: string;
+  label: string;
+  trades: number;
+  wins: number;
+  winRatePct: number;
+  netPnlUsdt: number;
+  avgR: number;
+  profitFactor: number;
+}
+
+export interface EdgeAttribution {
+  sampleSize: number;
+  bySession: EdgeAttributionBucket[];
+  byDayOfWeek: EdgeAttributionBucket[];
+  byHourUtc: Array<{ hour: number; trades: number; netPnlUsdt: number; winRatePct: number }>;
+  byStrategy: EdgeAttributionBucket[];
+  byTag: EdgeAttributionBucket[];
+}
+
+export interface SystemHealthInfo {
+  ok: boolean;
+  version: string;
+  uptimeSec: number;
+  wsConnected: boolean;
+  wsLastTickAgoSec: number | null;
+  memRssMb: number;
+  activeProfiles: number;
 }
 
 export interface TradeAutopsySummary {
@@ -424,6 +506,8 @@ export interface PublicSessionInfo {
   rememberMe: boolean;
   serverUrl: string;
   username: string;
+  minimizeToTray?: boolean;
+  soundMuted?: boolean;
 }
 
 export interface UpdateState {
@@ -448,6 +532,7 @@ export interface FrontendAppState {
   authenticated: boolean;
   session: PublicSessionInfo;
   cloudConnected: boolean;
+  sseConnected?: boolean;
   cloudError: string;
   snapshot: CloudSnapshot | null;
   updater: UpdateState;

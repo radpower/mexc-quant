@@ -2286,3 +2286,200 @@ body.privacy-mode .money-val:hover {
   font-weight: 700;
   color: var(--color-muted);
 }
+
+/* ───────────── v3.6.0 Command Palette ───────────── */
+.cmd-trigger-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 4px 9px;
+}
+.cmd-kbd-mini {
+  font-size: 10px;
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: rgb(var(--tint) / 0.08);
+  color: var(--color-muted);
+}
+.cmd-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 140;
+  background: rgba(5, 7, 10, 0.72);
+  backdrop-filter: blur(8px);
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding-top: 90px;
+}
+.cmd-dialog {
+  width: min(580px, 92vw);
+  background: var(--color-surface);
+  border: 1px solid var(--color-line-strong);
+  border-radius: 14px;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.55);
+  overflow: hidden;
+}
+.cmd-input-wrap {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--color-line);
+}
+.cmd-kbd-badge {
+  font-size: 10.5px;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: rgb(var(--tint) / 0.08);
+  color: var(--color-muted);
+}
+.cmd-input {
+  flex: 1;
+  background: transparent;
+  border: none;
+  outline: none;
+  color: var(--color-fg);
+  font-size: 13.5px;
+}
+.cmd-list {
+  max-height: 360px;
+  overflow-y: auto;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.cmd-item {
+  width: 100%;
+  text-align: left;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 9px;
+  background: transparent;
+  border: 1px solid transparent;
+  color: var(--color-fg);
+  cursor: pointer;
+}
+.cmd-item:hover,
+.cmd-item.active {
+  background: rgb(var(--tint) / 0.08);
+  border-color: var(--color-line);
+}
+.cmd-group {
+  font-size: 10.5px;
+  color: var(--color-muted);
+  min-width: 96px;
+}
+.cmd-title {
+  flex: 1;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.cmd-hint {
+  font-size: 11px;
+  color: var(--color-faint);
+}
+.cmd-empty {
+  padding: 22px;
+  text-align: center;
+  color: var(--color-muted);
+  font-size: 12.5px;
+}
+
+/* ───────────── v3.6.0 Calculator, Pending Orders & Edge ───────────── */
+.calc-tabs {
+  display: flex;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+.pending-order-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 8px;
+  margin-top: 4px;
+  border-radius: 8px;
+  background: var(--color-panel);
+  border: 1px solid var(--color-line);
+  font-size: 11.5px;
+}
+.edge-split-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+@media (max-width: 860px) {
+  .edge-split-grid {
+    grid-template-columns: 1fr;
+  }
+}
+.edge-dow-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.edge-dow-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11.5px;
+}
+.edge-dow-lbl {
+  width: 34px;
+  color: var(--color-muted);
+}
+.edge-dow-val {
+  width: 82px;
+  text-align: right;
+  font-weight: 600;
+}
+.edge-hr-grid {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  gap: 4px;
+}
+.edge-hr-cell {
+  height: 26px;
+  border-radius: 6px;
+  background: rgb(var(--tint) / 0.06);
+  border: 1px solid var(--color-line);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 10.5px;
+  color: var(--color-fg);
+  cursor: default;
+}
+.hist-filter-bar {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+.hist-filter-bar .select {
+  min-width: 120px;
+  width: auto;
+}
+.shadow-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 10px;
+}
+.shadow-card {
+  padding: 12px;
+  border-radius: 12px;
+  background: var(--color-panel);
+  border: 1px solid var(--color-line);
+}
+.shadow-card.is-active {
+  border-color: var(--color-ok);
+}
+.notify-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 6px 12px;
+}

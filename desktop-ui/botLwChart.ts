@@ -17,7 +17,7 @@ import {
 } from "lightweight-charts";
 import { esc, fmtMoney, fmtPrice } from "./format.ts";
 import type { ThemeId } from "./state.ts";
-import type { DeskReport, OpenPositionWithMark } from "./types.ts";
+import type { DeskReport, OpenPositionWithMark, PendingOrder } from "./types.ts";
 
 export interface BotLwCandle {
   t: number; // ms
@@ -34,6 +34,7 @@ export interface BotLwTradeMark {
   kind: "entry" | "exit";
   side: string;
   win?: boolean;
+  rMultiple?: number;
 }
 
 export interface BotLwDragCommit {
@@ -49,6 +50,7 @@ export interface BotLwChartPayload {
   theme: ThemeId;
   candles: BotLwCandle[];
   openPosition?: OpenPositionWithMark | null;
+  pendingOrders?: PendingOrder[];
   recentTrades: BotLwTradeMark[];
   deskReport?: DeskReport | null;
   onDragSlTpCommit?: ((ev: BotLwDragCommit) => void) | null;
@@ -173,7 +175,17 @@ export function mountOrUpdateBotLwChart(
   container: HTMLElement,
   payload: BotLwChartPayload
 ): void {
-  const { candles, openPosition, recentTrades, deskReport, theme, symbol, timeframe, onDragSlTpCommit } = payload;
+  const {
+    candles,
+    openPosition,
+    pendingOrders = [],
+    recentTrades,
+    deskReport,
+    theme,
+    symbol,
+    timeframe,
+    onDragSlTpCommit,
+  } = payload;
   if (candles.length < 2) return;
   if (onDragSlTpCommit !== undefined) dragCommitCb = onDragSlTpCommit;
   currentSymbol = symbol;
@@ -549,6 +561,21 @@ export function mountOrUpdateBotLwChart(
         );
       }
     }
+
+    for (const po of pendingOrders) {
+      if (po.symbol !== symbol || po.status !== "OPEN" || po.triggerPrice <= 0) continue;
+      const prefix = po.orderType === "LIMIT" ? "LMT" : "STP";
+      priceLines.push(
+        candleSeries!.createPriceLine({
+          price: po.triggerPrice,
+          color: po.side === "LONG" ? "#38bdf8" : "#f5b749",
+          lineWidth: 1,
+          lineStyle: LineStyle.Dotted,
+          axisLabelVisible: true,
+          title: `${prefix} ${po.side}`,
+        })
+      );
+    }
   }
 
   // Map historical trades & current entry to closest bar timestamp
@@ -581,12 +608,16 @@ export function mountOrUpdateBotLwChart(
         text: tr.side,
       });
     } else {
+      const rTxt =
+        typeof tr.rMultiple === "number" && Number.isFinite(tr.rMultiple)
+          ? ` ${tr.rMultiple >= 0 ? "+" : ""}${tr.rMultiple.toFixed(1)}R`
+          : "";
       markers.push({
         time: barSec as UTCTimestamp,
         position: "aboveBar",
         color: tr.win ? "#4ef2b8" : "#ff5c7c",
         shape: "circle",
-        text: tr.win ? "WIN" : "EXIT",
+        text: `${tr.win ? "WIN" : "EXIT"}${rTxt}`,
       });
     }
   }

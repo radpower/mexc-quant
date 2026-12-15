@@ -8,7 +8,7 @@ import {
 } from "../engine/riskManager.ts";
 import type { LiveTicker } from "../exchange/mexcPublic.ts";
 import { isEntrySessionAllowed } from "../strategies/base.ts";
-import type { BotConfig, ClosedTrade, Position, Signal } from "../types.ts";
+import type { BotConfig, ClosedTrade, PendingOrder, Position, Side, Signal } from "../types.ts";
 import { PaperStorage } from "./storage.ts";
 
 const EIGHT_HOURS_MS = 8 * 3_600_000;
@@ -265,6 +265,195 @@ export class PaperBroker {
     });
   }
 
+  /**
+   * Opens a manual or pending-triggered position with explicit SL/TP and optional
+   * clamped risk% / leverage overrides.
+   */
+  openCustomOrder(
+    params: {
+      symbol: string;
+      side: Side;
+      entryPrice?: number;
+      stopLoss: number;
+      takeProfit: number;
+      strategy?: string;
+      reason?: string;
+      riskPct?: number;
+      leverage?: number;
+      isMakerLimit?: boolean;
+    },
+    ticker: LiveTicker
+  ): { opened: boolean; position?: Position; reason: string } {
+    const symbol = params.symbol.trim().toUpperCase();
+    if (!isEntrySessionAllowed(symbol, Date.now(), this.config.risk.tradfiWeekendFilter)) {
+      return { opened: false, reason: `Sessão TradFi fechada para ${symbol}.` };
+    }
+
+    return this.storage.runTransaction(() => {
+      const state = this.storage.getState();
+      if (state.killSwitch) {
+        return { opened: false, reason: "Kill-switch ativo." };
+      }
+      if (state.paused) {
+        return { opened: false, reason: "Bot em pausa manual (/pause)." };
+      }
+
+      const openPositions = this.storage.getOpenPositions();
+      const dailyLimitPct = this.config.risk.dailyMaxLossPct ?? 0;
+      if (dailyLimitPct > 0) {
+        const now = new Date();
+        const utcDayStart = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+        const closedTodayPnl = this.storage
+          .getClosedTrades()
+          .filter((t) => t.exitTime >= utcDayStart)
+          .reduce((acc, t) => acc + t.netPnlUsdt, 0);
+        let openTodayUpnl = 0;
+        for (const p of openPositions) {
+          const tkr = this.latestTickers.get(p.symbol);
+          const mark = tkr?.fairPrice || tkr?.lastPrice || p.entryPrice;
+          openTodayUpnl += calculateUnrealizedPnl(p.side, p.entryPrice, mark, p.quantity);
+        }
+        const dailyPnl = closedTodayPnl + openTodayUpnl;
+        const limitUsdt = this.config.risk.initialCapital * (dailyLimitPct / 100);
+        if (dailyPnl <= -limitUsdt) {
+          return {
+            opened: false,
+            reason: `Daily Max Loss Guard reached (${dailyPnl.toFixed(2)} <= -${limitUsdt.toFixed(2)} USDT).`,
+          };
+        }
+      }
+
+      if (openPositions.some((p) => p.symbol === symbol)) {
+        return { opened: false, reason: `Já existe posição aberta em ${symbol}.` };
+      }
+
+      const isMaker = Boolean(params.isMakerLimit);
+      if (!isMaker && ticker.spreadPct > this.config.risk.maxAllowedSpreadPct) {
+        return {
+          opened: false,
+          reason: `Spread excessivo (${ticker.spreadPct.toFixed(3)}% > ${this.config.risk.maxAllowedSpreadPct}%).`,
+        };
+      }
+
+      const entryFill = isMaker
+        ? {
+            feeRate:
+              this.config.risk.orderExecutionMode === "maker_post_only" ? 0 : 0,
+            slippageRate: 0,
+          }
+        : this.getEffectiveFeeForFill(symbol, false);
+
+      const baseFill =
+        params.entryPrice && params.entryPrice > 0
+          ? params.entryPrice
+          : params.side === "LONG"
+          ? ticker.ask1 || ticker.lastPrice
+          : ticker.bid1 || ticker.lastPrice;
+      const entryPrice = applySlippage(baseFill, params.side, true, entryFill.slippageRate);
+
+      const stopLoss = Number(params.stopLoss);
+      const takeProfit = Number(params.takeProfit);
+      if (!Number.isFinite(entryPrice) || entryPrice <= 0) {
+        return { opened: false, reason: "Preço de entrada inválido." };
+      }
+      if (!Number.isFinite(stopLoss) || stopLoss <= 0) {
+        return { opened: false, reason: "Stop Loss inválido." };
+      }
+      if (params.side === "LONG" && stopLoss >= entryPrice) {
+        return { opened: false, reason: "Stop Loss para LONG tem de ser inferior à entrada." };
+      }
+      if (params.side === "SHORT" && stopLoss <= entryPrice) {
+        return { opened: false, reason: "Stop Loss para SHORT tem de ser superior à entrada." };
+      }
+      if (!Number.isFinite(takeProfit) || takeProfit < 0) {
+        return { opened: false, reason: "Take Profit inválido." };
+      }
+      if (takeProfit > 0) {
+        if (params.side === "LONG" && takeProfit <= entryPrice) {
+          return { opened: false, reason: "Take Profit para LONG tem de ser superior à entrada." };
+        }
+        if (params.side === "SHORT" && takeProfit >= entryPrice) {
+          return { opened: false, reason: "Take Profit para SHORT tem de ser inferior à entrada." };
+        }
+      }
+
+      const customRisk =
+        params.riskPct !== undefined && Number.isFinite(params.riskPct)
+          ? Math.min(5, Math.max(0.1, params.riskPct))
+          : this.config.risk.riskPerTradePct;
+      const customLev =
+        params.leverage !== undefined && Number.isFinite(params.leverage)
+          ? Math.min(this.config.risk.maxLeverage, Math.max(1, params.leverage))
+          : this.config.risk.maxLeverage;
+
+      const equity = this.getEquity();
+      const sizing = computePositionSize({
+        equity,
+        freeMargin: state.cash,
+        peakEquity: state.peakEquity,
+        entryPrice,
+        stopLoss,
+        side: params.side,
+        openPositionsCount: openPositions.length,
+        symbol,
+        openSymbols: openPositions.map((p) => p.symbol),
+        risk: {
+          ...this.config.risk,
+          riskPerTradePct: customRisk,
+          maxLeverage: customLev,
+        },
+      });
+
+      if (!sizing.allowed) {
+        return { opened: false, reason: sizing.rejectReason ?? "Rejeitado pelo Risk Manager." };
+      }
+
+      const takerRate = this.getEffectiveTakerFee(symbol);
+      const entryFee = sizing.notional * entryFill.feeRate;
+      if (state.cash < sizing.marginUsed + entryFee) {
+        return { opened: false, reason: "Margem livre insuficiente após taxa de entrada." };
+      }
+
+      const pos: Position = {
+        id: `PP-${crypto.randomBytes(3).toString("hex").toUpperCase()}`,
+        symbol,
+        side: params.side,
+        strategy: params.strategy || "manual_order",
+        entryTime: Date.now(),
+        entryPrice,
+        quantity: sizing.quantity,
+        notional: sizing.notional,
+        marginUsed: sizing.marginUsed,
+        leverage: sizing.leverage,
+        stopLoss,
+        takeProfit,
+        trailingDist: 0,
+        bestPrice: entryPrice,
+        initialRiskUsdt: sizing.riskUsdt,
+        entryFeeUsdt: entryFee,
+        fundingPaidUsdt: 0,
+        lastFundingTime: Date.now(),
+        reason: params.reason || "Custom Order",
+        t1Price: takeProfit > 0 ? entryPrice + 0.5 * (takeProfit - entryPrice) : 0,
+        t1Hit: false,
+        originalQuantity: sizing.quantity,
+        partialRealizedPnlUsdt: 0,
+        effectiveTakerFeeRate: takerRate,
+        mfePrice: entryPrice,
+        maePrice: entryPrice,
+        mfeR: 0,
+        maeR: 0,
+        liquidationPrice: computeLiquidationPrice(params.side, entryPrice, sizing.leverage),
+      };
+
+      state.cash -= pos.marginUsed + entryFee;
+      this.storage.saveState(state);
+      this.storage.upsertOpenPosition(pos);
+
+      return { opened: true, position: pos, reason: "Posição aberta em Paper Trading." };
+    });
+  }
+
   closePosition(
     pos: Position,
     rawExitPrice: number,
@@ -370,10 +559,75 @@ export class PaperBroker {
     });
   }
 
-  /** Updates Stop Loss and/or Take Profit on an open position with side-correct mark validation. */
+  /**
+   * Manual partial close of any fraction in [0.1, 0.9] (e.g. 0.25 or 0.50).
+   * Optionally shifts Stop Loss to fee-buffered Breakeven.
+   */
+  closePositionPartialFraction(
+    symbolRaw: string,
+    rawExitPrice: number,
+    fraction: number,
+    moveSlToBe = false
+  ): PartialExitEvent {
+    const symbol = symbolRaw.trim().toUpperCase();
+    const frac = Math.min(0.9, Math.max(0.1, Number(fraction) || 0.5));
+    return this.storage.runTransaction(() => {
+      const pos = this.storage.getOpenPositions().find((p) => p.symbol === symbol);
+      if (!pos || pos.quantity <= 0) {
+        throw new Error(`Sem posição aberta em ${symbol}.`);
+      }
+      const state = this.storage.getState();
+      const partialFill = this.getEffectiveFeeForFill(pos.symbol, true, pos.effectiveTakerFeeRate);
+      const exitPrice = applySlippage(rawExitPrice, pos.side, false, partialFill.slippageRate);
+      const closeQty = pos.quantity * frac;
+      const gross = calculateUnrealizedPnl(pos.side, pos.entryPrice, exitPrice, closeQty);
+      const exitFee = exitPrice * closeQty * partialFill.feeRate;
+      const entryShare = pos.entryFeeUsdt * frac;
+      const realized = gross - exitFee - entryShare;
+      const marginReleased = pos.marginUsed * frac;
+
+      state.cash += marginReleased + gross - exitFee;
+      this.storage.saveState(state);
+
+      pos.quantity -= closeQty;
+      pos.notional *= 1 - frac;
+      pos.marginUsed -= marginReleased;
+      pos.entryFeeUsdt -= entryShare;
+      pos.partialRealizedPnlUsdt = (pos.partialRealizedPnlUsdt ?? 0) + realized;
+      if (frac >= 0.45) pos.t1Hit = true;
+
+      if (moveSlToBe) {
+        const bufferRate = pos.effectiveTakerFeeRate || this.getEffectiveTakerFee(pos.symbol);
+        const buffer = pos.entryPrice * bufferRate * 2;
+        if (pos.side === "LONG" && rawExitPrice > pos.entryPrice + buffer) {
+          pos.stopLoss = Math.max(pos.stopLoss, pos.entryPrice + buffer);
+        } else if (pos.side === "SHORT" && rawExitPrice < pos.entryPrice - buffer) {
+          pos.stopLoss = Math.min(pos.stopLoss, pos.entryPrice - buffer);
+        }
+      }
+
+      this.storage.upsertOpenPosition(pos);
+      const eqNow = this.getEquity();
+      if (eqNow > state.peakEquity) {
+        state.peakEquity = eqNow;
+        this.storage.saveState(state);
+      }
+
+      return {
+        symbol: pos.symbol,
+        side: pos.side,
+        price: exitPrice,
+        closedQuantity: closeQty,
+        realizedPnlUsdt: realized,
+        newStopLoss: pos.stopLoss,
+      };
+    });
+  }
+
+  /** Updates Stop Loss, Take Profit, and/or Trailing distance on an open position. */
   updatePositionSlTp(
     symbolRaw: string,
-    patch: { stopLoss?: number; takeProfit?: number }
+    patch: { stopLoss?: number; takeProfit?: number; trailingDist?: number }
   ): Position {
     const symbol = symbolRaw.trim().toUpperCase();
     return this.storage.runTransaction(() => {
@@ -410,6 +664,20 @@ export class PaperBroker {
         }
       }
 
+      if (patch.trailingDist !== undefined) {
+        const td = Number(patch.trailingDist);
+        if (!Number.isFinite(td) || td < 0) {
+          throw new Error("Trailing distance inválida.");
+        }
+        pos.trailingDist = td;
+        if (td > 0) {
+          pos.bestPrice =
+            pos.side === "LONG"
+              ? Math.max(pos.bestPrice ?? pos.entryPrice, mark)
+              : Math.min(pos.bestPrice ?? pos.entryPrice, mark);
+        }
+      }
+
       pos.stopLoss = nextSl;
       pos.takeProfit = nextTp;
       if (!pos.t1Hit) {
@@ -418,6 +686,89 @@ export class PaperBroker {
       this.storage.upsertOpenPosition(pos);
       return pos;
     });
+  }
+
+  /**
+   * Evaluates OPEN pending LIMIT and STOP_ENTRY orders against latest live tickers.
+   */
+  evaluatePendingOrders(now = Date.now()): Array<{
+    order: PendingOrder;
+    outcome: "FILLED" | "EXPIRED" | "CANCELLED";
+    position?: Position;
+    reason?: string;
+  }> {
+    const openOrders = this.storage.getPendingOrders(false);
+    if (openOrders.length === 0) return [];
+    const results: Array<{
+      order: PendingOrder;
+      outcome: "FILLED" | "EXPIRED" | "CANCELLED";
+      position?: Position;
+      reason?: string;
+    }> = [];
+
+    for (const order of openOrders) {
+      if (order.expiresAt && order.expiresAt > 0 && now >= order.expiresAt) {
+        order.status = "EXPIRED";
+        order.cancelReason = "Expired before fill";
+        this.storage.upsertPendingOrder(order);
+        results.push({ order, outcome: "EXPIRED", reason: order.cancelReason });
+        continue;
+      }
+
+      const ticker = this.latestTickers.get(order.symbol);
+      if (!ticker) continue;
+
+      const fillCheckPrice =
+        order.side === "LONG"
+          ? ticker.ask1 || ticker.lastPrice
+          : ticker.bid1 || ticker.lastPrice;
+      if (!Number.isFinite(fillCheckPrice) || fillCheckPrice <= 0) continue;
+
+      let triggered = false;
+      if (order.orderType === "LIMIT") {
+        triggered =
+          order.side === "LONG"
+            ? fillCheckPrice <= order.triggerPrice
+            : fillCheckPrice >= order.triggerPrice;
+      } else {
+        triggered =
+          order.side === "LONG"
+            ? fillCheckPrice >= order.triggerPrice
+            : fillCheckPrice <= order.triggerPrice;
+      }
+      if (!triggered) continue;
+
+      const res = this.openCustomOrder(
+        {
+          symbol: order.symbol,
+          side: order.side,
+          entryPrice: order.orderType === "LIMIT" ? order.triggerPrice : fillCheckPrice,
+          stopLoss: order.stopLoss,
+          takeProfit: order.takeProfit,
+          strategy: order.orderType === "LIMIT" ? "pending_limit" : "pending_stop",
+          reason: order.note || `${order.orderType} @ ${order.triggerPrice}`,
+          riskPct: order.riskPct,
+          leverage: order.leverage,
+          isMakerLimit: order.orderType === "LIMIT",
+        },
+        ticker
+      );
+
+      if (res.opened && res.position) {
+        order.status = "FILLED";
+        order.filledAt = now;
+        order.filledPrice = res.position.entryPrice;
+        this.storage.upsertPendingOrder(order);
+        results.push({ order, outcome: "FILLED", position: res.position, reason: res.reason });
+      } else {
+        order.status = "CANCELLED";
+        order.cancelReason = res.reason;
+        this.storage.upsertPendingOrder(order);
+        results.push({ order, outcome: "CANCELLED", reason: res.reason });
+      }
+    }
+
+    return results;
   }
 
   /**

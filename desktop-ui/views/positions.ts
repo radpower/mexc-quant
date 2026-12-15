@@ -2,9 +2,129 @@ import { esc, exitLabel, fmtDate, fmtMoney, fmtPrice, shortSym } from "../format
 import { getLang, t } from "../i18n.ts";
 import { state } from "../state.ts";
 import { buildPnlCalendarHtml, patchPnlCalendar } from "./analytics.ts";
-import type { CloudSnapshot } from "../types.ts";
+import type { ClosedTrade, CloudSnapshot } from "../types.ts";
 
 const ALL_SYMBOLS = ["BTC_USDT", "ETH_USDT", "SOL_USDT", "XAU_USDT", "NAS100_USDT", "SPX500_USDT"];
+export const JOURNAL_TAG_PRESETS = [
+  "A+ Setup",
+  "Trend Clean",
+  "News Spike",
+  "Early Exit",
+  "Manual",
+  "Revenge/FOMO",
+  "Bad Fill",
+] as const;
+
+function buildEdgeAttributionHtml(snap: CloudSnapshot): string {
+  const ea = snap.edgeAttribution;
+  if (!ea || ea.sampleSize === 0) {
+    return `
+      <div class="card" id="edgeAttributionCard" style="margin-bottom:14px;">
+        <div class="card-header">
+          <div class="card-title">${esc(t("edge.title"))}</div>
+          <span class="badge mono">0 trades</span>
+        </div>
+        <div class="feed-empty" style="padding:14px 8px;">${esc(t("edge.empty"))}</div>
+      </div>`;
+  }
+
+  const sessCards = ea.bySession
+    .map(
+      (b) => `
+      <div class="sim-stat">
+        <div class="label-sm">${esc(b.label)}</div>
+        <div class="mono sim-val ${b.netPnlUsdt >= 0 ? "text-ok" : "text-bad"}">${fmtMoney(b.netPnlUsdt, true)}</div>
+        <div class="mono text-faint" style="font-size:10.5px;">${b.trades}T · ${b.winRatePct.toFixed(0)}% WR · ${b.avgR >= 0 ? "+" : ""}${b.avgR.toFixed(2)}R</div>
+      </div>`
+    )
+    .join("");
+
+  const maxDowAbs = Math.max(0.01, ...ea.byDayOfWeek.map((d) => Math.abs(d.netPnlUsdt)));
+  const dowRows = ea.byDayOfWeek
+    .map((d) => {
+      const w = d.trades > 0 ? Math.max(6, Math.round((Math.abs(d.netPnlUsdt) / maxDowAbs) * 100)) : 0;
+      return `
+        <div class="edge-dow-row mono">
+          <span class="edge-dow-lbl">${esc(d.label)}</span>
+          <div class="asset-bar-track" style="flex:1;"><div class="asset-bar-fill ${d.netPnlUsdt >= 0 ? "ok" : "bad"}" style="width:${w}%"></div></div>
+          <span class="edge-dow-val ${d.netPnlUsdt >= 0 ? "text-ok" : "text-bad"}">${d.trades > 0 ? fmtMoney(d.netPnlUsdt, true) : "—"}</span>
+        </div>`;
+    })
+    .join("");
+
+  const maxHrAbs = Math.max(0.01, ...ea.byHourUtc.map((h) => Math.abs(h.netPnlUsdt)));
+  const hourCells = ea.byHourUtc
+    .map((h) => {
+      let style = "";
+      if (h.trades > 0) {
+        const alpha = (0.22 + 0.78 * Math.min(1, Math.abs(h.netPnlUsdt) / maxHrAbs)).toFixed(2);
+        style =
+          h.netPnlUsdt >= 0
+            ? `background:rgb(46 204 150 / ${alpha})`
+            : `background:rgb(240 90 100 / ${alpha})`;
+      }
+      const tip = `<b>${String(h.hour).padStart(2, "0")}:00 UTC</b><br>${fmtMoney(h.netPnlUsdt, true)} USDT<br>${h.trades}T · ${h.winRatePct.toFixed(0)}% WR`;
+      return `<div class="edge-hr-cell mono" style="${style}" data-tip="${esc(tip)}">${String(h.hour).padStart(2, "0")}</div>`;
+    })
+    .join("");
+
+  const stratRows = ea.byStrategy
+    .slice(0, 6)
+    .map(
+      (s) => `
+      <tr>
+        <td class="mono">${esc(s.label)}</td>
+        <td class="mono">${s.trades}</td>
+        <td class="mono">${s.winRatePct.toFixed(0)}%</td>
+        <td class="mono">${s.profitFactor.toFixed(2)}</td>
+        <td class="mono ${s.netPnlUsdt >= 0 ? "text-ok" : "text-bad"}">${fmtMoney(s.netPnlUsdt, true)}</td>
+      </tr>`
+    )
+    .join("");
+
+  const tagPills =
+    ea.byTag.length === 0
+      ? `<span class="text-faint" style="font-size:11px;">—</span>`
+      : ea.byTag
+          .map(
+            (tg) =>
+              `<span class="badge mono ${tg.netPnlUsdt >= 0 ? "badge-ok" : "badge-bad"}">${esc(tg.label)} (${tg.trades} · ${tg.winRatePct.toFixed(0)}% WR · ${fmtMoney(tg.netPnlUsdt, true)})</span>`
+          )
+          .join("");
+
+  return `
+    <div class="card" id="edgeAttributionCard" style="margin-bottom:14px;">
+      <div class="card-header">
+        <div class="card-title">${esc(t("edge.title"))}</div>
+        <span class="badge badge-ok mono">${ea.sampleSize} trades</span>
+      </div>
+      <div class="label-sm" style="margin-bottom:6px;">${esc(t("edge.sessions"))}</div>
+      <div class="sim-stats" style="margin-top:0;margin-bottom:12px;">${sessCards}</div>
+      <div class="edge-split-grid">
+        <div>
+          <div class="label-sm" style="margin-bottom:6px;">${esc(t("edge.days"))}</div>
+          <div class="edge-dow-list">${dowRows}</div>
+        </div>
+        <div>
+          <div class="label-sm" style="margin-bottom:6px;">${esc(t("edge.hours"))}</div>
+          <div class="edge-hr-grid">${hourCells}</div>
+        </div>
+      </div>
+      <div class="edge-split-grid" style="margin-top:12px;">
+        <div class="table-wrap">
+          <div class="label-sm" style="margin-bottom:6px;">${esc(t("edge.strategies"))}</div>
+          <table class="data-table">
+            <thead><tr><th>Strategy</th><th>#</th><th>WR</th><th>PF</th><th>PnL</th></tr></thead>
+            <tbody>${stratRows}</tbody>
+          </table>
+        </div>
+        <div>
+          <div class="label-sm" style="margin-bottom:6px;">${esc(t("edge.tags"))}</div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;">${tagPills}</div>
+        </div>
+      </div>
+    </div>`;
+}
 
 function fmtFunding(v: number): string {
   const val = Math.abs(v) < 0.005 ? 0 : -v;
@@ -257,8 +377,9 @@ function buildOpenRows(snap: CloudSnapshot): string {
         </td>
         <td class="mono money-val"><div>${fmtMoney(p.marginUsed)} USDT</div><div class="text-faint" style="font-size:10.5px;">Exp. ${fmtMoney(p.notional)}</div></td>
         <td class="mono money-val ${p.unrealizedPnl >= 0 ? "text-ok" : "text-bad"}" style="font-weight:600;">${fmtMoney(p.unrealizedPnl, true)}</td>
-        <td style="display:flex;gap:6px;align-items:center;">
+        <td style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
           <button class="btn btn-sm" data-open-terminal-pos="${esc(p.symbol)}">${esc(t("term.openChart"))}</button>
+          <button class="btn btn-sm" data-partial-close="${esc(p.symbol)}:0.5">50%</button>
           <button class="btn btn-danger btn-sm" data-close-symbol="${esc(p.symbol)}">${esc(t("pos.closeBtn"))}</button>
         </td>
       </tr>`;
@@ -266,17 +387,75 @@ function buildOpenRows(snap: CloudSnapshot): string {
     .join("");
 }
 
+export function filterClosedTrades(snap: CloudSnapshot): ClosedTrade[] {
+  const tagsMap = snap.tradeTags ?? {};
+  return snap.closedTrades.filter((tr) => {
+    if (state.histFilterSymbol !== "ALL" && tr.symbol !== state.histFilterSymbol) return false;
+    if (state.histFilterStrategy !== "ALL" && tr.strategy !== state.histFilterStrategy) return false;
+    if (state.histFilterSide !== "ALL" && tr.side !== state.histFilterSide) return false;
+    if (state.histFilterOutcome === "WIN" && tr.netPnlUsdt < 0) return false;
+    if (state.histFilterOutcome === "LOSS" && tr.netPnlUsdt >= 0) return false;
+    if (state.histFilterTag !== "ALL") {
+      const trTags = tagsMap[tr.id] ?? [];
+      if (!trTags.includes(state.histFilterTag)) return false;
+    }
+    return true;
+  });
+}
+
+function buildHistoryFilterBarHtml(snap: CloudSnapshot): string {
+  const syms = Array.from(new Set(snap.closedTrades.map((t) => t.symbol))).sort();
+  const strats = Array.from(new Set(snap.closedTrades.map((t) => t.strategy))).sort();
+  const tags = Array.from(
+    new Set(Object.values(snap.tradeTags ?? {}).flat())
+  ).sort();
+
+  const opt = (val: string, label: string, cur: string) =>
+    `<option value="${esc(val)}" ${val === cur ? "selected" : ""}>${esc(label)}</option>`;
+
+  return `
+    <div id="historyFilterBar" class="hist-filter-bar">
+      <select id="histFilterSymbol" class="select select-sm mono" data-hist-filter="symbol">
+        ${opt("ALL", `${t("pos.col.asset")}: ${t("pos.filterAll")}`, state.histFilterSymbol)}
+        ${syms.map((s) => opt(s, shortSym(s), state.histFilterSymbol)).join("")}
+      </select>
+      <select id="histFilterStrategy" class="select select-sm mono" data-hist-filter="strategy">
+        ${opt("ALL", `Strategy: ${t("pos.filterAll")}`, state.histFilterStrategy)}
+        ${strats.map((s) => opt(s, s, state.histFilterStrategy)).join("")}
+      </select>
+      <select id="histFilterSide" class="select select-sm" data-hist-filter="side">
+        ${opt("ALL", `${t("pos.col.side")}: ${t("pos.filterAll")}`, state.histFilterSide)}
+        ${opt("LONG", "LONG", state.histFilterSide)}
+        ${opt("SHORT", "SHORT", state.histFilterSide)}
+      </select>
+      <select id="histFilterOutcome" class="select select-sm" data-hist-filter="outcome">
+        ${opt("ALL", `PnL: ${t("pos.filterAll")}`, state.histFilterOutcome)}
+        ${opt("WIN", t("pos.filterWin"), state.histFilterOutcome)}
+        ${opt("LOSS", t("pos.filterLoss"), state.histFilterOutcome)}
+      </select>
+      <select id="histFilterTag" class="select select-sm" data-hist-filter="tag">
+        ${opt("ALL", `Tag: ${t("pos.filterAll")}`, state.histFilterTag)}
+        ${tags.map((tg) => opt(tg, tg, state.histFilterTag)).join("")}
+      </select>
+    </div>`;
+}
+
 function buildClosedRows(snap: CloudSnapshot): string {
-  const list = snap.closedTrades;
+  const list = filterClosedTrades(snap);
   const notes = snap.tradeNotes ?? {};
+  const tagsMap = snap.tradeTags ?? {};
   if (list.length === 0) {
     return `<tr><td colspan="9" style="text-align:center;color:var(--color-faint);padding:24px;">${esc(t("pos.noneClosed"))}</td></tr>`;
   }
   return list
     .map((tr) => {
       const note = notes[tr.id] ?? "";
+      const trTags = tagsMap[tr.id] ?? [];
+      const tagHtml = trTags
+        .map((tg) => `<span class="badge mono" style="font-size:10px;padding:1px 5px;">${esc(tg)}</span>`)
+        .join("");
       const noteBtn = note
-        ? `<button class="note-pill" data-edit-note="${esc(tr.id)}" title="${esc(note)}">${esc(note.slice(0, 26))}${note.length > 26 ? "…" : ""}</button>`
+        ? `<button class="note-pill" data-edit-note="${esc(tr.id)}" title="${esc(note)}">${esc(note.slice(0, 22))}${note.length > 22 ? "…" : ""}</button>`
         : `<button class="btn btn-sm" data-edit-note="${esc(tr.id)}">${esc(t("pos.noteAdd"))}</button>`;
       return `
       <tr>
@@ -288,14 +467,16 @@ function buildClosedRows(snap: CloudSnapshot): string {
         <td class="mono money-val ${tr.netPnlUsdt >= 0 ? "text-ok" : "text-bad"}" style="font-weight:600;">${fmtMoney(tr.netPnlUsdt, true)}</td>
         <td class="mono ${tr.rMultiple >= 0 ? "text-ok" : "text-bad"}">${tr.rMultiple >= 0 ? "+" : ""}${tr.rMultiple.toFixed(2)}R</td>
         <td><span class="badge">${esc(exitLabel(tr.exitReason))}</span></td>
-        <td>${noteBtn}</td>
+        <td><div style="display:flex;gap:4px;flex-wrap:wrap;align-items:center;">${tagHtml}${noteBtn}</div></td>
       </tr>`;
     })
     .join("");
 }
 
 function renderPositionsInner(snap: CloudSnapshot): string {
+  const filteredCount = filterClosedTrades(snap).length;
   return `
+    ${buildEdgeAttributionHtml(snap)}
     ${buildAutopsyCardHtml(snap)}
     ${buildAssetAnalyticsHtml(snap)}
     ${buildPriceAlertsHtml(snap)}
@@ -317,9 +498,10 @@ function renderPositionsInner(snap: CloudSnapshot): string {
 
     <div class="card">
       <div class="card-header">
-        <div id="closedTradesTitle" class="card-title">${esc(t("pos.historyTitle", { count: snap.closedTrades.length }))}</div>
+        <div id="closedTradesTitle" class="card-title">${esc(t("pos.historyTitle", { count: filteredCount }))}</div>
         <button class="btn btn-primary btn-sm" data-action="exportCsv">${esc(t("pos.exportCsv"))}</button>
       </div>
+      ${buildHistoryFilterBarHtml(snap)}
       <div class="table-wrap">
         <table class="data-table">
           <thead>
@@ -346,10 +528,16 @@ export function patchPositionsInPlace(snap: CloudSnapshot): boolean {
     max: snap.config.risk.maxConcurrentPositions,
   });
   openBody.innerHTML = buildOpenRows(snap);
-  closedTitle.textContent = t("pos.historyTitle", { count: snap.closedTrades.length });
+  closedTitle.textContent = t("pos.historyTitle", { count: filterClosedTrades(snap).length });
   closedBody.innerHTML = buildClosedRows(snap);
   patchPnlCalendar(snap);
 
+  const edgeCard = document.getElementById("edgeAttributionCard");
+  if (edgeCard) {
+    const tmp = document.createElement("div");
+    tmp.innerHTML = buildEdgeAttributionHtml(snap);
+    if (tmp.firstElementChild) edgeCard.replaceWith(tmp.firstElementChild);
+  }
   if (assetCard) {
     const tmp = document.createElement("div");
     tmp.innerHTML = buildAssetAnalyticsHtml(snap);

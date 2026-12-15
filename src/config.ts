@@ -1,6 +1,20 @@
 import fs from "node:fs";
 import path from "node:path";
-import type { AssetClass, BotConfig, RiskCluster } from "./types.ts";
+import type { AssetClass, BotConfig, NotificationPrefs, RiskCluster } from "./types.ts";
+
+export const DEFAULT_NOTIFICATION_PREFS: NotificationPrefs = {
+  entries: true,
+  exits: true,
+  partials: true,
+  priceAlerts: true,
+  macroAlerts: true,
+  fundingAlerts: true,
+  regimeAlerts: false,
+  watchdogAlerts: true,
+  quietHoursEnabled: false,
+  quietStartUtc: 23,
+  quietEndUtc: 7,
+};
 
 export const ALLOWED_SYMBOLS = [
   "BTC_USDT",

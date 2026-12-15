@@ -30,6 +30,8 @@ export interface CandleChartOverlays {
   side?: "LONG" | "SHORT";
   regime?: string;
   verdict?: string;
+  timeframeLabel?: string;
+  pendingOrders?: Array<{ side: "LONG" | "SHORT"; orderType: string; price: number }>;
 }
 
 export interface PerformanceSymbolAttribution {
@@ -978,7 +980,8 @@ export function renderCandleChartPng(
   canvas.drawHLine(0, W - 1, headerH, COL_GRID, 255);
 
   const cleanSym = normalizeAsciiText(symbol).replace("_USDT", "/USDT");
-  canvas.drawText(20, 14, cleanSym, COL_TEXT, 2);
+  const tfSuffix = overlays?.timeframeLabel ? `  ·  ${normalizeAsciiText(overlays.timeframeLabel)}` : "";
+  canvas.drawText(20, 14, `${cleanSym}${tfSuffix}`, COL_TEXT, 2);
 
   // Compute EMA20 on full history before slicing display window
   const fullCloses = candles.map((c) => c.close);
@@ -1085,6 +1088,18 @@ export function renderCandleChartPng(
   }
   if (overlays?.takeProfit && overlays.takeProfit > 0) {
     overlayLines.push({ price: overlays.takeProfit, tag: `TP ${formatAxisPrice(overlays.takeProfit)}`, col: COL_MINT });
+  }
+  if (overlays?.pendingOrders && overlays.pendingOrders.length > 0) {
+    for (const po of overlays.pendingOrders.slice(0, 4)) {
+      if (po.price > 0 && Number.isFinite(po.price)) {
+        const prefix = po.orderType === "LIMIT" ? "LMT" : "STP";
+        overlayLines.push({
+          price: po.price,
+          tag: `${prefix} ${formatAxisPrice(po.price)}`,
+          col: po.side === "LONG" ? COL_SKY : COL_GOLD,
+        });
+      }
+    }
   }
 
   for (const ol of overlayLines) {
@@ -1623,6 +1638,242 @@ export function renderPerformanceReportPng(data: PerformanceReportPngData): Buff
 
   const tsStr = `${formatTimeUtc(data.generatedAtMs ?? Date.now(), true)} UTC`;
   canvas.drawTextRight(1040, stripY + 16, tsStr, COL_MUTED, 1);
+
+  return canvas.toPngBuffer();
+}
+
+/**
+ * Renders a 1080x620 Obsidian underwater Drawdown chart PNG with Throttle & Kill-Switch thresholds.
+ */
+export function renderDrawdownChartPng(
+  points: Array<{ ts: number; drawdownPct: number }>,
+  meta: {
+    profileName: string;
+    currentDdPct: number;
+    maxDdPct: number;
+    throttlePct: number;
+    killPct: number;
+  }
+): Buffer {
+  const W = 1080;
+  const H = 620;
+  const canvas = new RgbaCanvas(W, H, COL_OLED);
+
+  canvas.fillGradientRectV(0, 0, W, 110, COL_CORAL_DIM, 60, COL_OLED, 0);
+  canvas.drawGlowCard(24, 18, 1032, 74, 10, COL_HEADER, COL_BORDER, COL_CORAL);
+  canvas.drawBrandIconQ(40, 33, 42);
+  canvas.drawText(96, 30, "DRAWDOWN UNDERWATER", COL_TEXT, 2);
+  canvas.drawText(
+    96,
+    56,
+    normalizeAsciiText(`${meta.profileName || "Paper"}  ·  RISK TELEMETRY`).slice(0, 68),
+    COL_MUTED,
+    1
+  );
+  canvas.drawPill(
+    860,
+    39,
+    `NOW -${Math.abs(meta.currentDdPct).toFixed(2)}%`,
+    COL_CORAL_DIM,
+    COL_CORAL,
+    1,
+    8,
+    5
+  );
+  canvas.drawTextRight(
+    846,
+    45,
+    `MAX -${Math.abs(meta.maxDdPct).toFixed(2)}%`,
+    COL_GOLD,
+    1
+  );
+
+  const cardY = 108;
+  const cardH = 486;
+  canvas.drawGlowCard(24, cardY, 1032, cardH, 12, COL_CARD, COL_BORDER, COL_CORAL);
+
+  const pLeft = 56;
+  const pTop = cardY + 34;
+  const pRight = 972;
+  const pBottom = cardY + cardH - 42;
+  const pW = pRight - pLeft;
+  const pH = pBottom - pTop;
+
+  const pts =
+    points.length >= 2
+      ? points
+      : [
+          { ts: Date.now() - 3_600_000, drawdownPct: 0 },
+          { ts: Date.now(), drawdownPct: Math.abs(meta.currentDdPct) },
+        ];
+
+  const maxObserved = Math.max(
+    meta.killPct,
+    meta.throttlePct,
+    meta.maxDdPct,
+    ...pts.map((p) => Math.abs(p.drawdownPct))
+  );
+  const yMaxDd = Math.max(5, Math.ceil(maxObserved * 1.12));
+  const yForDd = (ddPct: number) => pTop + (Math.min(yMaxDd, Math.max(0, ddPct)) / yMaxDd) * pH;
+
+  for (let i = 0; i <= 5; i++) {
+    const frac = i / 5;
+    const ddVal = frac * yMaxDd;
+    const py = Math.round(yForDd(ddVal));
+    canvas.drawHLine(pLeft, pRight, py, COL_GRID, 255);
+    canvas.drawText(pRight + 10, py - 3, `-${ddVal.toFixed(1)}%`, COL_MUTED, 1);
+  }
+  const minTs = pts[0]!.ts;
+  const maxTs = pts[pts.length - 1]!.ts;
+  const tsSpan = Math.max(1, maxTs - minTs);
+  for (let i = 0; i <= 4; i++) {
+    const frac = i / 4;
+    const px = Math.round(pLeft + frac * pW);
+    canvas.drawVLine(px, pTop, pBottom, COL_GRID, 255);
+    const lbl = formatTimeUtc(minTs + frac * tsSpan, tsSpan >= 24 * 3_600_000);
+    const lw = canvas.measureText(lbl, 1);
+    canvas.drawText(Math.max(pLeft, Math.min(pRight - lw, px - Math.round(lw / 2))), pBottom + 12, lbl, COL_MUTED, 1);
+  }
+  canvas.strokeRect(pLeft, pTop, pW + 1, pH + 1, COL_BORDER, 170);
+
+  // Threshold lines
+  const thY = Math.round(yForDd(meta.throttlePct));
+  if (thY >= pTop && thY <= pBottom) {
+    canvas.drawDashedHLine(pLeft, pRight, thY, COL_GOLD, 6, 4, 210);
+    canvas.drawText(pLeft + 8, Math.max(pTop + 4, thY - 10), `THROTTLE -${meta.throttlePct}%`, COL_GOLD, 1, 225);
+  }
+  const killY = Math.round(yForDd(meta.killPct));
+  if (killY >= pTop && killY <= pBottom) {
+    canvas.drawDashedHLine(pLeft, pRight, killY, COL_CORAL, 6, 4, 220);
+    canvas.drawText(pLeft + 8, Math.max(pTop + 4, killY - 10), `KILL-SWITCH -${meta.killPct}%`, COL_CORAL, 1, 235);
+  }
+
+  const coords = pts.map((p, idx) => ({
+    x:
+      pLeft +
+      (tsSpan > 1
+        ? ((p.ts - minTs) / tsSpan) * pW
+        : (idx / Math.max(1, pts.length - 1)) * pW),
+    y: Math.max(pTop, Math.min(pBottom, yForDd(Math.abs(p.drawdownPct)))),
+  }));
+
+  // Underwater coral area from 0% (pTop) down to curveY
+  for (let px = pLeft; px <= pRight; px++) {
+    let curveY: number | null = null;
+    for (let i = 0; i < coords.length - 1; i++) {
+      const a = coords[i]!;
+      const b = coords[i + 1]!;
+      if (px >= a.x && px <= b.x) {
+        const seg = b.x - a.x;
+        const t = seg > 0 ? (px - a.x) / seg : 0;
+        curveY = a.y + t * (b.y - a.y);
+        break;
+      }
+    }
+    if (curveY === null) continue;
+    const endY = Math.min(pBottom, Math.floor(curveY));
+    const colH = Math.max(1, endY - pTop);
+    for (let py = pTop; py <= endY; py++) {
+      const rel = (py - pTop) / colH;
+      const alpha = Math.round(18 + rel * 92);
+      canvas.blendPixel(px, py, COL_CORAL, alpha);
+    }
+  }
+
+  for (let i = 0; i < coords.length - 1; i++) {
+    const a = coords[i]!;
+    const b = coords[i + 1]!;
+    canvas.drawLine(a.x, a.y, b.x, b.y, COL_CORAL, 2.2, 255);
+  }
+
+  const last = coords[coords.length - 1]!;
+  canvas.drawCircle(last.x, last.y, 5, COL_CORAL, 90);
+  canvas.drawCircle(last.x, last.y, 3, COL_CORAL, 255);
+
+  return canvas.toPngBuffer();
+}
+
+/**
+ * Renders a 1080x620 Obsidian horizontal PnL by Asset breakdown chart PNG.
+ */
+export function renderAssetPnlChartPng(
+  rows: PerformanceSymbolAttribution[],
+  meta: { profileName: string; totalPnlUsdt: number; totalTrades: number }
+): Buffer {
+  const W = 1080;
+  const H = 620;
+  const canvas = new RgbaCanvas(W, H, COL_OLED);
+
+  const pos = meta.totalPnlUsdt >= 0;
+  const accent = pos ? COL_MINT : COL_CORAL;
+  canvas.fillGradientRectV(0, 0, W, 110, pos ? COL_MINT_DIM : COL_CORAL_DIM, 60, COL_OLED, 0);
+  canvas.drawGlowCard(24, 18, 1032, 74, 10, COL_HEADER, COL_BORDER, accent);
+  canvas.drawBrandIconQ(40, 33, 42);
+  canvas.drawText(96, 30, "PNL BY ASSET BREAKDOWN", COL_TEXT, 2);
+  canvas.drawText(
+    96,
+    56,
+    normalizeAsciiText(`${meta.profileName || "Paper"}  ·  ${meta.totalTrades} CLOSED TRADES`).slice(0, 68),
+    COL_MUTED,
+    1
+  );
+  const sign = pos ? "+" : "";
+  canvas.drawPill(
+    835,
+    39,
+    `NET ${sign}$${meta.totalPnlUsdt.toFixed(2)}`,
+    pos ? COL_MINT_DIM : COL_CORAL_DIM,
+    accent,
+    1,
+    8,
+    5
+  );
+
+  const cardY = 108;
+  const cardH = 486;
+  canvas.drawGlowCard(24, cardY, 1032, cardH, 12, COL_CARD, COL_BORDER, COL_SKY);
+
+  const sorted = [...rows].sort((a, b) => b.pnlUsdt - a.pnlUsdt).slice(0, 8);
+  if (sorted.length === 0) {
+    canvas.drawText(380, cardY + 230, "NO CLOSED TRADES RECORDED YET", COL_MUTED, 2);
+    return canvas.toPngBuffer();
+  }
+
+  const maxAbs = Math.max(1, ...sorted.map((r) => Math.abs(r.pnlUsdt)));
+  const centerX = 520;
+  const maxHalfW = 300;
+  canvas.drawVLine(centerX, cardY + 34, cardY + cardH - 28, COL_BORDER, 200);
+
+  let y = cardY + 52;
+  const rowStep = Math.min(54, Math.floor((cardH - 80) / sorted.length));
+  for (const r of sorted) {
+    const symLabel = normalizeAsciiText(r.symbol).replace("_USDT", "");
+    const wr = r.winRatePct !== undefined ? `${r.winRatePct.toFixed(0)}% WR` : "";
+    canvas.drawText(52, y + 6, symLabel, COL_TEXT, 2);
+    canvas.drawText(155, y + 9, `${r.trades}T${wr ? ` · ${wr}` : ""}`, COL_MUTED, 1);
+
+    canvas.drawDivergingBar(
+      centerX,
+      y + 4,
+      maxHalfW,
+      18,
+      r.pnlUsdt / maxAbs,
+      COL_MINT,
+      COL_CORAL
+    );
+
+    const rPos = r.pnlUsdt >= 0;
+    const rCol = rPos ? COL_MINT : COL_CORAL;
+    const rSign = rPos ? "+" : "";
+    canvas.drawTextRight(
+      1026,
+      y + 8,
+      `${rSign}$${r.pnlUsdt.toFixed(2)}`,
+      rCol,
+      2
+    );
+    y += rowStep;
+  }
 
   return canvas.toPngBuffer();
 }
