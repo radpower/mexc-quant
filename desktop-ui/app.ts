@@ -33,11 +33,6 @@ import {
 import { patchDashboardInPlace, renderDashboardHtml } from "./views/dashboard.ts";
 import { patchPositionsInPlace, renderPositionsHtml } from "./views/positions.ts";
 import {
-  lookupAiAction,
-  patchAiChatInPlace,
-  renderAiChatHtml,
-} from "./views/aiChat.ts";
-import {
   patchBacktestCard,
   patchCompareCard,
   patchCorrelationCard,
@@ -64,12 +59,12 @@ import {
 } from "./views/settings.ts";
 import { patchTelegramInPlace, renderTelegramHtml } from "./views/telegram.ts";
 import {
-  buildTradingViewUrl,
   destroyBotLwChart,
   patchBotChartBox,
   patchTerminalDeskOnly,
   patchTerminalInPlace,
   renderTerminalHtml,
+  replaceTradingViewIframe,
   resolveTvSymbol,
   setBotChartDragHandler,
   TV_TO_MEXC_TF,
@@ -157,8 +152,8 @@ function mountAppShell(snap: CloudSnapshot): void {
 
           <div class="topbar-right">
             <div id="topbarUpdateSlot"></div>
-            <button type="button" class="ai-pill" data-nav="ai" title="${esc(t("ai.title"))}">${esc(t("ai.pill"))}</button>
             <div id="topbarScan" class="scan-pill" title="${esc(t("topbar.scanTitle"))}">
+              <span id="topbarWsDot" class="status-dot ok" style="display:none;width:6px;height:6px;margin-right:2px;"></span>
               <svg width="18" height="18" viewBox="0 0 20 20"><circle cx="10" cy="10" r="8" fill="none" stroke="currentColor" stroke-opacity=".18" stroke-width="2"/><circle id="topbarScanRing" cx="10" cy="10" r="8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-dasharray="50.27" stroke-dashoffset="50.27" transform="rotate(-90 10 10)"/></svg>
               <span id="topbarScanLabel" class="mono">Scan --:--</span>
             </div>
@@ -329,9 +324,6 @@ function buildResearchSubBar(): string {
       <button class="subtab-btn ${state.researchSubTab === "simulator" ? "active" : ""}" data-subtab="research:simulator">
         ${esc(t("sub.simulator"))}
       </button>
-      <button class="subtab-btn ${state.researchSubTab === "ai" ? "active" : ""}" data-subtab="research:ai">
-        ${esc(t("sub.ai"))}
-      </button>
       <button class="subtab-btn ${state.researchSubTab === "glossary" ? "active" : ""}" data-subtab="research:glossary">
         ${esc(t("sub.glossary"))}
       </button>
@@ -357,8 +349,6 @@ function renderActiveTab(
     const body =
       state.researchSubTab === "simulator"
         ? renderSimulatorHtml(snap)
-        : state.researchSubTab === "ai"
-        ? renderAiChatHtml(snap)
         : state.researchSubTab === "glossary"
         ? renderGlossaryHtml()
         : renderNewsHtml(snap);
@@ -471,8 +461,10 @@ async function loadMacroFeed(forceRefresh: boolean): Promise<void> {
   }
 }
 
+let botChartReqSeq = 0;
+
 async function loadBotChart(): Promise<void> {
-  if (state.botChartLoading) return;
+  const seq = ++botChartReqSeq;
   const reqSym = state.tvSymbol;
   const tf = TV_TO_MEXC_TF[state.tvInterval] || "Min60";
   state.botChartLoading = true;
@@ -482,17 +474,19 @@ async function loadBotChart(): Promise<void> {
   }
   try {
     const res = await backend.getCandles(reqSym, 100, tf);
-    if (state.tvSymbol === reqSym) {
+    if (seq === botChartReqSeq && state.tvSymbol === reqSym) {
       state.botChartData = res;
     }
   } catch (err) {
-    if (state.tvSymbol === reqSym) {
+    if (seq === botChartReqSeq && state.tvSymbol === reqSym) {
       state.botChartError = err instanceof Error ? err.message : String(err);
     }
   } finally {
-    state.botChartLoading = false;
-    if (state.activeTab === "terminal" && state.termSubTab === "chart" && state.tvChartMode === "bot" && state.app?.snapshot) {
-      patchBotChartBox(state.app.snapshot);
+    if (seq === botChartReqSeq) {
+      state.botChartLoading = false;
+      if (state.activeTab === "terminal" && state.termSubTab === "chart" && state.tvChartMode === "bot" && state.app?.snapshot) {
+        patchBotChartBox(state.app.snapshot);
+      }
     }
   }
 }
@@ -509,29 +503,6 @@ async function loadCorrelationMatrix(): Promise<void> {
   } finally {
     state.corrLoading = false;
     if (state.activeTab === "research" && state.researchSubTab === "simulator") patchCorrelationCard();
-  }
-}
-
-async function sendAiPrompt(prompt: string): Promise<void> {
-  const clean = prompt.trim();
-  if (!clean || state.aiLoading || !state.app?.snapshot) return;
-  state.aiLoading = true;
-  state.aiError = "";
-  const curHistory = state.aiDraftMessages ?? state.app.snapshot.aiChatHistory ?? [];
-  state.aiDraftMessages = [
-    ...curHistory,
-    { id: `u-${Date.now()}`, role: "user", text: clean, timestamp: Date.now() },
-  ];
-  patchAiChatInPlace(state.app.snapshot);
-  try {
-    const res = await backend.aiChat(clean, getLang());
-    state.aiDraftMessages = res.history;
-    if (state.app.snapshot) state.app.snapshot.aiChatHistory = res.history;
-  } catch (err) {
-    state.aiError = err instanceof Error ? err.message : String(err);
-  } finally {
-    state.aiLoading = false;
-    if (state.app?.snapshot) patchAiChatInPlace(state.app.snapshot);
   }
 }
 
@@ -595,8 +566,6 @@ function renderAll(forceTabRemount = false): void {
         ? patchSimulator(snap)
         : state.researchSubTab === "news"
         ? patchNewsInPlace(snap)
-        : state.researchSubTab === "ai"
-        ? patchAiChatInPlace(snap)
         : Boolean(document.getElementById("glossaryList"));
     if (!ok) renderActiveTab(snap, "none");
   } else if (state.activeTab === "telegram") {
@@ -715,7 +684,7 @@ function navigateTo(target: string): void {
     switchTab("terminal");
     return;
   }
-  if (target === "news" || target === "simulator" || target === "ai" || target === "glossary") {
+  if (target === "news" || target === "simulator" || target === "glossary") {
     state.researchSubTab = target;
     if (state.activeTab === "research") {
       renderAll(true);
@@ -867,16 +836,6 @@ document.addEventListener("change", (e) => {
 });
 
 document.addEventListener("keydown", (e) => {
-  const tgt = e.target as HTMLElement | null;
-  if (tgt && tgt.id === "aiChatInput" && e.key === "Enter" && !e.shiftKey) {
-    e.preventDefault();
-    const val = (tgt as HTMLTextAreaElement).value;
-    if (val.trim()) {
-      (tgt as HTMLTextAreaElement).value = "";
-      void sendAiPrompt(val);
-    }
-    return;
-  }
   if (e.key === "Escape") {
     if (isCandleModalOpen()) {
       closeCandleModal();
@@ -1000,7 +959,7 @@ document.addEventListener("click", async (e) => {
   }
 
   const el = rawTarget.closest<HTMLElement>(
-    "[data-tab],[data-subtab],[data-nav],[data-ai-prompt],[data-ai-action-id],[data-open-terminal],[data-open-terminal-pos],[data-quick-trade],[data-action],[data-win],[data-close-symbol],[data-auth-mode],[data-copy],[data-chart-symbol],[data-chart-mode],[data-tv-symbol],[data-tv-interval],[data-tg-cb],[data-feed-filter],[data-news-filter],[data-open-url],[data-bt-days],[data-compare-days],[data-apply-strategy],[data-delete-alert],[data-edit-note],[data-set-lang],[data-fee-preset],[data-exec-mode],[data-glossary-cat]"
+    "[data-tab],[data-subtab],[data-nav],[data-open-terminal],[data-open-terminal-pos],[data-quick-trade],[data-action],[data-win],[data-close-symbol],[data-auth-mode],[data-copy],[data-chart-symbol],[data-chart-mode],[data-tv-symbol],[data-tv-interval],[data-tg-cb],[data-feed-filter],[data-news-filter],[data-open-url],[data-bt-days],[data-compare-days],[data-apply-strategy],[data-delete-alert],[data-edit-note],[data-set-lang],[data-fee-preset],[data-exec-mode],[data-glossary-cat]"
   );
   if (!el) return;
 
@@ -1015,61 +974,6 @@ document.addEventListener("click", async (e) => {
     const navTarget = el.dataset.nav;
     if (navTarget) {
       navigateTo(navTarget);
-      return;
-    }
-
-    const aiPrompt = el.dataset.aiPrompt;
-    if (aiPrompt) {
-      void sendAiPrompt(aiPrompt);
-      return;
-    }
-
-    const aiActionId = el.dataset.aiActionId;
-    if (aiActionId && state.app?.snapshot) {
-      const act = lookupAiAction(aiActionId);
-      if (!act) return;
-      const cur = state.app.snapshot;
-      state.confirmModal = {
-        title: t("ai.confirmAction"),
-        body: act.label,
-        confirmLabel: t("common.apply"),
-        danger: act.kind === "close_position",
-        onConfirm: async () => {
-          if (act.kind === "set_strategy") {
-            const strat = String(act.payload.strategyName || cur.config.strategyName);
-            const sym = act.payload.symbol ? String(act.payload.symbol) : "";
-            const nextMap = sym
-              ? { ...(cur.symbolStrategies ?? {}), [sym]: strat }
-              : cur.symbolStrategies;
-            state.app = await backend.botAction("settings", {
-              instanceName: cur.profileName,
-              strategyName: sym ? cur.config.strategyName : strat,
-              symbols: cur.config.symbols,
-              symbolStrategies: nextMap,
-              risk: cur.config.risk,
-            });
-          } else if (act.kind === "set_risk") {
-            state.app = await backend.botAction("settings", {
-              instanceName: cur.profileName,
-              strategyName: cur.config.strategyName,
-              symbols: cur.config.symbols,
-              risk: { ...cur.config.risk, ...act.payload },
-            });
-          } else if (act.kind === "open_trade") {
-            state.app = await backend.botAction("open-manual", act.payload);
-          } else if (act.kind === "close_position") {
-            state.app = await backend.botAction("close-position", act.payload);
-          } else if (act.kind === "pause") {
-            state.app = await backend.botAction("pause");
-          } else if (act.kind === "resume") {
-            state.app = await backend.botAction("resume");
-          } else if (act.kind === "update_sl_tp") {
-            state.app = await backend.botAction("update-sl-tp", act.payload);
-          }
-          showToast(t("ai.actionDone", { label: act.label }));
-        },
-      };
-      syncModal();
       return;
     }
 
@@ -1237,7 +1141,7 @@ document.addEventListener("click", async (e) => {
         if (sub === "desk" && state.deskReports.length === 0 && !state.deskLoading) {
           void loadDeskReports();
         }
-      } else if (group === "research" && (sub === "news" || sub === "simulator" || sub === "ai" || sub === "glossary")) {
+      } else if (group === "research" && (sub === "news" || sub === "simulator" || sub === "glossary")) {
         state.researchSubTab = sub;
         renderActiveTab(state.app.snapshot, "enter");
       }
@@ -1277,8 +1181,12 @@ document.addEventListener("click", async (e) => {
     const tvInt = el.dataset.tvInterval;
     if (tvSym || tvInt) {
       const changedSym = Boolean(tvSym && tvSym !== state.tvSymbol);
+      const changedInt = Boolean(tvInt && tvInt !== state.tvInterval);
       if (tvSym) state.tvSymbol = tvSym;
-      if (tvInt) state.tvInterval = tvInt;
+      if (tvInt) {
+        state.tvInterval = tvInt;
+        localStorage.setItem("mexc-quant-tv-interval", tvInt);
+      }
       document.querySelectorAll<HTMLElement>("[data-tv-symbol]").forEach((btn) => {
         btn.classList.toggle("btn-primary", btn.dataset.tvSymbol === state.tvSymbol);
       });
@@ -1288,11 +1196,10 @@ document.addEventListener("click", async (e) => {
       const badge = document.getElementById("tvActiveBadge");
       if (badge) badge.textContent = resolveTvSymbol(state.tvSymbol).tvSymbol;
       if (state.tvChartMode === "bot") {
-        if (changedSym || tvInt) state.botChartData = null;
+        if (changedSym || changedInt) state.botChartData = null;
         void loadBotChart();
       } else {
-        const frame = document.getElementById("tvFrame") as HTMLIFrameElement | null;
-        if (frame) frame.src = buildTradingViewUrl(state.tvSymbol, state.tvInterval);
+        replaceTradingViewIframe(state.tvSymbol, state.tvInterval);
       }
       if (state.app?.snapshot) patchTerminalInPlace(state.app.snapshot);
       return;
@@ -1506,13 +1413,6 @@ document.addEventListener("click", async (e) => {
       }
       return;
     }
-    if (action === "sendAiChat") {
-      const inp = document.getElementById("aiChatInput") as HTMLTextAreaElement | null;
-      const msg = inp?.value ?? "";
-      if (inp) inp.value = "";
-      void sendAiPrompt(msg);
-      return;
-    }
     if (action === "triggerImportPreset") {
       (document.getElementById("presetFileInput") as HTMLInputElement | null)?.click();
       return;
@@ -1524,7 +1424,7 @@ document.addEventListener("click", async (e) => {
         return;
       }
       const preset = {
-        version: "3.4.0",
+        version: "3.5.0",
         strategyName: collected.patch.strategyName,
         symbols: collected.patch.symbols,
         symbolStrategies: collected.patch.symbolStrategies,
@@ -1729,48 +1629,6 @@ document.addEventListener("click", async (e) => {
         }
       } else if (action === "loadCorrelation") {
         await loadCorrelationMatrix();
-      } else if (action === "runAiReview" && state.app?.snapshot) {
-        state.aiLoading = true;
-        state.aiError = "";
-        patchAiChatInPlace(state.app.snapshot);
-        try {
-          const res = await backend.aiReview(getLang());
-          state.aiDraftMessages = res.history;
-          if (state.app.snapshot) state.app.snapshot.aiChatHistory = res.history;
-        } catch (err) {
-          state.aiError = err instanceof Error ? err.message : String(err);
-        } finally {
-          state.aiLoading = false;
-          if (state.app?.snapshot) patchAiChatInPlace(state.app.snapshot);
-        }
-      } else if (action === "clearAiChat" && state.app?.snapshot) {
-        const res = await backend.aiClear();
-        state.aiDraftMessages = res.history;
-        state.aiError = "";
-        if (state.app.snapshot) state.app.snapshot.aiChatHistory = res.history;
-        patchAiChatInPlace(state.app.snapshot);
-      } else if ((action === "saveAiConfig" || action === "clearAiKey") && state.app?.snapshot) {
-        const provider =
-          (document.getElementById("cfgAiProvider") as HTMLSelectElement | null)?.value || "gemini";
-        const mode =
-          (document.getElementById("cfgAiMode") as HTMLSelectElement | null)?.value || "analyst";
-        const model =
-          (document.getElementById("cfgAiModel") as HTMLInputElement | null)?.value.trim() ||
-          "gemini-2.5-flash";
-        const baseUrl =
-          (document.getElementById("cfgAiBaseUrl") as HTMLInputElement | null)?.value.trim() || "";
-        const apiKeyInput =
-          (document.getElementById("cfgAiKey") as HTMLInputElement | null)?.value.trim() || "";
-        const payload: Record<string, unknown> = { provider, mode, model, baseUrl };
-        if (action === "clearAiKey") {
-          payload.clearKey = true;
-          payload.apiKey = "__CLEAR__";
-        } else if (apiKeyInput) payload.apiKey = apiKeyInput;
-        const res = await backend.aiConfig(payload);
-        if (state.app.snapshot) state.app.snapshot.aiConfig = res.aiConfig;
-        state.app = await backend.getAppState();
-        showToast(t("set.aiSaved"));
-        renderAll(true);
       } else if (action === "runBacktest" && state.app?.snapshot) {
         const stratEl = document.getElementById("btStrategy") as HTMLSelectElement | null;
         const symEl = document.getElementById("btSymbol") as HTMLSelectElement | null;

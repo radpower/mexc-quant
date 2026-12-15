@@ -37,7 +37,7 @@ export const TV_INTERVALS: Array<{ value: string; label: string }> = [
 ];
 
 export const TV_TO_MEXC_TF: Record<string, string> = {
-  "1": "Min5",
+  "1": "Min1",
   "5": "Min5",
   "15": "Min15",
   "60": "Min60",
@@ -174,10 +174,10 @@ function buildBotChartInnerHtml(snap: CloudSnapshot): string {
   const headerBar = `
     <div class="bot-chart-bar">
       <div style="display:flex;align-items:center;gap:8px;min-width:0;">
-        <span class="badge badge-ok mono">${esc(shortSym(sym))} · ${esc(tf)}</span>
+        <span id="botChartTfBadge" class="badge badge-ok mono">${esc(shortSym(sym))} · ${esc(tf)}</span>
         <span id="botChartReadout" class="mono candle-readout" style="margin-top:0;">${esc(t("candle.loading"))}</span>
       </div>
-      <span class="mono text-faint" style="font-size:10.5px;">EMA20 · ${esc(t("term.botChartTfNote", { tf }))}</span>
+      <span id="botChartTfNote" class="mono text-faint" style="font-size:10.5px;">EMA20 · ${esc(t("term.botChartTfNote", { tf }))}</span>
     </div>`;
 
   if (state.botChartLoading && !state.botChartData) {
@@ -251,6 +251,11 @@ function renderBotChartSeries(snap: CloudSnapshot): void {
 export function patchBotChartBox(snap: CloudSnapshot): void {
   const box = document.getElementById("botChartContainer");
   if (!box) return;
+  const tf = TV_TO_MEXC_TF[state.tvInterval] || "Min60";
+  const tfBadge = document.getElementById("botChartTfBadge");
+  if (tfBadge) tfBadge.textContent = `${shortSym(state.tvSymbol)} · ${tf}`;
+  const tfNote = document.getElementById("botChartTfNote");
+  if (tfNote) tfNote.textContent = `EMA20 · ${t("term.botChartTfNote", { tf })}`;
   const raw = state.botChartData;
   const candles = parseBotCandles(raw);
   const existingHost = document.getElementById("botLwChartHost");
@@ -311,6 +316,22 @@ export function buildTradingViewUrl(botSymbol: string, interval: string): string
     locale: getLang() === "pt" ? "pt" : "en",
   });
   return `https://s.tradingview.com/widgetembed/?${params.toString()}`;
+}
+
+export function replaceTradingViewIframe(botSymbol: string, interval: string): void {
+  const oldFrame = document.getElementById("tvFrame") as HTMLIFrameElement | null;
+  if (!oldFrame) return;
+  const spec = resolveTvSymbol(botSymbol);
+  const nextFrame = document.createElement("iframe");
+  nextFrame.id = "tvFrame";
+  nextFrame.className = "tv-frame";
+  nextFrame.src = buildTradingViewUrl(botSymbol, interval);
+  nextFrame.title = `TradingView ${spec.label}`;
+  nextFrame.setAttribute("allowtransparency", "true");
+  nextFrame.frameBorder = "0";
+  nextFrame.scrolling = "no";
+  nextFrame.allowFullscreen = true;
+  oldFrame.replaceWith(nextFrame);
 }
 
 function verdictMeta(v: DeskReport["verdict"]): { cls: string; label: string } {

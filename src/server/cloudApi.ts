@@ -70,17 +70,6 @@ export interface CloudApiProfileAdapter {
     profileId: string,
     params: { apiKey: string; apiSecret: string }
   ) => Promise<unknown>;
-  aiChatForProfile?: (
-    profileId: string,
-    message: string,
-    lang?: string
-  ) => Promise<unknown>;
-  aiReviewForProfile?: (profileId: string, lang?: string) => Promise<unknown>;
-  aiClearForProfile?: (profileId: string) => unknown | Promise<unknown>;
-  aiConfigForProfile?: (
-    profileId: string,
-    patch: Record<string, unknown>
-  ) => unknown | Promise<unknown>;
   monteCarloForProfile?: (
     profileId: string,
     params: Record<string, unknown>
@@ -560,83 +549,6 @@ export class CloudApiServer {
               apiSecret: String(body.apiSecret || ""),
             })
           );
-        } catch (err) {
-          return sendJson(res, 400, { ok: false, error: err instanceof Error ? err.message : String(err) });
-        }
-      }
-
-      if (method === "POST" && url.pathname === "/api/v1/ai/chat") {
-        if (!this.adapter.aiChatForProfile) {
-          return sendJson(res, 501, { ok: false, error: "AI Co-Pilot unavailable" });
-        }
-        let body: Record<string, unknown>;
-        try {
-          body = await readJsonBody(req);
-        } catch (err) {
-          return sendJson(res, 400, { ok: false, error: err instanceof Error ? err.message : "Invalid JSON" });
-        }
-        const message = String(body.message || "").trim();
-        if (!message) {
-          return sendJson(res, 400, { ok: false, error: "Missing message" });
-        }
-        try {
-          return sendJson(
-            res,
-            200,
-            await this.adapter.aiChatForProfile(
-              profileId,
-              message,
-              body.lang ? String(body.lang) : undefined
-            )
-          );
-        } catch (err) {
-          return sendJson(res, 400, { ok: false, error: err instanceof Error ? err.message : String(err) });
-        }
-      }
-
-      if (method === "POST" && url.pathname === "/api/v1/ai/review") {
-        if (!this.adapter.aiReviewForProfile) {
-          return sendJson(res, 501, { ok: false, error: "AI Co-Pilot unavailable" });
-        }
-        let body: Record<string, unknown> = {};
-        try {
-          body = await readJsonBody(req);
-        } catch {
-          body = {};
-        }
-        try {
-          return sendJson(
-            res,
-            200,
-            await this.adapter.aiReviewForProfile(
-              profileId,
-              body.lang ? String(body.lang) : undefined
-            )
-          );
-        } catch (err) {
-          return sendJson(res, 400, { ok: false, error: err instanceof Error ? err.message : String(err) });
-        }
-      }
-
-      if (method === "POST" && url.pathname === "/api/v1/ai/clear") {
-        if (!this.adapter.aiClearForProfile) {
-          return sendJson(res, 501, { ok: false, error: "AI Co-Pilot unavailable" });
-        }
-        return sendJson(res, 200, await this.adapter.aiClearForProfile(profileId));
-      }
-
-      if (method === "POST" && url.pathname === "/api/v1/ai/config") {
-        if (!this.adapter.aiConfigForProfile) {
-          return sendJson(res, 501, { ok: false, error: "AI Co-Pilot unavailable" });
-        }
-        let body: Record<string, unknown>;
-        try {
-          body = await readJsonBody(req);
-        } catch (err) {
-          return sendJson(res, 400, { ok: false, error: err instanceof Error ? err.message : "Invalid JSON" });
-        }
-        try {
-          return sendJson(res, 200, await this.adapter.aiConfigForProfile(profileId, body));
         } catch (err) {
           return sendJson(res, 400, { ok: false, error: err instanceof Error ? err.message : String(err) });
         }

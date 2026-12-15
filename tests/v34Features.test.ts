@@ -3,7 +3,6 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { chatWithQuantAi, evaluateSignalWithAi } from "../src/ai/geminiAssistant.ts";
 import { DEFAULT_RISK_CONFIG } from "../src/config.ts";
 import { computeTradeAutopsy } from "../src/engine/autopsy.ts";
 import { computeCorrelationMatrix } from "../src/engine/correlation.ts";
@@ -11,7 +10,7 @@ import { runMonteCarloSimulation } from "../src/engine/monteCarlo.ts";
 import { computeLiquidationPrice } from "../src/engine/riskManager.ts";
 import type { LiveTicker } from "../src/exchange/mexcPublic.ts";
 import { PaperBroker } from "../src/paper/paperBroker.ts";
-import type { AiProviderConfig, BotConfig, Candle, ClosedTrade, Signal } from "../src/types.ts";
+import type { BotConfig, Candle, ClosedTrade, Signal } from "../src/types.ts";
 
 function makeBrokerConfig(dir: string, riskOverrides: Partial<BotConfig["risk"]> = {}): BotConfig {
   return {
@@ -271,83 +270,4 @@ test("runMonteCarloSimulation & computeCorrelationMatrix respect mathematical bo
     }
   }
   assert.ok(corr.highPairs.some((p) => p.a === "BTC_USDT" && p.b === "ETH_USDT" && p.corr >= 0.9));
-});
-
-test("chatWithQuantAi & evaluateSignalWithAi call Gemini format, parse actions, and fail open on 429/error", async () => {
-  const cfg: AiProviderConfig = {
-    provider: "gemini",
-    mode: "veto_and_size",
-    model: "gemini-2.5-flash",
-    apiKey: "test-key-1234",
-  };
-
-  let capturedUrl = "";
-  let capturedBody = "";
-  const mockFetch = (async (input: string | URL | Request, init?: RequestInit) => {
-    capturedUrl = String(input);
-    capturedBody = String(init?.body ?? "");
-    return new Response(
-      JSON.stringify({
-        candidates: [
-          {
-            content: {
-              parts: [
-                {
-                  text:
-                    "Consider switching to auto_regime_router.\n\n```actions\n" +
-                    JSON.stringify([
-                      { label: "Usar Auto Regime", kind: "set_strategy", payload: { strategyName: "auto_regime_router" } },
-                    ]) +
-                    "\n```",
-                },
-              ],
-            },
-          },
-        ],
-      }),
-      { status: 200, headers: { "Content-Type": "application/json" } }
-    );
-  }) as typeof fetch;
-
-  const chat = await chatWithQuantAi(cfg, "Qual estratégia devo usar?", [], { equity: 1000 }, "pt", mockFetch);
-  assert.ok(capturedUrl.includes("generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent"));
-  assert.ok(capturedUrl.includes("key=test-key-1234"));
-  const parsedReq = JSON.parse(capturedBody) as { systemInstruction?: { parts?: unknown[] }; contents?: unknown[] };
-  assert.ok(Array.isArray(parsedReq.systemInstruction?.parts));
-  assert.ok(Array.isArray(parsedReq.contents));
-  assert.equal(chat.reply, "Consider switching to auto_regime_router.");
-  assert.equal(chat.suggestedActions.length, 1);
-  assert.equal(chat.suggestedActions[0]!.kind, "set_strategy");
-
-  // evaluateSignalWithAi graceful APPROVE fallback on HTTP 429 and network failure
-  const origFetch = globalThis.fetch;
-  try {
-    globalThis.fetch = (async () => new Response("rate limited", { status: 429 })) as typeof fetch;
-    const v429 = await evaluateSignalWithAi(cfg, {
-      symbol: "BTC_USDT",
-      side: "LONG",
-      strategy: "auto_regime_router",
-      signalPrice: 100,
-      stopLoss: 96,
-      takeProfit: 108,
-      reason: "test",
-    });
-    assert.equal(v429.decision, "APPROVE");
-
-    globalThis.fetch = (async () => {
-      throw new Error("network down");
-    }) as typeof fetch;
-    const vNet = await evaluateSignalWithAi(cfg, {
-      symbol: "BTC_USDT",
-      side: "LONG",
-      strategy: "auto_regime_router",
-      signalPrice: 100,
-      stopLoss: 96,
-      takeProfit: 108,
-      reason: "test",
-    });
-    assert.equal(vNet.decision, "APPROVE");
-  } finally {
-    globalThis.fetch = origFetch;
-  }
 });

@@ -149,49 +149,6 @@ export interface RiskConfig {
   extremeFundingAlertPct?: number;
 }
 
-export type AiProviderType = "gemini" | "openai_compat";
-export type AiCopilotMode = "off" | "analyst" | "veto_and_size" | "autopilot";
-
-export interface AiProviderConfig {
-  provider: AiProviderType;
-  mode: AiCopilotMode;
-  model: string;
-  baseUrl?: string;
-  apiKey: string;
-}
-
-export interface AiPublicConfig {
-  provider: AiProviderType;
-  mode: AiCopilotMode;
-  model: string;
-  baseUrl?: string;
-  hasApiKey: boolean;
-  apiKeyMasked: string;
-}
-
-export interface AiSuggestedAction {
-  id: string;
-  label: string;
-  kind: "set_strategy" | "set_risk" | "open_trade" | "close_position" | "pause" | "resume" | "update_sl_tp";
-  payload: Record<string, unknown>;
-}
-
-export interface AiChatMessage {
-  id: string;
-  role: "user" | "assistant";
-  text: string;
-  timestamp: number;
-  suggestedActions?: AiSuggestedAction[];
-}
-
-export interface AiCopilotVerdict {
-  decision: "APPROVE" | "REDUCE_50" | "VETO";
-  confidence: number;
-  reason: string;
-  provider: string;
-  fallback?: boolean;
-}
-
 export interface TradeAutopsySummary {
   sampleSize: number;
   avgMfeR: number;

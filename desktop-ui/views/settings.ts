@@ -124,14 +124,6 @@ export function renderSettingsHtml(snap: CloudSnapshot): string {
   const extremeFundingPct = config.risk.extremeFundingAlertPct ?? 0.05;
   const levWarn = buildLevWarnHtml(config.risk.maxLeverage);
   const symStratMap = snap.symbolStrategies ?? {};
-  const aiCfg = snap.aiConfig ?? {
-    provider: "gemini",
-    mode: "analyst",
-    model: "gemini-2.5-flash",
-    baseUrl: "",
-    hasApiKey: false,
-    apiKeyMasked: "",
-  };
 
   const contractEntries = Object.entries(snap.contractFees ?? {});
   const liveFeeBadges = contractEntries.length
@@ -281,6 +273,7 @@ export function renderSettingsHtml(snap: CloudSnapshot): string {
                 </div>`;
             }).join("")}
           </div>
+          <div class="text-muted" style="font-size:11px;margin-top:5px;">${esc(t("set.symMatrixHint"))}</div>
         </div>
         <label class="check-row">
           <input id="cfgTradfiFilter" type="checkbox" ${config.risk.tradfiWeekendFilter ? "checked" : ""} />
@@ -352,56 +345,6 @@ export function renderSettingsHtml(snap: CloudSnapshot): string {
         <div style="margin-top:18px;padding-top:14px;border-top:1px solid var(--color-line);" class="btn-row">
           <button class="btn btn-danger" data-action="askResetPaper">${esc(t("set.resetPaper"))}</button>
           <button class="btn" data-action="logout">${esc(t("pop.logout"))}</button>
-        </div>
-      </div>
-
-      <div class="card" style="grid-column:1 / -1;">
-        <div class="card-header">
-          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-            <div class="card-title">${esc(t("set.aiTitle"))}</div>
-            ${
-              aiCfg.hasApiKey
-                ? `<span class="badge badge-ok mono">${esc(t("ai.ready"))} · ${esc(aiCfg.apiKeyMasked)}</span>`
-                : `<span class="badge mono">${esc(aiCfg.mode)}</span>`
-            }
-          </div>
-          <button type="button" class="btn btn-sm" data-open-url="https://aistudio.google.com/apikey">${esc(t("set.aiGetKey"))}</button>
-        </div>
-        <div class="field-row">
-          <div class="field">
-            <label for="cfgAiProvider">${esc(t("set.aiProvider"))}</label>
-            <select id="cfgAiProvider" class="select">
-              <option value="gemini" ${aiCfg.provider === "gemini" ? "selected" : ""}>${esc(t("set.aiProvGemini"))}</option>
-              <option value="openai_compat" ${aiCfg.provider === "openai_compat" ? "selected" : ""}>${esc(t("set.aiProvOpenAi"))}</option>
-            </select>
-          </div>
-          <div class="field">
-            <label for="cfgAiMode">${esc(t("set.aiMode"))}</label>
-            <select id="cfgAiMode" class="select">
-              <option value="off" ${aiCfg.mode === "off" ? "selected" : ""}>${esc(t("set.aiModeOff"))}</option>
-              <option value="analyst" ${aiCfg.mode === "analyst" ? "selected" : ""}>${esc(t("set.aiModeAnalyst"))}</option>
-              <option value="veto_and_size" ${aiCfg.mode === "veto_and_size" ? "selected" : ""}>${esc(t("set.aiModeVeto"))}</option>
-              <option value="autopilot" ${aiCfg.mode === "autopilot" ? "selected" : ""}>${esc(t("set.aiModeAuto"))}</option>
-            </select>
-          </div>
-        </div>
-        <div class="field-row">
-          <div class="field">
-            <label for="cfgAiKey">${esc(t("set.aiKey"))}</label>
-            <input id="cfgAiKey" type="password" class="input mono" placeholder="${esc(t("set.aiKeyPh"))}" autocomplete="off" />
-          </div>
-          <div class="field">
-            <label for="cfgAiModel">${esc(t("set.aiModel"))}</label>
-            <input id="cfgAiModel" class="input mono" value="${esc(aiCfg.model || "gemini-2.5-flash")}" />
-          </div>
-        </div>
-        <div class="field">
-          <label for="cfgAiBaseUrl">${esc(t("set.aiBaseUrl"))}</label>
-          <input id="cfgAiBaseUrl" class="input mono" placeholder="https://api.openai.com/v1" value="${esc(aiCfg.baseUrl || "")}" />
-        </div>
-        <div class="btn-row" style="margin-top:10px;">
-          <button type="button" class="btn btn-primary" data-action="saveAiConfig">${esc(t("set.aiSave"))}</button>
-          ${aiCfg.hasApiKey ? `<button type="button" class="btn btn-danger" data-action="clearAiKey">${esc(t("set.aiClearKey"))}</button>` : ""}
         </div>
       </div>
 

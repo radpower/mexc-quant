@@ -7,12 +7,6 @@ import { computeTradeAutopsy } from "../engine/autopsy.ts";
 import { computeCorrelationMatrix } from "../engine/correlation.ts";
 import { runMonteCarloSimulation, runWalkForwardSplit } from "../engine/monteCarlo.ts";
 import { calculateUnrealizedPnl, computeLiquidationPrice } from "../engine/riskManager.ts";
-import {
-  chatWithQuantAi,
-  DEFAULT_AI_CONFIG,
-  evaluateSignalWithAi,
-  maskAiConfig,
-} from "../ai/geminiAssistant.ts";
 import { checkMexcFuturesReadiness } from "../exchange/mexcLive.ts";
 import {
   fetchLiveTicker,
@@ -21,6 +15,7 @@ import {
   getClosedCandles,
   type LiveTicker,
 } from "../exchange/mexcPublic.ts";
+import { MexcWsTickerStream } from "../exchange/mexcWs.ts";
 import { getPersonalizedNews } from "../news/newsService.ts";
 import {
   CloudApiServer,
@@ -46,10 +41,6 @@ import {
   type TelegramView,
 } from "../telegram/bot.ts";
 import type {
-  AiChatMessage,
-  AiCopilotMode,
-  AiProviderConfig,
-  AiProviderType,
   BotConfig,
   Candle,
   DeskReport,
@@ -93,7 +84,6 @@ import {
   buildTradeMenuView,
   fmtMoney,
   fmtPrice,
-  formatAiVetoAlert,
   formatBreakevenAlert,
   formatCloseAlert,
   formatExtremeFundingAlert,
@@ -115,7 +105,6 @@ export interface UserProfileSpec {
   symbols: string[];
   strategyName: string;
   symbolStrategies?: Record<string, string>;
-  aiConfig?: AiProviderConfig;
   risk: RiskConfig;
 }
 
@@ -152,11 +141,24 @@ interface ActiveProfileRuntime {
   breakevenNotified: Set<string>;
   logs: ProfileLogEntry[];
   telegramMessages: TelegramChatRecord[];
-  aiChatHistory: AiChatMessage[];
   lastExtremeFundingAlertAt: Map<string, number>;
 }
 
 const ALLOWED_SYMBOL_SET = new Set<string>(ALLOWED_SYMBOLS);
+
+export const ALLOWED_CANDLE_TIMEFRAMES = [
+  "Min1",
+  "Min5",
+  "Min15",
+  "Min30",
+  "Min60",
+  "Hour4",
+  "Day1",
+] as const;
+
+export function resolveCandleTimeframe(timeframe: string): string {
+  return (ALLOWED_CANDLE_TIMEFRAMES as readonly string[]).includes(timeframe) ? timeframe : "Min60";
+}
 
 /**
  * Runs multiple completely isolated trading profiles (separate SQLite DBs,
@@ -189,6 +191,9 @@ export class MultiProfileRunner {
   private readonly deskCache = new Map<string, { at: number; report: DeskReport }>();
   private latestMacroEvents: MacroEvent[] = buildDeterministicMacroSchedule();
   private releaseWatcher: ReleaseWatcher | null = null;
+  private wsStream: MexcWsTickerStream | null = null;
+  private fastRiskTimer: NodeJS.Timeout | null = null;
+  private fastRiskBusy = false;
   private readonly cloudApiPort: number;
   private readonly cloudPublicUrl: string;
   private cloudApi: CloudApiServer | null = null;
@@ -383,7 +388,6 @@ export class MultiProfileRunner {
       breakevenNotified: new Set<string>(),
       logs: seededLogs.slice(0, 100),
       telegramMessages: [],
-      aiChatHistory: [],
       lastExtremeFundingAlertAt: new Map<string, number>(),
     };
     if (spec.chatId) this.profilesByChat.set(spec.chatId, runtime);
@@ -695,8 +699,7 @@ export class MultiProfileRunner {
       regimes: Object.fromEntries(this.latestRegimes),
       lawsStatus: this.lawsStatus.get(rt.spec.id) ?? null,
       symbolStrategies: rt.spec.symbolStrategies ?? {},
-      aiConfig: maskAiConfig(rt.spec.aiConfig ?? DEFAULT_AI_CONFIG),
-      aiChatHistory: rt.aiChatHistory.slice(-24),
+      realtimeWs: Boolean(this.wsStream?.isConnected()),
       autopsy: computeTradeAutopsy(allClosed),
       macroStatus: evaluateMacroBlackout(
         this.latestMacroEvents,
@@ -961,10 +964,6 @@ export class MultiProfileRunner {
         updateSlTpForProfile: (id, symbol, patch) => this.updateSlTpForProfile(id, symbol, patch),
         runLivePreflightForProfile: (id, params) =>
           this.runLivePreflightForProfile(id, params),
-        aiChatForProfile: (id, message, lang) => this.aiChatForProfile(id, message, lang),
-        aiReviewForProfile: (id, lang) => this.aiReviewForProfile(id, lang),
-        aiClearForProfile: (id) => this.aiClearForProfile(id),
-        aiConfigForProfile: (id, patch) => this.aiConfigForProfile(id, patch),
         monteCarloForProfile: (id, params) => this.monteCarloForProfile(id, params),
         getCorrelationForProfile: (id) => this.getCorrelationForProfile(id),
         autoOptimizeSymbolsForProfile: (id, params) =>
@@ -1217,159 +1216,6 @@ export class MultiProfileRunner {
       rt.spec.risk.macroBlackoutMinutes ?? 30
     );
     return { ok: true, ...status };
-  }
-
-  private buildAiTradingContext(rt: ActiveProfileRuntime): Record<string, unknown> {
-    const stats = rt.broker.getStats();
-    const closed = rt.broker.storage.getClosedTrades();
-    return {
-      profileName: rt.spec.name,
-      strategyName: rt.spec.strategyName,
-      symbolStrategies: rt.spec.symbolStrategies ?? {},
-      symbols: rt.spec.symbols,
-      risk: rt.spec.risk,
-      stats: {
-        equity: stats.equity,
-        cash: stats.cash,
-        drawdownPct: stats.drawdownPct,
-        closedCount: stats.closedCount,
-        winRatePct: stats.winRatePct,
-        profitFactor: stats.profitFactor,
-        netReturnPct: stats.netReturnPct,
-        paused: stats.paused,
-        killSwitch: stats.killSwitch,
-      },
-      openPositions: stats.openPositions.map((p) => ({
-        symbol: p.symbol,
-        side: p.side,
-        strategy: p.strategy,
-        entryPrice: p.entryPrice,
-        markPrice: rt.broker.getLatestPrice(p.symbol) ?? p.entryPrice,
-        stopLoss: p.stopLoss,
-        takeProfit: p.takeProfit,
-        t1Hit: p.t1Hit,
-        leverage: p.leverage,
-        mfeR: p.mfeR ?? 0,
-        maeR: p.maeR ?? 0,
-      })),
-      recentClosedTrades: closed.slice(-15).map((t) => ({
-        symbol: t.symbol,
-        side: t.side,
-        strategy: t.strategy,
-        exitReason: t.exitReason,
-        netPnlUsdt: t.netPnlUsdt,
-        rMultiple: t.rMultiple,
-        mfeR: t.mfeR ?? 0,
-        maeR: t.maeR ?? 0,
-      })),
-      autopsy: computeTradeAutopsy(closed),
-      regimes: Object.fromEntries(this.latestRegimes),
-      macroStatus: evaluateMacroBlackout(
-        this.latestMacroEvents,
-        Date.now(),
-        rt.spec.risk.macroBlackoutMinutes ?? 30
-      ),
-    };
-  }
-
-  private async aiChatForProfile(
-    profileId: string,
-    message: string,
-    lang = "en"
-  ): Promise<Record<string, unknown>> {
-    const rt = this.getProfileById(profileId);
-    const cfg = rt.spec.aiConfig ?? DEFAULT_AI_CONFIG;
-    const userMsg: AiChatMessage = {
-      id: `u-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-      role: "user",
-      text: message,
-      timestamp: Date.now(),
-    };
-    const res = await chatWithQuantAi(
-      cfg,
-      message,
-      rt.aiChatHistory,
-      this.buildAiTradingContext(rt),
-      lang
-    );
-    const assistantMsg: AiChatMessage = {
-      id: `a-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-      role: "assistant",
-      text: res.reply,
-      timestamp: Date.now(),
-      suggestedActions: res.suggestedActions,
-    };
-    rt.aiChatHistory.push(userMsg, assistantMsg);
-    if (rt.aiChatHistory.length > 24) {
-      rt.aiChatHistory.splice(0, rt.aiChatHistory.length - 24);
-    }
-    return {
-      ok: true,
-      reply: res.reply,
-      suggestedActions: res.suggestedActions,
-      history: rt.aiChatHistory,
-      aiChatHistory: rt.aiChatHistory,
-    };
-  }
-
-  private async aiReviewForProfile(
-    profileId: string,
-    lang = "en"
-  ): Promise<Record<string, unknown>> {
-    const isPt = lang.toLowerCase().startsWith("pt");
-    const prompt = isPt
-      ? "Faz uma autópsia quantitativa completa à minha conta, posições abertas, MFE/MAE, taxas e regime atual. Dá 3 recomendações acionáveis."
-      : "Run a complete quantitative autopsy of my account, open positions, MFE/MAE capture, fees, and current market regimes. Give 3 actionable recommendations.";
-    return this.aiChatForProfile(profileId, prompt, lang);
-  }
-
-  private aiClearForProfile(profileId: string): Record<string, unknown> {
-    const rt = this.getProfileById(profileId);
-    rt.aiChatHistory = [];
-    return { ok: true, history: [], aiChatHistory: [] };
-  }
-
-  private aiConfigForProfile(
-    profileId: string,
-    patch: Record<string, unknown>
-  ): Record<string, unknown> {
-    const rt = this.getProfileById(profileId);
-    const prev = rt.spec.aiConfig ?? { ...DEFAULT_AI_CONFIG };
-    const provider: AiProviderType =
-      patch.provider === "openai_compat" || patch.provider === "gemini"
-        ? patch.provider
-        : prev.provider;
-    const mode: AiCopilotMode =
-      patch.mode === "off" ||
-      patch.mode === "analyst" ||
-      patch.mode === "veto_and_size" ||
-      patch.mode === "autopilot"
-        ? patch.mode
-        : prev.mode;
-    const model =
-      typeof patch.model === "string" && patch.model.trim()
-        ? patch.model.trim().slice(0, 80)
-        : prev.model;
-    const baseUrl =
-      typeof patch.baseUrl === "string" ? patch.baseUrl.trim().slice(0, 200) : prev.baseUrl ?? "";
-    let apiKey = prev.apiKey;
-    if (patch.clearKey === true || patch.clearApiKey === true) {
-      apiKey = "";
-    } else if (typeof patch.apiKey === "string") {
-      const trimmed = patch.apiKey.trim();
-      if (trimmed === "__CLEAR__") apiKey = "";
-      else if (trimmed.length > 0) apiKey = trimmed.slice(0, 300);
-    }
-
-    rt.spec.aiConfig = { provider, mode, model, baseUrl, apiKey };
-    this.persistProfiles();
-    this.logFor(rt, "info", `IA Co-Pilot configurado (${provider} · ${mode}).`);
-    const snapshot = this.getSnapshotForProfile(profileId);
-    return {
-      ok: true,
-      aiConfig: maskAiConfig(rt.spec.aiConfig),
-      snapshot,
-    };
   }
 
   private async monteCarloForProfile(
@@ -1719,8 +1565,7 @@ export class MultiProfileRunner {
   ): Promise<Record<string, unknown>> {
     const rt = this.getProfileById(profileId);
     if (!ALLOWED_SYMBOL_SET.has(symbol)) throw new Error(`Símbolo não suportado: ${symbol}`);
-    const allowedTf = ["Min5", "Min15", "Min30", "Min60", "Hour4", "Day1"];
-    const tf = allowedTf.includes(timeframe) ? timeframe : "Min60";
+    const tf = resolveCandleTimeframe(timeframe);
     const key = `${symbol}|${tf}|${limit}`;
     const cached = this.candleCache.get(key);
     let candles: Candle[];
@@ -2031,6 +1876,106 @@ export class MultiProfileRunner {
     }
   }
 
+  private async handleRiskEvalResults(
+    rt: ActiveProfileRuntime,
+    riskRes: ReturnType<PaperBroker["evaluateOpenPositionsAndRisk"]>
+  ): Promise<void> {
+    for (const ev of riskRes.partialEvents) {
+      this.logFor(rt, "ok", `T1 parcial ${ev.symbol} ${ev.side} @ ${fmtPrice(ev.price)}`, {
+        kind: "protect",
+        symbol: ev.symbol,
+        side: ev.side,
+        price: ev.price,
+        pnl: ev.realizedPnlUsdt,
+        detail: `50% fechado · SL → breakeven ${fmtPrice(ev.newStopLoss)}`,
+      });
+      await this.notifyProfile(
+        rt,
+        `🎯 <b>T1 atingido · ${escapeHtml(ev.symbol)} ${ev.side}</b>\n50% fechado @ ${fmtPrice(ev.price)} (${ev.realizedPnlUsdt >= 0 ? "+" : ""}${ev.realizedPnlUsdt.toFixed(2)} USDT)\nStop movido para breakeven ${fmtPrice(ev.newStopLoss)}.`
+      );
+    }
+    for (const closed of riskRes.closedTrades) {
+      rt.breakevenNotified.delete(closed.id);
+      const alert = formatCloseAlert(closed, rt.broker.getEquity(), rt.spec.name);
+      this.logFor(
+        rt,
+        closed.netPnlUsdt >= 0 ? "ok" : "warn",
+        `Fecho automático ${closed.symbol} ${closed.side} @ ${fmtPrice(closed.exitPrice)}`,
+        {
+          kind: "close",
+          symbol: closed.symbol,
+          side: closed.side,
+          price: closed.exitPrice,
+          pnl: closed.netPnlUsdt,
+          detail: `${closed.exitReason} · Entrada ${fmtPrice(closed.entryPrice)}`,
+        }
+      );
+      await this.notifyProfile(rt, alert.text, alert.keyboard);
+    }
+
+    for (const pos of rt.broker.storage.getOpenPositions()) {
+      if (rt.breakevenNotified.has(pos.id)) continue;
+      const locked =
+        (pos.side === "LONG" && pos.stopLoss > pos.entryPrice * 1.001) ||
+        (pos.side === "SHORT" && pos.stopLoss < pos.entryPrice * 0.999);
+      if (locked) {
+        rt.breakevenNotified.add(pos.id);
+        this.logFor(rt, "ok", `Lucro protegido em ${pos.symbol} (SL ${fmtPrice(pos.stopLoss)}).`, {
+          kind: "protect",
+          symbol: pos.symbol,
+          side: pos.side,
+          price: pos.stopLoss,
+          detail: `Breakeven / Trailing Stop ativado · Entrada ${fmtPrice(pos.entryPrice)}`,
+        });
+        const beAlert = formatBreakevenAlert(pos);
+        await this.notifyProfile(rt, beAlert.text, beAlert.keyboard);
+      }
+    }
+
+    if (riskRes.killSwitchJustTriggered) {
+      this.logFor(rt, "error", `KILL-SWITCH ativado (-${rt.spec.risk.maxDrawdownKillPct}%).`, {
+        kind: "risk",
+        detail: "Limite máximo de drawdown atingido — todas as entradas bloqueadas",
+      });
+      await this.notifyProfile(
+        rt,
+        `🚨 <b>Kill-Switch Ativado (-${rt.spec.risk.maxDrawdownKillPct}%)</b>\n\nTodas as posições do perfil ${escapeHtml(
+          rt.spec.name
+        )} foram fechadas e o bot foi pausado.`,
+        buildMainKeyboard(this.viewContextFor(rt))
+      );
+    }
+  }
+
+  private async evalFastRealtimeTick(): Promise<void> {
+    if (
+      !this.running ||
+      this.fastRiskBusy ||
+      this.cycleInFlight !== null ||
+      !this.wsStream?.isConnected()
+    ) {
+      return;
+    }
+    this.fastRiskBusy = true;
+    try {
+      for (const rt of this.profilesById.values()) {
+        try {
+          if (rt.broker.storage.getPriceAlerts().length > 0) {
+            await this.evaluatePriceAlertsForProfile(rt);
+          }
+          if (rt.broker.storage.getOpenPositions().length > 0) {
+            const riskRes = rt.broker.evaluateOpenPositionsAndRisk();
+            await this.handleRiskEvalResults(rt, riskRes);
+          }
+        } catch (err) {
+          console.error(`[FAST-RISK] ${rt.spec.id}:`, err);
+        }
+      }
+    } finally {
+      this.fastRiskBusy = false;
+    }
+  }
+
   async runSingleCycle(): Promise<void> {
     if (this.cycleInFlight) {
       await this.cycleInFlight;
@@ -2125,7 +2070,9 @@ export class MultiProfileRunner {
     await Promise.allSettled(
       Array.from(allSymbols).map(async (sym) => {
         try {
-          const ticker = await fetchLiveTicker(sym);
+          const wsTick = this.wsStream?.isConnected() ? this.wsStream.getTicker(sym) : undefined;
+          const ticker =
+            wsTick && Date.now() - wsTick.timestamp < 15_000 ? wsTick : await fetchLiveTicker(sym);
           this.latestTickers.set(sym, ticker);
           for (const rt of this.profilesById.values()) {
             if (rt.spec.symbols.includes(sym)) rt.broker.updateTicker(ticker);
@@ -2206,71 +2153,7 @@ export class MultiProfileRunner {
       try {
         await this.evaluatePriceAlertsForProfile(rt);
         const riskRes = rt.broker.evaluateOpenPositionsAndRisk();
-        for (const ev of riskRes.partialEvents) {
-          this.logFor(rt, "ok", `T1 parcial ${ev.symbol} ${ev.side} @ ${fmtPrice(ev.price)}`, {
-            kind: "protect",
-            symbol: ev.symbol,
-            side: ev.side,
-            price: ev.price,
-            pnl: ev.realizedPnlUsdt,
-            detail: `50% fechado · SL → breakeven ${fmtPrice(ev.newStopLoss)}`,
-          });
-          await this.notifyProfile(
-            rt,
-            `🎯 <b>T1 atingido · ${escapeHtml(ev.symbol)} ${ev.side}</b>\n50% fechado @ ${fmtPrice(ev.price)} (${ev.realizedPnlUsdt >= 0 ? "+" : ""}${ev.realizedPnlUsdt.toFixed(2)} USDT)\nStop movido para breakeven ${fmtPrice(ev.newStopLoss)}.`
-          );
-        }
-        for (const closed of riskRes.closedTrades) {
-          rt.breakevenNotified.delete(closed.id);
-          const alert = formatCloseAlert(closed, rt.broker.getEquity(), rt.spec.name);
-          this.logFor(
-            rt,
-            closed.netPnlUsdt >= 0 ? "ok" : "warn",
-            `Fecho automático ${closed.symbol} ${closed.side} @ ${fmtPrice(closed.exitPrice)}`,
-            {
-              kind: "close",
-              symbol: closed.symbol,
-              side: closed.side,
-              price: closed.exitPrice,
-              pnl: closed.netPnlUsdt,
-              detail: `${closed.exitReason} · Entrada ${fmtPrice(closed.entryPrice)}`,
-            }
-          );
-          await this.notifyProfile(rt, alert.text, alert.keyboard);
-        }
-
-        for (const pos of rt.broker.storage.getOpenPositions()) {
-          if (rt.breakevenNotified.has(pos.id)) continue;
-          const locked =
-            (pos.side === "LONG" && pos.stopLoss > pos.entryPrice * 1.001) ||
-            (pos.side === "SHORT" && pos.stopLoss < pos.entryPrice * 0.999);
-          if (locked) {
-            rt.breakevenNotified.add(pos.id);
-            this.logFor(rt, "ok", `Lucro protegido em ${pos.symbol} (SL ${fmtPrice(pos.stopLoss)}).`, {
-              kind: "protect",
-              symbol: pos.symbol,
-              side: pos.side,
-              price: pos.stopLoss,
-              detail: `Breakeven / Trailing Stop ativado · Entrada ${fmtPrice(pos.entryPrice)}`,
-            });
-            const beAlert = formatBreakevenAlert(pos);
-            await this.notifyProfile(rt, beAlert.text, beAlert.keyboard);
-          }
-        }
-
-        if (riskRes.killSwitchJustTriggered) {
-          this.logFor(rt, "error", `KILL-SWITCH ativado (-${rt.spec.risk.maxDrawdownKillPct}%).`, {
-            kind: "risk",
-            detail: "Limite máximo de drawdown atingido — todas as entradas bloqueadas",
-          });
-          await this.notifyProfile(
-            rt,
-            `🚨 <b>Kill-Switch Ativado (-${rt.spec.risk.maxDrawdownKillPct}%)</b>\n\nTodas as posições do perfil ${escapeHtml(
-              rt.spec.name
-            )} foram fechadas e o bot foi pausado.`,
-            buildMainKeyboard(this.viewContextFor(rt))
-          );
-        }
+        await this.handleRiskEvalResults(rt, riskRes);
 
         if (skipKlines) continue;
 
@@ -2381,41 +2264,7 @@ export class MultiProfileRunner {
             this.logFor(rt, "info", `Sinal ${sym} bloqueado (leis): ${laws.reasons.join(" ")}`);
             continue;
           }
-          let sizeMult = laws.sizeMultiplier;
-          const aiCfg = rt.spec.aiConfig;
-          if (aiCfg?.apiKey?.trim() && (aiCfg.mode === "veto_and_size" || aiCfg.mode === "autopilot")) {
-            const regimeInfo = this.latestRegimes.get(sym);
-            const statsNow = rt.broker.getStats();
-            const verdict = await evaluateSignalWithAi(aiCfg, {
-              symbol: sym,
-              side: latestSig.side,
-              strategy: strat.name,
-              signalPrice: latestSig.signalPrice,
-              stopLoss: latestSig.stopLoss,
-              takeProfit: latestSig.takeProfit,
-              reason: latestSig.reason,
-              regime: regimeInfo?.regime,
-              adx: regimeInfo?.adx,
-              fundingRate: ticker.fundingRate,
-              macroInBlackout: macroStatus.inBlackout,
-              equity: statsNow.equity,
-              drawdownPct: statsNow.drawdownPct,
-            });
-            if (verdict.decision === "VETO") {
-              this.logFor(rt, "warn", `Sinal ${sym} vetado pela IA (${verdict.provider}): ${verdict.reason}`, {
-                kind: "risk",
-                symbol: sym,
-                side: latestSig.side,
-              });
-              const vetoView = formatAiVetoAlert(sym, latestSig.side, verdict, rt.spec.name);
-              await this.notifyProfile(rt, vetoView.text, vetoView.keyboard);
-              continue;
-            }
-            if (verdict.decision === "REDUCE_50") {
-              sizeMult *= 0.5;
-              this.logFor(rt, "info", `IA reduziu tamanho ${sym} em 50%: ${verdict.reason}`);
-            }
-          }
+          const sizeMult = laws.sizeMultiplier;
           const res = rt.broker.openFromSignal(latestSig, ticker, sizeMult);
           if (res.opened && res.position) {
             const alert = formatOpenAlert(res.position, rt.spec.name);
@@ -2603,23 +2452,6 @@ export class MultiProfileRunner {
       },
       onRisk: (chatId) => buildRiskMenuView(this.viewContextFor(this.getProfile(chatId))),
       onTradeMenu: (chatId) => buildTradeMenuView(this.viewContextFor(this.getProfile(chatId))),
-      onAiChat: async (chatId, prompt) => {
-        const rt = this.getProfile(chatId);
-        const isReview = prompt === "__AUTO_REVIEW__";
-        const res = isReview
-          ? await this.aiReviewForProfile(rt.spec.id, "pt")
-          : await this.aiChatForProfile(rt.spec.id, prompt, "pt");
-        const reply = String(res.reply || "");
-        return {
-          text: `<b>🤖 IA Quant Analista · ${escapeHtml(rt.spec.name)}</b>\n\n${escapeHtml(reply.slice(0, 3500))}`,
-          keyboard: [
-            [
-              { text: "🧠 Nova Autópsia IA", callback_data: "ai_review" },
-              { text: "⬅️ Menu", callback_data: "status" },
-            ],
-          ],
-        };
-      },
       onExport: (chatId) => {
         const rt = this.getProfile(chatId);
         const filePath = rt.broker.storage.exportTradesCsv(`reports/${rt.spec.id}_trades.csv`);
@@ -2690,6 +2522,25 @@ export class MultiProfileRunner {
     };
     process.on("SIGINT", stop);
     process.on("SIGTERM", stop);
+
+    if (!this.wsStream) {
+      this.wsStream = new MexcWsTickerStream([...ALLOWED_SYMBOLS], {
+        onTick: (ticker) => {
+          this.latestTickers.set(ticker.symbol, ticker);
+          for (const rt of this.profilesById.values()) {
+            if (rt.spec.symbols.includes(ticker.symbol)) rt.broker.updateTicker(ticker);
+          }
+        },
+        log: (msg) => console.log(msg),
+      });
+      this.wsStream.start();
+    }
+    if (!this.fastRiskTimer) {
+      this.fastRiskTimer = setInterval(() => {
+        void this.evalFastRealtimeTick();
+      }, 2000);
+      this.fastRiskTimer.unref();
+    }
 
     while (this.running) {
       try {
@@ -3002,6 +2853,12 @@ export class MultiProfileRunner {
 
   shutdown(): void {
     this.running = false;
+    if (this.fastRiskTimer) {
+      clearInterval(this.fastRiskTimer);
+      this.fastRiskTimer = null;
+    }
+    this.wsStream?.stop();
+    this.wsStream = null;
     this.releaseWatcher?.stop();
     this.releaseWatcher = null;
     this.cloudApi?.stop();

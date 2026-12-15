@@ -646,134 +646,6 @@ async fn bot_get_macro(
 }
 
 #[tauri::command]
-async fn bot_ai_chat(
-    shared: State<'_, SharedState>,
-    message: String,
-    lang: Option<String>,
-) -> Result<Value, String> {
-    let (server_url, token) = {
-        let rt = shared.runtime.lock().await;
-        let t = rt
-            .active_token
-            .clone()
-            .ok_or_else(|| "Session not authenticated.".to_string())?;
-        (rt.session.server_url.clone(), t)
-    };
-    shared
-        .cloud
-        .post_action(
-            &server_url,
-            &token,
-            "/api/v1/ai/chat",
-            Some(serde_json::json!({
-                "message": message,
-                "lang": lang,
-            })),
-        )
-        .await
-        .map_err(|e| match e {
-            CloudRequestError::Unauthorized(m) | CloudRequestError::Domain(m) | CloudRequestError::Other(m) => m,
-        })
-}
-
-#[tauri::command]
-async fn bot_ai_review(
-    shared: State<'_, SharedState>,
-    lang: Option<String>,
-) -> Result<Value, String> {
-    let (server_url, token) = {
-        let rt = shared.runtime.lock().await;
-        let t = rt
-            .active_token
-            .clone()
-            .ok_or_else(|| "Session not authenticated.".to_string())?;
-        (rt.session.server_url.clone(), t)
-    };
-    shared
-        .cloud
-        .post_action(
-            &server_url,
-            &token,
-            "/api/v1/ai/review",
-            Some(serde_json::json!({
-                "lang": lang,
-            })),
-        )
-        .await
-        .map_err(|e| match e {
-            CloudRequestError::Unauthorized(m) | CloudRequestError::Domain(m) | CloudRequestError::Other(m) => m,
-        })
-}
-
-#[tauri::command]
-async fn bot_ai_clear(shared: State<'_, SharedState>) -> Result<Value, String> {
-    let (server_url, token) = {
-        let rt = shared.runtime.lock().await;
-        let t = rt
-            .active_token
-            .clone()
-            .ok_or_else(|| "Session not authenticated.".to_string())?;
-        (rt.session.server_url.clone(), t)
-    };
-    shared
-        .cloud
-        .post_action(
-            &server_url,
-            &token,
-            "/api/v1/ai/clear",
-            Some(serde_json::json!({})),
-        )
-        .await
-        .map_err(|e| match e {
-            CloudRequestError::Unauthorized(m) | CloudRequestError::Domain(m) | CloudRequestError::Other(m) => m,
-        })
-}
-
-#[tauri::command]
-async fn bot_ai_config(
-    app: AppHandle,
-    shared: State<'_, SharedState>,
-    payload: Value,
-) -> Result<Value, String> {
-    let (server_url, token) = {
-        let rt = shared.runtime.lock().await;
-        let t = rt
-            .active_token
-            .clone()
-            .ok_or_else(|| "Session not authenticated.".to_string())?;
-        (rt.session.server_url.clone(), t)
-    };
-    let resp = shared
-        .cloud
-        .post_action(&server_url, &token, "/api/v1/ai/config", Some(payload))
-        .await
-        .map_err(|e| match e {
-            CloudRequestError::Unauthorized(m) | CloudRequestError::Domain(m) | CloudRequestError::Other(m) => m,
-        })?;
-    let snap_opt = resp
-        .get("snapshot")
-        .filter(|v| v.is_object())
-        .cloned()
-        .or_else(|| {
-            if resp.get("profile").is_some() || resp.get("equity").is_some() {
-                Some(resp.clone())
-            } else {
-                None
-            }
-        });
-    if let Some(snap) = snap_opt {
-        {
-            let mut rt = shared.runtime.lock().await;
-            rt.last_snapshot = Some(snap);
-            rt.cloud_connected = true;
-            rt.cloud_error.clear();
-        }
-        emit_snapshot_state(&app, &shared.runtime).await;
-    }
-    Ok(resp)
-}
-
-#[tauri::command]
 async fn bot_monte_carlo(
     shared: State<'_, SharedState>,
     payload: Option<Value>,
@@ -997,11 +869,11 @@ pub fn run() {
                     .build(app);
             }
 
-            // Background Cloud snapshot poller (every 8s when authenticated)
+            // Background Cloud snapshot poller (every 3s when authenticated)
             let app_for_poll = app.handle().clone();
             tauri::async_runtime::spawn(async move {
                 loop {
-                    tokio::time::sleep(std::time::Duration::from_secs(8)).await;
+                    tokio::time::sleep(std::time::Duration::from_secs(3)).await;
                     let (server_url, token_opt) = {
                         let rt = poll_runtime.lock().await;
                         (rt.session.server_url.clone(), rt.active_token.clone())
@@ -1075,10 +947,6 @@ pub fn run() {
             bot_get_news,
             bot_get_desk,
             bot_get_macro,
-            bot_ai_chat,
-            bot_ai_review,
-            bot_ai_clear,
-            bot_ai_config,
             bot_monte_carlo,
             bot_get_correlation,
             bot_auto_optimize_symbols,

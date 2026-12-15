@@ -410,22 +410,6 @@ const ENTRIES: GlossaryEntry[] = [
     },
   },
   {
-    id: "gemini-ai-copilot",
-    cat: "indicators",
-    en: {
-      term: "Gemini AI Co-Pilot",
-      tag: "AI Risk & Chat",
-      summary:
-        "Connects Google Gemini Free Tier (or OpenAI-compatible endpoints) for portfolio Q&A, MFE/MAE deep autopsy, 1-click suggested actions, and optional Veto/Size Guard pre-trade checks.",
-    },
-    pt: {
-      term: "Gemini AI Co-Pilot",
-      tag: "IA de Risco & Chat",
-      summary:
-        "Integra a API gratuita do Google Gemini (ou endpoints OpenAI) para chat sobre o portfólio, autópsia MFE/MAE, ações sugeridas em 1 clique e filtro opcional de veto pré-entrada.",
-    },
-  },
-  {
     id: "sizing-modes",
     cat: "risk",
     en: {

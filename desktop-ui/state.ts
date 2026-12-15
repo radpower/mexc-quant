@@ -3,9 +3,6 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { t, type I18nKey } from "./i18n.ts";
 import type {
-  AiChatMessage,
-  AiPublicConfig,
-  AiSuggestedAction,
   AutoOptimizeResponse,
   BacktestResponse,
   CorrelationMatrixResult,
@@ -50,6 +47,14 @@ function loadInitialTheme(): ThemeId {
   return "obsidian";
 }
 
+const VALID_TV_INTERVALS = new Set(["1", "5", "15", "60", "240", "D"]);
+
+function loadInitialTvInterval(): string {
+  const saved = localStorage.getItem("mexc-quant-tv-interval");
+  if (saved && VALID_TV_INTERVALS.has(saved)) return saved;
+  return "60";
+}
+
 export const state = {
   splashDone: false,
   mountedShell: "none" as "none" | "auth" | "app",
@@ -82,7 +87,7 @@ export const state = {
   lastPrices: new Map<string, number>(),
   feedFilter: "all" as "all" | "trades" | "system",
   tvSymbol: "BTC_USDT",
-  tvInterval: "60",
+  tvInterval: loadInitialTvInterval(),
   tvFullscreen: false,
   tvChartMode: "tv" as "tv" | "bot",
   botChartData: null as unknown | null,
@@ -90,7 +95,7 @@ export const state = {
   botChartError: "",
   dashSubTab: "overview" as "overview" | "positions",
   termSubTab: "chart" as "chart" | "desk",
-  researchSubTab: "news" as "news" | "simulator" | "ai" | "glossary",
+  researchSubTab: "news" as "news" | "simulator" | "glossary",
   newsLoading: false,
   newsError: "",
   newsData: null as NewsResponse | null,
@@ -116,9 +121,6 @@ export const state = {
   deskError: null as string | null,
   glossaryQuery: "",
   glossaryCat: "all" as "all" | "basics" | "risk" | "indicators" | "metrics" | "strategies",
-  aiLoading: false,
-  aiError: "",
-  aiDraftMessages: null as AiChatMessage[] | null,
   mcLoading: false,
   mcError: "",
   mcResult: null as MonteCarloResponse | null,
@@ -161,9 +163,6 @@ export function resetSessionState(): void {
   state.deskUpdatedAt = 0;
   state.deskLoading = false;
   state.deskError = null;
-  state.aiLoading = false;
-  state.aiError = "";
-  state.aiDraftMessages = null;
   state.mcLoading = false;
   state.mcError = "";
   state.mcResult = null;
@@ -215,24 +214,6 @@ export const backend = {
     invoke<MacroStatus & { ok?: boolean }>("bot_get_macro", { refresh }),
   compareStrategies: (days: 30 | 90) =>
     invoke<StrategyCompareResponse>("bot_compare_strategies", { days }),
-  aiChat: (message: string, lang?: string) =>
-    invoke<{
-      ok: boolean;
-      reply: string;
-      suggestedActions?: AiSuggestedAction[];
-      history: AiChatMessage[];
-    }>("bot_ai_chat", { message, lang }),
-  aiReview: (lang?: string) =>
-    invoke<{
-      ok: boolean;
-      reply: string;
-      suggestedActions?: AiSuggestedAction[];
-      history: AiChatMessage[];
-    }>("bot_ai_review", { lang }),
-  aiClear: () =>
-    invoke<{ ok: boolean; history: AiChatMessage[] }>("bot_ai_clear"),
-  aiConfig: (payload: Record<string, unknown>) =>
-    invoke<{ ok: boolean; aiConfig: AiPublicConfig }>("bot_ai_config", { payload }),
   runMonteCarlo: (payload?: Record<string, unknown>) =>
     invoke<MonteCarloResponse>("bot_monte_carlo", { payload }),
   getCorrelation: () =>

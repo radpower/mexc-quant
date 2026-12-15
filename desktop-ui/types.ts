@@ -176,43 +176,8 @@ export interface CloudSnapshot {
   } | null;
   macroStatus?: MacroStatus | null;
   symbolStrategies?: Record<string, string>;
-  aiConfig?: AiPublicConfig;
-  aiChatHistory?: AiChatMessage[];
+  realtimeWs?: boolean;
   autopsy?: TradeAutopsySummary;
-}
-
-export type AiProviderType = "gemini" | "openai_compat";
-export type AiCopilotMode = "off" | "analyst" | "veto_and_size" | "autopilot";
-
-export interface AiPublicConfig {
-  provider: AiProviderType;
-  mode: AiCopilotMode;
-  model: string;
-  baseUrl?: string;
-  hasApiKey: boolean;
-  apiKeyMasked: string;
-}
-
-export interface AiSuggestedAction {
-  id: string;
-  label: string;
-  kind:
-    | "set_strategy"
-    | "set_risk"
-    | "open_trade"
-    | "close_position"
-    | "pause"
-    | "resume"
-    | "update_sl_tp";
-  payload: Record<string, unknown>;
-}
-
-export interface AiChatMessage {
-  id: string;
-  role: "user" | "assistant";
-  text: string;
-  timestamp: number;
-  suggestedActions?: AiSuggestedAction[];
 }
 
 export interface TradeAutopsySummary {

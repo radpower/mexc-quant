@@ -103,7 +103,6 @@ export function buildMainKeyboard(
     [
       { text: "🛡️ Risco", callback_data: "risk" },
       { text: "⚡ Trade", callback_data: "trade_menu" },
-      { text: "🤖 AI Analista", callback_data: "ai_review" },
     ],
     [
       { text: "📜 Histórico", callback_data: "history" },
@@ -716,34 +715,6 @@ export function formatExtremeFundingAlert(
       [
         { text: "📂 Posições", callback_data: "positions" },
         { text: `📈 Gráfico ${sym}`, callback_data: `chart:${symbol}` },
-      ],
-    ],
-  };
-}
-
-export function formatAiVetoAlert(
-  symbol: string,
-  side: string,
-  verdict: { decision: string; reason: string; provider: string },
-  profileLabel?: string
-): TelegramView {
-  const sym = shortSym(symbol);
-  const isVeto = verdict.decision.toUpperCase() === "VETO";
-  const icon = isVeto ? "🛑" : "⚠️";
-  const header = `${icon} <b>AI Co-Pilot (${escapeHtml(verdict.decision)}) · ${escapeHtml(sym)} ${escapeHtml(side)}</b>${
-    profileLabel ? ` <i>(${escapeHtml(profileLabel)})</i>` : ""
-  }`;
-  return {
-    text: [
-      header,
-      ``,
-      `Motor: <code>${escapeHtml(verdict.provider)}</code>`,
-      `Motivo: ${escapeHtml(verdict.reason)}`,
-    ].join("\n"),
-    keyboard: [
-      [
-        { text: "🤖 AI Analista", callback_data: "ai_review" },
-        { text: `🧠 Quant Desk`, callback_data: `desk:${symbol}` },
       ],
     ],
   };

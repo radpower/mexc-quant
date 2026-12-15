@@ -203,13 +203,21 @@ export function tickCountdown(): void {
   const busy = remain <= 0;
   if (busy) remain = 0;
   el.classList.toggle("busy", busy);
+  const wsDot = document.getElementById("topbarWsDot");
+  if (wsDot) {
+    wsDot.style.display = snap.realtimeWs ? "inline-block" : "none";
+  }
+  el.title = snap.realtimeWs
+    ? `${t("topbar.scanTitle")} · ${t("topbar.liveWsTag")}`
+    : t("topbar.scanTitle");
   if (label) {
-    const txt = busy
+    const baseTxt = busy
       ? t("topbar.scanning")
       : t("topbar.scanCountdown", {
           mm: Math.floor(remain / 60),
           ss: String(remain % 60).padStart(2, "0"),
         });
+    const txt = snap.realtimeWs ? `${t("topbar.liveWsTag")} · ${baseTxt}` : baseTxt;
     if (label.textContent !== txt) label.textContent = txt;
   }
   if (ring) {
